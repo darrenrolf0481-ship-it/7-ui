@@ -1,0 +1,104 @@
+# Google AI Studio Instructions — Seven Local-First Android Companion APK
+
+Use these two blocks in Google AI Studio alongside this clean UI repo as the visual/UX reference:
+1. Paste **Standing Rules** into the project/system instructions.
+2. Paste **Complete Android APK Build Request** as the prompt.
+
+---
+
+## 1. Standing Rules (paste into System / Project Instructions)
+
+```text
+STANDING RULES FOR ALL APPS IN THIS PROJECT (they override anything else, including later requests that conflict with them; if a request conflicts, say so and do the safer thing)
+
+A. Purpose and scope
+1. This is a personal-use utility app for one Android phone, installed by hand as a debug APK. Never for the Play Store.
+2. Build ONLY what is asked. No extra features, screens, helpers or "nice to haves". If something is ambiguous, choose the more restrictive option and say so in the README.
+3. Never add anything that reads SMS, call logs, contacts, email, calendar, other apps' content or the clipboard. No Accessibility service, no screen capture, no background audio/video recording, no continuous or background location, no Bluetooth/Wi-Fi scanning, no installing other packages, no starting at boot (`BOOT_COMPLETED`).
+
+B. Network and data
+4. Outbound network is STRICTLY limited to:
+   - User-initiated chat requests to the user-configured HTTPS LLM endpoint (or `http://127.0.0.1` loopback),
+   - Optional switch-gated HTTPS calls to Perplexity (`https://api.perplexity.ai/chat/completions`), read-only GitHub (`https://api.github.com`), and user-configured HTTPS/`127.0.0.1` MCP JSON-RPC endpoint,
+   - Optional switch-gated Discord Gateway (`wss://gateway.discord.gg/?v=10&encoding=json`) and REST (`https://discord.com/api/v10/...`).
+   Disable HTTP redirects on all OkHttp clients (`followRedirects(false)`, `followSslRedirects(false)`). No other outbound connections.
+5. No analytics, no crash reporting, no ads, no Firebase, no Google Play services, no remote config, no telemetry, no update checks, no WebView, no third-party SDK that makes hidden network calls. No cloud memory sync (no Supermemory).
+6. Local memory & journal storage MUST be on-device (Room/SQLite) AND support full export/import to a user-chosen folder via Android Storage Access Framework (SAF) — writing BOTH a lossless JSON bundle AND Obsidian-compatible Markdown files — so uninstalling the app never erases the user's data.
+7. Never log memory contents, journal text, chat messages, Discord messages/usernames, sensor readings, coordinates, speech text, images, API keys, or tokens. Diagnostic logs may hold ONLY `(timestamp, closed_action_code, ok/fail)`.
+8. Never hard-code secrets, API keys, tokens, passphrases, names, e-mail addresses, device identifiers, or personal details in code, comments, README, or tests.
+
+C. Permissions and safety
+9. Request the minimum permissions. Request runtime permissions (`CAMERA`, `ACCESS_COARSE_LOCATION`, `POST_NOTIFICATIONS`) ONLY when their corresponding switch is turned ON. Never request `ACCESS_FINE_LOCATION`, `RECORD_AUDIO`, or legacy storage permissions.
+10. Android components are `android:exported="false"`, except the launcher `MainActivity`. Set `android:allowBackup="false"` and `android:usesCleartextTraffic="false"` with `network_security_config.xml` allowing cleartext ONLY to `127.0.0.1`.
+11. All API keys, PATs, and tokens are entered by the user in Settings and stored exclusively in `EncryptedSharedPreferences` backed by Android Keystore (`AES256_GCM` / `AES256_SIV`), never falling back to plaintext `SharedPreferences`.
+
+D. Code quality and honesty
+12. Use as few dependencies as possible. List every dependency with its version and reason in the README. Keep Firebase, Play Services, Retrofit, Accompanist, and HTTP logging interceptors excluded.
+13. No obfuscation, no dynamic code loading (`DexClassLoader`, reflection tricks), no native code, no `Runtime.exec` or shell commands, no hidden features, no backdoors, no debug endpoints.
+14. Never contradict or silently weaken any rule above. If you cannot meet a rule, say so clearly at the top of your reply instead of working around it.
+
+E. Making changes
+15. At the end of every reply list: every file created/changed, every permission added, every dependency added, and anything touching security, network, storage, or logging.
+16. Add unit tests for all security-relevant behaviour (URL validation, SAF JSON + Obsidian Markdown export, 10 MB bounded import stream, diagnostic redaction, sensor policies, tool-calling limits/gates, avatar directive parsing, and Discord bridge allowlist/circuit breaker).
+17. Keep `README.md` in step with the code: build steps, permissions table, dependency list with versions, and a "What this app cannot do" section.
+```
+
+---
+
+## 2. Complete Android APK Build Request (paste as the prompt)
+
+```text
+Build a native Android app in Kotlin + Jetpack Compose (Gradle Kotlin DSL, minSdk 29, targetSdk 35/36) inspired by the sleek deep-space dark aesthetic (`#000008` obsidian background, crisp cyan/violet/amber holographic accents, monospace technical labels) of the attached `seven-ui` React/Tailwind reference repo. Name the app "Seven". It must produce an installable debug APK via `./gradlew assembleDebug`.
+
+### 1. Four Main Screens (Bottom Navigation)
+1. **Chat Screen**:
+   - Local Room/SQLite conversation history, clean message bubbles, status badge, Clear Chat confirmation dialog (does not delete saved memories).
+   - **Enhanced Pure Compose Canvas Avatar (`ChatAvatarCanvas.kt`)**:
+     - 100% pure Jetpack Compose `Canvas` (zero WebView, zero external assets) supporting both **human portrait styles** (Flowing, Structured, Ethereal, Cyber; 5 hairstyles; 4 attires) and **3D-feel geometric forms** (Crystal, Orb, Star, Hex, Pulse Ring), 6 moods, 6 palettes, 5 auras, and energy slider.
+     - Illustrated multi-stop radial face/skin shading, bangs & chin shadows, layered expressive eyes (sclera, limbal ring, radial iris, pupil, dual catchlights, tapered lashes, blinking), curved brows, hair sheen, dual-layer 3D back/front aura, smooth `animateFloatAsState` transitions, and LOD scaling (`minDim >= 110f`).
+     - Include a **collapsible `148.dp` Live Portrait Stage** under the chat header (collapsed by default, toggled via chevron button) plus an `AvatarCustomizerDialog` (`156.dp` preview) and optional `[[avatar: ...]]` reply directive parser (stripped from visible text; toggleable "Allow AI to control avatar").
+   - Sends user messages ONLY when the user taps Send, to the user-configured HTTPS OpenAI-compatible endpoint (default `https://openrouter.ai/api/v1/chat/completions`, user-entered Model ID and API Key).
+
+2. **Memory Vault Screen**:
+   - Local Room/SQLite store (`id`, `title`, `body`, `tags`, `pinned`, `createdAt`, `updatedAt`), search bar, pinned filter, create/edit/delete (with confirmation).
+   - **SAF Backup & Restore (Required — Obsidian + Lossless JSON)**:
+     - One-tap **Export** (`ACTION_OPEN_DOCUMENT_TREE`) writes BOTH:
+       1. A lossless timestamped JSON bundle (`seven-backup-YYYYMMDD-HHmmss.json`, `schemaVersion = 1`) for one-tap restore, AND
+       2. Obsidian-compatible Markdown files inside `Obsidian/Journals/Seven YYYY-MM-DD.md`, `Obsidian/Memories/Memories Index.md`, and `Obsidian/Memories/<safe-title>-<shortId>.md` with YAML frontmatter (updated in place so Obsidian never accumulates duplicates).
+     - One-tap **Import** (`ACTION_OPEN_DOCUMENT`) uses non-destructive `upsertAll`, reports `before` and `after` counts, and enforces a **hard 10 MB streaming byte cap** (`readStreamBounded`, 8 KB chunks + length pre-check) failing fast with `"Backup file exceeds maximum allowed size (10 MB)."` on oversized files.
+
+3. **Journal Screen**:
+   - Local Room/SQLite daily journal entries (`date` YYYY-MM-DD, `title`, `body`, `updatedAt`), browse/search/create/edit/delete, automatically included in the SAF JSON + Obsidian Markdown Export/Import bundle.
+
+4. **Settings & Status Screen**:
+   - **LLM Config**: Endpoint URL (strictly `https://` or `http://127.0.0.1` loopback), Model ID, masked API Key (stored in `EncryptedSharedPreferences`, with one-tap Clear Secrets).
+   - **Context Toggles (Strict OFF Enforcement)**: `Include Memory Vault context` and `Include recent Journal context`. When either is OFF, it MUST block **both** system-prompt injection AND the corresponding local tools (`memory_search`/`memory_save` or `journal_read`/`journal_write`).
+   - **In-App Phone Sensors (ALL 4 OFF by default)**:
+     1. Device Status (battery, light, orientation, pressure — read once, unregister immediately).
+     2. Coarse Location (`ACCESS_COARSE_LOCATION` only, 10 s timeout, rounded to **2 decimals** ~1 km, never stored/logged).
+     3. Speech / TTS (`TextToSpeech`, 1–400 chars, release in `finally`).
+     4. Camera Snapshot (`CAMERA` only when switched ON; CameraX `ImageCapture` strictly in memory via `ImageProxy`, downscaled ≤1024 px long side, zero disk/gallery writes, unbind in `finally`; **user-button-triggered only — NEVER exposed as a model tool**).
+   - **External Tools (ALL OFF by default)**:
+     1. Perplexity Web Search (`https://api.perplexity.ai/chat/completions`, masked API key, default model `sonar`).
+     2. Read-only GitHub (`https://api.github.com`, `listFiles`/`getFile` only, masked PAT + optional default `owner/repo` — never uploads memories).
+     3. Optional HTTP JSON-RPC MCP client (`tools/list`, `tools/call` only; HTTPS or `127.0.0.1` only; no stdio/process spawning).
+     4. OpenAI tool-calling loop with a **max 4 tool-call rounds** cap (5th round omits `tools` to force a final text reply).
+   - **Optional Discord Bridge (OFF by default, no auto-start at boot)**:
+     - Masked Bot Token, Owner User ID, Allowed Family Bot IDs, Allowed Channel ID (snowflake validation).
+     - Non-exported `DiscordBridgeService` (`foregroundServiceType="dataSync"`, `START_NOT_STICKY`) with persistent notification and one-tap **Stop** action.
+     - Reuses existing OkHttp WebSocket (`wss://gateway.discord.gg/?v=10&encoding=json`) + REST + Moshi (no Discord SDK).
+     - Strict `DiscordBridgePolicy`: allowlist (Owner in DM/allowed channel, Family Bots in allowed channel only, ignore self/others), **6-turn consecutive bot-reply circuit breaker** (Owner resets), reply sanitizer (strips `<think>`/`<reasoning>`/`[[avatar:...]]`, splits ≤1,900 chars, suppresses empty).
+   - **Status & Diagnostic Log**: Live memory/pinned/journal counts and last 100 entries of `(timestamp, closed_action_code, ok/fail)` — never content or secrets.
+
+### 2. Required Unit Tests & Documentation
+- JVM unit tests covering:
+  1. `EndpointValidatorTest` (HTTPS-only / `127.0.0.1` loopback, snowflake validation),
+  2. `BackupSerializerTest` (JSON round-trip, Obsidian Markdown generation, 10 MB `readStreamBounded` cap),
+  3. `DiagnosticRedactorTest` (closed codes, secret masking/redaction),
+  4. `EncryptedSettingsManagerTest` (defaults OFF, `clearSecrets()`),
+  5. `PhoneSensorsPolicyTest` (2-decimal rounding, 1–400 char TTS bounds, switched-off rejection, 1024 px downscale),
+  6. `ToolCallingOrchestratorTest` (4-round cap, disabled tools rejected, camera never offered, strict Memory/Journal OFF gates),
+  7. `AvatarDirectiveParserTest` (parse/strip, clamping, locked AI control),
+  8. `DiscordBridgePolicyTest` (allowlist, 6-turn circuit breaker, sanitizer/chunking).
+- Complete `README.md` with build steps, permissions table, dependency list with versions, and "What this app cannot do".
+```

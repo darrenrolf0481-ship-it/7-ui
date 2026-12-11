@@ -1,0 +1,435 @@
+package com.seven.companion.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.seven.companion.data.MemoryEntity
+import com.seven.companion.ui.SevenViewModel
+import com.seven.companion.ui.theme.AmberPulse
+import com.seven.companion.ui.theme.CrimsonAlert
+import com.seven.companion.ui.theme.DeepSpacePanel
+import com.seven.companion.ui.theme.ElevatedPanel
+import com.seven.companion.ui.theme.EmeraldSignal
+import com.seven.companion.ui.theme.NeonCyan
+import com.seven.companion.ui.theme.NeonViolet
+import com.seven.companion.ui.theme.ObsidianVoid
+import com.seven.companion.ui.theme.PanelBorder
+
+@Composable
+fun MemoryVaultScreen(
+    viewModel: SevenViewModel,
+    modifier: Modifier = Modifier
+) {
+    val allMemories by viewModel.memories.collectAsStateWithLifecycle()
+    val backupBanner by viewModel.backupBanner.collectAsStateWithLifecycle()
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var pinnedOnly by rememberSaveable { mutableStateOf(false) }
+    var editingMemory by remember { mutableStateOf<MemoryEntity?>(null) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var deletingMemory by remember { mutableStateOf<MemoryEntity?>(null) }
+
+    val filtered by remember(allMemories, searchQuery, pinnedOnly) {
+        derivedStateOf {
+            allMemories.filter { m ->
+                val matchesPin = !pinnedOnly || m.pinned
+                val q = searchQuery.trim()
+                val matchesQuery = q.isEmpty() ||
+                    m.title.contains(q, ignoreCase = true) ||
+                    m.body.contains(q, ignoreCase = true) ||
+                    m.tags.contains(q, ignoreCase = true)
+                matchesPin && matchesQuery
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.exportBackup(uri)
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.importBackup(uri)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianVoid)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Vault Header + SAF Backup Actions
+            Surface(
+                color = DeepSpacePanel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.5.dp, PanelBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("MEMORY VAULT", style = MaterialTheme.typography.titleMedium, color = NeonCyan)
+                        Text(
+                            "${allMemories.size} ITEMS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeonViolet
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { exportLauncher.launch(null) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("saf_export_button")
+                        ) {
+                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Export SAF", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("saf_import_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Import JSON", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search title, body, tags...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("memory_search_input")
+                        )
+                        FilterChip(
+                            selected = pinnedOnly,
+                            onClick = { pinnedOnly = !pinnedOnly },
+                            label = { Text("Pinned", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("memory_pinned_filter")
+                        )
+                    }
+                }
+            }
+
+            backupBanner?.let { banner ->
+                Surface(
+                    color = ElevatedPanel,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .border(1.dp, EmeraldSignal.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = banner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldSignal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = viewModel::dismissBackupBanner, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss backup banner", tint = EmeraldSignal)
+                        }
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (filtered.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No memories yet. Tap + to create one or Import JSON from SAF.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { mem ->
+                        MemoryCard(
+                            memory = mem,
+                            onTogglePin = { viewModel.toggleMemoryPin(mem) },
+                            onEdit = { editingMemory = mem },
+                            onDelete = { deletingMemory = mem }
+                        )
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = { showCreateDialog = true },
+            containerColor = NeonCyan,
+            contentColor = ObsidianVoid,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag("add_memory_fab")
+        ) {
+            Icon(Icons.Default.Add, contentDescription = "Create memory")
+        }
+    }
+
+    if (showCreateDialog) {
+        MemoryEditorDialog(
+            existing = null,
+            onSave = { title, body, tags, pinned ->
+                viewModel.saveMemory(null, title, body, tags, pinned, null)
+                showCreateDialog = false
+            },
+            onDismiss = { showCreateDialog = false }
+        )
+    }
+
+    editingMemory?.let { mem ->
+        MemoryEditorDialog(
+            existing = mem,
+            onSave = { title, body, tags, pinned ->
+                viewModel.saveMemory(mem.id, title, body, tags, pinned, mem.createdAt)
+                editingMemory = null
+            },
+            onDismiss = { editingMemory = null }
+        )
+    }
+
+    deletingMemory?.let { mem ->
+        AlertDialog(
+            onDismissRequest = { deletingMemory = null },
+            containerColor = DeepSpacePanel,
+            title = { Text("Delete Memory?", style = MaterialTheme.typography.titleMedium) },
+            text = { Text("Permanently remove '${mem.title}' from the local Memory Vault?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteMemory(mem.id)
+                        deletingMemory = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_memory_button")
+                ) {
+                    Text("Delete", color = CrimsonAlert)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingMemory = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MemoryCard(
+    memory: MemoryEntity,
+    onTogglePin: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        color = DeepSpacePanel,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (memory.pinned) AmberPulse.copy(alpha = 0.5f) else PanelBorder,
+                shape = RoundedCornerShape(10.dp)
+            )
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = memory.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (memory.pinned) AmberPulse else NeonCyan,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onTogglePin, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = if (memory.pinned) "Unpin memory" else "Pin memory",
+                        tint = if (memory.pinned) AmberPulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit memory", tint = NeonCyan, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (memory.body.isNotBlank()) {
+                Text(
+                    text = memory.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            if (memory.tags.isNotBlank()) {
+                Text(
+                    text = "TAGS: ${memory.tags}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeonViolet
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryEditorDialog(
+    existing: MemoryEntity?,
+    onSave: (title: String, body: String, tags: String, pinned: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
+    var body by remember(existing) { mutableStateOf(existing?.body ?: "") }
+    var tags by remember(existing) { mutableStateOf(existing?.tags ?: "") }
+    var pinned by remember(existing) { mutableStateOf(existing?.pinned ?: false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DeepSpacePanel,
+        title = {
+            Text(
+                if (existing == null) "NEW MEMORY" else "EDIT MEMORY",
+                style = MaterialTheme.typography.titleMedium,
+                color = NeonCyan
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("memory_title_input")
+                )
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    label = { Text("Content") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth().testTag("memory_body_input")
+                )
+                OutlinedTextField(
+                    value = tags,
+                    onValueChange = { tags = it },
+                    label = { Text("Tags (comma-separated)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("memory_tags_input")
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = pinned, onCheckedChange = { pinned = it })
+                    Text("Pin to top & priority context", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, body, tags, pinned) },
+                enabled = title.isNotBlank() || body.isNotBlank(),
+                modifier = Modifier.testTag("memory_save_button")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

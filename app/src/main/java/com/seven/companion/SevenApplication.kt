@@ -1,0 +1,69 @@
+package com.seven.companion
+
+import android.app.Application
+import com.seven.companion.data.SafBackupManager
+import com.seven.companion.data.SevenDatabase
+import com.seven.companion.data.SevenRepository
+import com.seven.companion.network.ExternalToolClients
+import com.seven.companion.network.HttpClientFactory
+import com.seven.companion.network.OpenAiCompatibleLlmClient
+import com.seven.companion.network.SevenToolExecutionBackend
+import com.seven.companion.network.ToolCallingOrchestrator
+import com.seven.companion.security.AndroidEncryptedKeyValueStore
+import com.seven.companion.security.DiagnosticAction
+import com.seven.companion.security.DiagnosticLog
+import com.seven.companion.security.EncryptedSettingsManager
+import com.seven.companion.sensors.PhoneSensorsManager
+import okhttp3.OkHttpClient
+
+class SevenApplication : Application() {
+
+    lateinit var diagnosticLog: DiagnosticLog
+        private set
+    lateinit var settingsManager: EncryptedSettingsManager
+        private set
+    lateinit var database: SevenDatabase
+        private set
+    lateinit var repository: SevenRepository
+        private set
+    lateinit var httpClient: OkHttpClient
+        private set
+    lateinit var wsHttpClient: OkHttpClient
+        private set
+    lateinit var sensorsManager: PhoneSensorsManager
+        private set
+    lateinit var externalToolClients: ExternalToolClients
+        private set
+    lateinit var llmClient: OpenAiCompatibleLlmClient
+        private set
+    lateinit var orchestrator: ToolCallingOrchestrator
+        private set
+    lateinit var safBackupManager: SafBackupManager
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        diagnosticLog = DiagnosticLog(maxEntries = 100)
+        settingsManager = EncryptedSettingsManager(
+            store = AndroidEncryptedKeyValueStore(this),
+            diagnosticLog = diagnosticLog
+        )
+        database = SevenDatabase.create(this)
+        repository = SevenRepository(
+            chatDao = database.chatDao(),
+            memoryDao = database.memoryDao(),
+            journalDao = database.journalDao()
+        )
+        httpClient = HttpClientFactory.createStandardClient()
+        wsHttpClient = HttpClientFactory.createWebSocketClient()
+        sensorsManager = PhoneSensorsManager(this, settingsManager, diagnosticLog)
+        externalToolClients = ExternalToolClients(httpClient, settingsManager, diagnosticLog)
+        llmClient = OpenAiCompatibleLlmClient(httpClient, diagnosticLog)
+
+        val backend = SevenToolExecutionBackend(repository, sensorsManager, externalToolClients)
+        orchestrator = ToolCallingOrchestrator(llmClient, backend, diagnosticLog)
+        safBackupManager = SafBackupManager(this, repository, diagnosticLog)
+
+        diagnosticLog.record(DiagnosticAction.APP_INIT, true)
+    }
+}

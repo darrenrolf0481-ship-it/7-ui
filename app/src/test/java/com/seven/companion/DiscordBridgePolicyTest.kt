@@ -1,0 +1,90 @@
+package com.seven.companion
+
+import com.seven.companion.discord.DiscordBridgePolicy
+import com.seven.companion.discord.DiscordInboundMessage
+import com.seven.companion.discord.DiscordPolicyDecision
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DiscordBridgePolicyTest {
+
+    private fun newPolicy(): DiscordBridgePolicy = DiscordBridgePolicy(
+        selfBotId = "100000000000000000",
+        ownerId = "200000000000000000",
+        allowedFamilyBotIds = setOf("300000000000000000"),
+        allowedChannelId = "400000000000000000"
+    )
+
+    @Test
+    fun enforcesAllowlistForOwnerFamilyBotsAndStrangers() {
+        val policy = newPolicy()
+
+        // Ignore self
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("100000000000000000", "400000000000000000", false, "hi"))
+                is DiscordPolicyDecision.Ignore
+        )
+        // Owner allowed in DM and allowed channel, rejected in other channels
+        assertEquals(
+            DiscordPolicyDecision.AllowOwner,
+            policy.evaluateInbound(DiscordInboundMessage("200000000000000000", "999", true, "dm"))
+        )
+        assertEquals(
+            DiscordPolicyDecision.AllowOwner,
+            policy.evaluateInbound(DiscordInboundMessage("200000000000000000", "400000000000000000", false, "chan"))
+        )
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("200000000000000000", "555555555555555555", false, "other"))
+                is DiscordPolicyDecision.Ignore
+        )
+        // Family bot allowed ONLY in allowed channel, NOT in DM
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("300000000000000000", "400000000000000000", true, "dm"))
+                is DiscordPolicyDecision.Ignore
+        )
+        assertEquals(
+            DiscordPolicyDecision.AllowFamilyBot,
+            policy.evaluateInbound(DiscordInboundMessage("300000000000000000", "400000000000000000", false, "chan"))
+        )
+        // Stranger rejected
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("999999999999999999", "400000000000000000", false, "hi"))
+                is DiscordPolicyDecision.Ignore
+        )
+    }
+
+    @Test
+    fun tripsSixTurnBotCircuitBreakerAndOwnerResets() {
+        val policy = newPolicy()
+        val botMsg = DiscordInboundMessage("300000000000000000", "400000000000000000", false, "ping")
+
+        repeat(6) {
+            assertEquals(DiscordPolicyDecision.AllowFamilyBot, policy.evaluateInbound(botMsg))
+        }
+        assertEquals(DiscordPolicyDecision.CircuitBreakerTripped, policy.evaluateInbound(botMsg))
+
+        // Owner resets circuit breaker
+        val ownerMsg = DiscordInboundMessage("200000000000000000", "400000000000000000", false, "reset")
+        assertEquals(DiscordPolicyDecision.AllowOwner, policy.evaluateInbound(ownerMsg))
+        assertEquals(0, policy.currentBotTurnCount())
+        assertEquals(DiscordPolicyDecision.AllowFamilyBot, policy.evaluateInbound(botMsg))
+    }
+
+    @Test
+    fun sanitizesThinkingTagsAvatarDirectivesSuppressesEmptyAndChunksAt1900() {
+        val raw = "<think>internal chain</think><reasoning>hidden</reasoning>[[avatar: mood=alert]] Final answer."
+        val sanitized = DiscordBridgePolicy.sanitizeAndChunkReply(raw)
+        assertEquals(listOf("Final answer."), sanitized)
+
+        // Empty after stripping -> suppressed
+        val emptyOnly = DiscordBridgePolicy.sanitizeAndChunkReply("<think>secret</think> [[avatar: energy=0.9]]")
+        assertTrue(emptyOnly.isEmpty())
+
+        // Long text chunked <= 1900 chars
+        val longText = List(500) { "word$it" }.joinToString(" ")
+        val chunks = DiscordBridgePolicy.sanitizeAndChunkReply(longText)
+        assertTrue(chunks.size >= 2)
+        assertTrue(chunks.all { it.length <= DiscordBridgePolicy.MAX_DISCORD_CHUNK_LEN })
+    }
+}

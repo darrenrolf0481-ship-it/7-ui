@@ -1,0 +1,45 @@
+package com.seven.companion
+
+import com.seven.companion.avatar.AvatarAura
+import com.seven.companion.avatar.AvatarConfig
+import com.seven.companion.avatar.AvatarDirectiveParser
+import com.seven.companion.avatar.AvatarMood
+import com.seven.companion.avatar.AvatarPalette
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AvatarDirectiveParserTest {
+
+    @Test
+    fun parsesAppliesClampsAndStripsWhenAiControlEnabled() {
+        val initial = AvatarConfig(mood = AvatarMood.CALM, energy = 0.4f)
+        val raw = "Hello there! [[avatar: mood=curious, palette=amber_pulse, aura=solar_flare, energy=1.8]] How can I help?"
+
+        val res = AvatarDirectiveParser.parseAndStrip(raw, initial, allowAiControl = true)
+
+        assertTrue(res.directiveFound)
+        assertTrue(res.applied)
+        assertEquals("Hello there!  How can I help?", res.cleanedText)
+        assertEquals(AvatarMood.CURIOUS, res.config.mood)
+        assertEquals(AvatarPalette.AMBER_PULSE, res.config.palette)
+        assertEquals(AvatarAura.SOLAR_FLARE, res.config.aura)
+        assertEquals(1.0f, res.config.energy, 0.0001f)
+    }
+
+    @Test
+    fun stripsDirectiveWithoutApplyingWhenAiControlLocked() {
+        val initial = AvatarConfig(mood = AvatarMood.CALM, palette = AvatarPalette.NEON_CYAN, energy = 0.5f)
+        val raw = "[[avatar: mood=alert, palette=crimson_synth, energy=-0.9]] Staying calm."
+
+        val res = AvatarDirectiveParser.parseAndStrip(raw, initial, allowAiControl = false)
+
+        assertTrue(res.directiveFound)
+        assertFalse(res.applied)
+        assertEquals("Staying calm.", res.cleanedText)
+        assertEquals(AvatarMood.CALM, res.config.mood)
+        assertEquals(AvatarPalette.NEON_CYAN, res.config.palette)
+        assertEquals(0.5f, res.config.energy, 0.0001f)
+    }
+}

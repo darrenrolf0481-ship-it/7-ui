@@ -1,0 +1,449 @@
+package com.seven.companion.sensors
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.seven.companion.security.DiagnosticAction
+import com.seven.companion.security.DiagnosticLog
+import com.seven.companion.security.EncryptedSettingsManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class DeviceStatusReading(
+    val batteryPercent: Int?,
+    val isCharging: Boolean?,
+    val ambientLightLux: Float?,
+    val pressureHpa: Float?,
+    val orientationPitchDeg: Float?,
+    val orientationRollDeg: Float?
+) {
+    fun toSummaryText(): String = buildString {
+        append("battery=")
+        append(batteryPercent?.let { "$it%" } ?: "unavailable")
+        append(", charging=")
+        append(isCharging ?: "unknown")
+        append(", light_lux=")
+        append(ambientLightLux?.let { "%.1f".format(Locale.US, it) } ?: "unavailable")
+        append(", pressure_hpa=")
+        append(pressureHpa?.let { "%.1f".format(Locale.US, it) } ?: "unavailable")
+        append(", pitch_deg=")
+        append(orientationPitchDeg?.let { "%.1f".format(Locale.US, it) } ?: "unavailable")
+        append(", roll_deg=")
+        append(orientationRollDeg?.let { "%.1f".format(Locale.US, it) } ?: "unavailable")
+    }
+}
+
+data class CoarseLocationReading(
+    val latitudeRounded: Double,
+    val longitudeRounded: Double
+) {
+    fun toSummaryText(): String =
+        "coarse_lat=%.2f, coarse_lon=%.2f (~1 km accuracy)".format(Locale.US, latitudeRounded, longitudeRounded)
+}
+
+data class InMemoryCameraSnapshot(
+    val base64Jpeg: String,
+    val width: Int,
+    val height: Int
+)
+
+class PhoneSensorsManager(
+    private val context: Context,
+    private val settings: EncryptedSettingsManager,
+    private val diagnosticLog: DiagnosticLog
+) {
+
+    /**
+     * 1. Device Status: reads battery, light, orientation, pressure once and unregisters immediately.
+     */
+    suspend fun readDeviceStatusOnce(): Result<DeviceStatusReading> {
+        val snap = settings.state.value
+        PhoneSensorsPolicy.requireSensorEnabled(snap.sensorDeviceStatusEnabled, "device_status")
+            .onFailure {
+                diagnosticLog.record(DiagnosticAction.SENSOR_DEVICE, false)
+                return Result.failure(it)
+            }
+
+        return try {
+            val reading = withContext(Dispatchers.Default) {
+                val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                val pct = if (level >= 0 && scale > 0) (level * 100) / scale else null
+                val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val charging = if (status == -1) null else (
+                    status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        status == BatteryManager.BATTERY_STATUS_FULL
+                    )
+
+                val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                val light = sensorManager?.let { readSingleSensor(it, Sensor.TYPE_LIGHT)?.firstOrNull() }
+                val pressure = sensorManager?.let { readSingleSensor(it, Sensor.TYPE_PRESSURE)?.firstOrNull() }
+                val rotVec = sensorManager?.let { readSingleSensor(it, Sensor.TYPE_ROTATION_VECTOR) }
+
+                var pitchDeg: Float? = null
+                var rollDeg: Float? = null
+                if (rotVec != null && rotVec.size >= 3) {
+                    val rotMat = FloatArray(9)
+                    val orient = FloatArray(3)
+                    SensorManager.getRotationMatrixFromVector(rotMat, rotVec)
+                    SensorManager.getOrientation(rotMat, orient)
+                    pitchDeg = Math.toDegrees(orient[1].toDouble()).toFloat()
+                    rollDeg = Math.toDegrees(orient[2].toDouble()).toFloat()
+                }
+
+                DeviceStatusReading(
+                    batteryPercent = pct,
+                    isCharging = charging,
+                    ambientLightLux = light,
+                    pressureHpa = pressure,
+                    orientationPitchDeg = pitchDeg,
+                    orientationRollDeg = rollDeg
+                )
+            }
+            diagnosticLog.record(DiagnosticAction.SENSOR_DEVICE, true)
+            Result.success(reading)
+        } catch (e: Exception) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_DEVICE, false)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun readSingleSensor(manager: SensorManager, sensorType: Int): FloatArray? {
+        val sensor = manager.getDefaultSensor(sensorType) ?: return null
+        return withTimeoutOrNull(1500L) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        manager.unregisterListener(this)
+                        if (cont.isActive) cont.resume(event.values.copyOf())
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                }
+                val registered = manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+                if (!registered) {
+                    manager.unregisterListener(listener)
+                    if (cont.isActive) cont.resume(null)
+                }
+                cont.invokeOnCancellation {
+                    manager.unregisterListener(listener)
+                }
+            }
+        }
+    }
+
+    /**
+     * 2. Coarse Location: ACCESS_COARSE_LOCATION only, 10s timeout, rounded to 2 decimals (~1 km).
+     * Never stored or logged.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun readCoarseLocationOnce(): Result<CoarseLocationReading> {
+        val snap = settings.state.value
+        PhoneSensorsPolicy.requireSensorEnabled(snap.sensorCoarseLocationEnabled, "coarse_location")
+            .onFailure {
+                diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, false)
+                return Result.failure(it)
+            }
+
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, false)
+            return Result.failure(SecurityException("Coarse location permission not granted."))
+        }
+
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return Result.failure(IllegalStateException("LocationManager unavailable."))
+
+        return try {
+            val location = withTimeout(PhoneSensorsPolicy.LOCATION_TIMEOUT_MS) {
+                requestSingleCoarseFix(lm)
+            }
+            val reading = CoarseLocationReading(
+                latitudeRounded = PhoneSensorsPolicy.roundCoarseCoordinate(location.latitude),
+                longitudeRounded = PhoneSensorsPolicy.roundCoarseCoordinate(location.longitude)
+            )
+            diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, true)
+            Result.success(reading)
+        } catch (e: Exception) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, false)
+            Result.failure(e)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestSingleCoarseFix(lm: LocationManager): Location {
+        val provider = when {
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) ->
+                LocationManager.FUSED_PROVIDER
+            lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER) -> LocationManager.PASSIVE_PROVIDER
+            else -> throw IllegalStateException("No coarse location provider enabled.")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return suspendCancellableCoroutine { cont ->
+                val cancellationSignal = android.os.CancellationSignal()
+                cont.invokeOnCancellation { cancellationSignal.cancel() }
+                lm.getCurrentLocation(
+                    provider,
+                    cancellationSignal,
+                    ContextCompat.getMainExecutor(context)
+                ) { loc ->
+                    if (loc != null && cont.isActive) {
+                        cont.resume(loc)
+                    } else if (cont.isActive) {
+                        val fallback = lm.getLastKnownLocation(provider)
+                        if (fallback != null) {
+                            cont.resume(fallback)
+                        } else {
+                            cont.resumeWithException(IllegalStateException("Coarse location unavailable."))
+                        }
+                    }
+                }
+            }
+        }
+
+        return suspendCancellableCoroutine { cont ->
+            val listener = object : LocationListener {
+                override fun onLocationChanged(loc: Location) {
+                    lm.removeUpdates(this)
+                    if (cont.isActive) cont.resume(loc)
+                }
+            }
+            lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+            cont.invokeOnCancellation { lm.removeUpdates(listener) }
+        }
+    }
+
+    /**
+     * 3. Speech / TTS: 1..400 chars, speaks once and shuts down/releases TextToSpeech in finally.
+     */
+    suspend fun speakOnce(rawText: String): Result<Unit> {
+        val snap = settings.state.value
+        PhoneSensorsPolicy.requireSensorEnabled(snap.sensorSpeechTtsEnabled, "speech_tts")
+            .onFailure {
+                diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
+                return Result.failure(it)
+            }
+
+        val validated = PhoneSensorsPolicy.validateTtsText(rawText).getOrElse {
+            diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
+            return Result.failure(it)
+        }
+
+        var ttsInstance: TextToSpeech? = null
+        return try {
+            withTimeout(25_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    val utteranceId = UUID.randomUUID().toString()
+                    var localTts: TextToSpeech? = null
+                    localTts = TextToSpeech(context.applicationContext) { status ->
+                        if (status != TextToSpeech.SUCCESS) {
+                            if (cont.isActive) cont.resumeWithException(IllegalStateException("TTS init failed."))
+                            return@TextToSpeech
+                        }
+                        val engine = localTts ?: return@TextToSpeech
+                        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(id: String?) = Unit
+                            override fun onDone(id: String?) {
+                                if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(id: String?) {
+                                if (id == utteranceId && cont.isActive) {
+                                    cont.resumeWithException(IllegalStateException("TTS playback error."))
+                                }
+                            }
+                        })
+                        val res = engine.speak(validated, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                        if (res != TextToSpeech.SUCCESS && cont.isActive) {
+                            cont.resumeWithException(IllegalStateException("TTS speak call failed."))
+                        }
+                    }
+                    ttsInstance = localTts
+                }
+            }
+            diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
+            Result.failure(e)
+        } finally {
+            ttsInstance?.stop()
+            ttsInstance?.shutdown()
+        }
+    }
+
+    /**
+     * 4. Camera Snapshot: USER-BUTTON-TRIGGERED ONLY (NEVER exposed as a model tool).
+     * Uses CameraX ImageCapture strictly in memory via ImageProxy, downscaled <= 1024 px long side,
+     * zero disk or gallery writes, unbinds camera in finally.
+     */
+    suspend fun captureCameraSnapshotInMemory(
+        lifecycleOwner: LifecycleOwner
+    ): Result<InMemoryCameraSnapshot> {
+        val snap = settings.state.value
+        PhoneSensorsPolicy.requireSensorEnabled(snap.sensorCameraSnapshotEnabled, "camera_snapshot")
+            .onFailure {
+                diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
+                return Result.failure(it)
+            }
+
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
+            return Result.failure(SecurityException("Camera permission not granted."))
+        }
+
+        var cameraProvider: ProcessCameraProvider? = null
+        val executor = Executors.newSingleThreadExecutor()
+        return try {
+            val provider = suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
+                val future = ProcessCameraProvider.getInstance(context)
+                future.addListener({
+                    try {
+                        if (cont.isActive) cont.resume(future.get())
+                    } catch (e: Exception) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                }, ContextCompat.getMainExecutor(context))
+            }
+            cameraProvider = provider
+
+            val imageCapture = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .build()
+
+            withContext(Dispatchers.Main) {
+                provider.unbindAll()
+                val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                }
+                provider.bindToLifecycle(lifecycleOwner, selector, imageCapture)
+            }
+
+            val proxy = suspendCancellableCoroutine<ImageProxy> { cont ->
+                imageCapture.takePicture(
+                    executor,
+                    object : ImageCapture.OnImageCapturedCallback() {
+                        override fun onCaptureSuccess(image: ImageProxy) {
+                            if (cont.isActive) cont.resume(image) else image.close()
+                        }
+
+                        override fun onError(exception: ImageCaptureException) {
+                            if (cont.isActive) cont.resumeWithException(exception)
+                        }
+                    }
+                )
+            }
+
+            val result = withContext(Dispatchers.Default) {
+                try {
+                    encodeImageProxyInMemory(proxy)
+                } finally {
+                    proxy.close()
+                }
+            }
+
+            diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, true)
+            Result.success(result)
+        } catch (e: Exception) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
+            Result.failure(e)
+        } finally {
+            withContext(Dispatchers.Main.immediate) {
+                try {
+                    cameraProvider?.unbindAll()
+                } catch (_: Exception) {
+                }
+            }
+            executor.shutdown()
+        }
+    }
+
+    private fun encodeImageProxyInMemory(proxy: ImageProxy): InMemoryCameraSnapshot {
+        val buffer = proxy.planes[0].buffer
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalStateException("Could not decode camera frame in memory.")
+
+        val rotation = proxy.imageInfo.rotationDegrees
+        val rotated = if (rotation != 0) {
+            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                if (it !== decoded) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+
+        val (targetW, targetH) = PhoneSensorsPolicy.computeDownscaleDimensions(
+            rotated.width,
+            rotated.height,
+            PhoneSensorsPolicy.MAX_CAMERA_LONG_SIDE_PX
+        )
+        val scaled = if (targetW != rotated.width || targetH != rotated.height) {
+            Bitmap.createScaledBitmap(rotated, targetW, targetH, true).also {
+                if (it !== rotated) rotated.recycle()
+            }
+        } else {
+            rotated
+        }
+
+        val out = ByteArrayOutputStream()
+        try {
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            return InMemoryCameraSnapshot(base64Jpeg = b64, width = scaled.width, height = scaled.height)
+        } finally {
+            scaled.recycle()
+        }
+    }
+}

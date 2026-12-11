@@ -1,0 +1,83 @@
+package com.seven.companion
+
+import com.seven.companion.security.EncryptedSettingsManager
+import com.seven.companion.security.SecureKeyValueStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class InMemorySecureStore : SecureKeyValueStore {
+    private val strings = mutableMapOf<String, String>()
+    private val booleans = mutableMapOf<String, Boolean>()
+
+    override fun getString(key: String, default: String): String = strings[key] ?: default
+    override fun putString(key: String, value: String) { strings[key] = value }
+    override fun getBoolean(key: String, default: Boolean): Boolean = booleans[key] ?: default
+    override fun putBoolean(key: String, value: Boolean) { booleans[key] = value }
+    override fun remove(key: String) {
+        strings.remove(key)
+        booleans.remove(key)
+    }
+}
+
+class EncryptedSettingsManagerTest {
+
+    @Test
+    fun allSensitiveTogglesDefaultOff() {
+        val manager = EncryptedSettingsManager(InMemorySecureStore())
+        val snap = manager.state.value
+
+        assertFalse(snap.includeMemoryContext)
+        assertFalse(snap.includeJournalContext)
+        assertFalse(snap.allowAiAvatarControl)
+        assertFalse(snap.sensorDeviceStatusEnabled)
+        assertFalse(snap.sensorCoarseLocationEnabled)
+        assertFalse(snap.sensorSpeechTtsEnabled)
+        assertFalse(snap.sensorCameraSnapshotEnabled)
+        assertFalse(snap.perplexityEnabled)
+        assertFalse(snap.githubEnabled)
+        assertFalse(snap.mcpEnabled)
+        assertFalse(snap.discordEnabled)
+        assertFalse(snap.hasLlmApiKey)
+    }
+
+    @Test
+    fun clearSecretsRemovesAllStoredCredentials() {
+        val manager = EncryptedSettingsManager(InMemorySecureStore())
+
+        assertTrue(manager.saveLlmConfig("https://openrouter.ai/api/v1/chat/completions", "model-x", "sk-test-secret-0001").isValid)
+        manager.savePerplexityConfig(true, "sonar", "pplx-secret-0002")
+        assertTrue(manager.saveGithubConfig(true, "octo/repo", "ghp_secretToken0000000000000003").isValid)
+        assertTrue(manager.saveMcpConfig(true, "http://127.0.0.1:9000/rpc", "mcp-secret-0004").isValid)
+        assertTrue(
+            manager.saveDiscordConfig(
+                enabled = false,
+                botToken = "discord-bot-secret-0005",
+                ownerId = "123456789012345678",
+                allowedBotIds = "",
+                allowedChannelId = "987654321098765432"
+            ).isValid
+        )
+
+        assertTrue(manager.state.value.hasLlmApiKey)
+        assertTrue(manager.state.value.hasPerplexityKey)
+        assertTrue(manager.state.value.hasGithubPat)
+        assertTrue(manager.state.value.hasMcpToken)
+        assertTrue(manager.state.value.hasDiscordBotToken)
+
+        manager.clearSecrets()
+
+        val cleared = manager.state.value
+        assertFalse(cleared.hasLlmApiKey)
+        assertFalse(cleared.hasPerplexityKey)
+        assertFalse(cleared.hasGithubPat)
+        assertFalse(cleared.hasMcpToken)
+        assertFalse(cleared.hasDiscordBotToken)
+        assertEquals("", manager.getLlmApiKey())
+        assertEquals("", manager.getPerplexityApiKey())
+        assertEquals("", manager.getGithubPat())
+        assertEquals("", manager.getMcpAuthToken())
+        assertEquals("", manager.getDiscordBotToken())
+    }
+}

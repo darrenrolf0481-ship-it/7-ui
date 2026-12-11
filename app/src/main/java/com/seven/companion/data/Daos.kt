@@ -1,0 +1,99 @@
+package com.seven.companion.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ChatDao {
+    @Query("SELECT * FROM chat_messages ORDER BY timestamp ASC, id ASC")
+    fun observeAll(): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllSnapshot(): List<ChatMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(message: ChatMessageEntity): Long
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun clearAll()
+}
+
+@Dao
+interface MemoryDao {
+    @Query("SELECT * FROM memories ORDER BY pinned DESC, updatedAt DESC")
+    fun observeAll(): Flow<List<MemoryEntity>>
+
+    @Query("SELECT * FROM memories ORDER BY pinned DESC, updatedAt DESC")
+    suspend fun getAllSnapshot(): List<MemoryEntity>
+
+    @Query("SELECT * FROM memories WHERE pinned = 1 ORDER BY updatedAt DESC")
+    suspend fun getPinnedSnapshot(): List<MemoryEntity>
+
+    @Query(
+        "SELECT * FROM memories WHERE title LIKE '%' || :query || '%' " +
+            "OR body LIKE '%' || :query || '%' " +
+            "OR tags LIKE '%' || :query || '%' " +
+            "ORDER BY pinned DESC, updatedAt DESC LIMIT :limit"
+    )
+    suspend fun search(query: String, limit: Int = 20): List<MemoryEntity>
+
+    @Query("SELECT COUNT(*) FROM memories")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM memories")
+    suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM memories WHERE pinned = 1")
+    fun observePinnedCount(): Flow<Int>
+
+    @Upsert
+    suspend fun upsert(memory: MemoryEntity)
+
+    @Upsert
+    suspend fun upsertAll(memories: List<MemoryEntity>)
+
+    @Query("DELETE FROM memories WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface JournalDao {
+    @Query("SELECT * FROM journals ORDER BY date DESC")
+    fun observeAll(): Flow<List<JournalEntity>>
+
+    @Query("SELECT * FROM journals ORDER BY date DESC")
+    suspend fun getAllSnapshot(): List<JournalEntity>
+
+    @Query("SELECT * FROM journals ORDER BY date DESC LIMIT :limit")
+    suspend fun getRecentSnapshot(limit: Int = 7): List<JournalEntity>
+
+    @Query("SELECT * FROM journals WHERE date = :date LIMIT 1")
+    suspend fun getByDate(date: String): JournalEntity?
+
+    @Query(
+        "SELECT * FROM journals WHERE date LIKE '%' || :query || '%' " +
+            "OR title LIKE '%' || :query || '%' " +
+            "OR body LIKE '%' || :query || '%' " +
+            "ORDER BY date DESC LIMIT :limit"
+    )
+    suspend fun search(query: String, limit: Int = 20): List<JournalEntity>
+
+    @Query("SELECT COUNT(*) FROM journals")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM journals")
+    suspend fun count(): Int
+
+    @Upsert
+    suspend fun upsert(journal: JournalEntity)
+
+    @Upsert
+    suspend fun upsertAll(journals: List<JournalEntity>)
+
+    @Query("DELETE FROM journals WHERE date = :date")
+    suspend fun deleteByDate(date: String)
+}

@@ -1,0 +1,352 @@
+package com.seven.companion.security
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+interface SecureKeyValueStore {
+    fun getString(key: String, default: String): String
+    fun putString(key: String, value: String)
+    fun getBoolean(key: String, default: Boolean): Boolean
+    fun putBoolean(key: String, value: Boolean)
+    fun remove(key: String)
+}
+
+class AndroidEncryptedKeyValueStore(context: Context) : SecureKeyValueStore {
+    private val prefs: SharedPreferences
+
+    init {
+        val masterKey = MasterKey.Builder(context.applicationContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+
+        // Strictly EncryptedSharedPreferences backed by Android Keystore; NEVER falls back to plaintext.
+        prefs = EncryptedSharedPreferences.create(
+            context.applicationContext,
+            PREFS_FILE_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    override fun getString(key: String, default: String): String =
+        prefs.getString(key, default) ?: default
+
+    override fun putString(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+    }
+
+    override fun getBoolean(key: String, default: Boolean): Boolean =
+        prefs.getBoolean(key, default)
+
+    override fun putBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
+    override fun remove(key: String) {
+        prefs.edit().remove(key).apply()
+    }
+
+    companion object {
+        private const val PREFS_FILE_NAME = "seven_encrypted_vault_prefs"
+    }
+}
+
+data class AppSettingsSnapshot(
+    val llmEndpoint: String = DEFAULT_LLM_ENDPOINT,
+    val llmModel: String = DEFAULT_LLM_MODEL,
+    val hasLlmApiKey: Boolean = false,
+    val maskedLlmApiKey: String = "",
+
+    val includeMemoryContext: Boolean = false,
+    val includeJournalContext: Boolean = false,
+
+    val allowAiAvatarControl: Boolean = false,
+    val avatarConfigJson: String = "",
+
+    val sensorDeviceStatusEnabled: Boolean = false,
+    val sensorCoarseLocationEnabled: Boolean = false,
+    val sensorSpeechTtsEnabled: Boolean = false,
+    val sensorCameraSnapshotEnabled: Boolean = false,
+
+    val perplexityEnabled: Boolean = false,
+    val perplexityModel: String = DEFAULT_PERPLEXITY_MODEL,
+    val hasPerplexityKey: Boolean = false,
+    val maskedPerplexityKey: String = "",
+
+    val githubEnabled: Boolean = false,
+    val githubDefaultRepo: String = "",
+    val hasGithubPat: Boolean = false,
+    val maskedGithubPat: String = "",
+
+    val mcpEnabled: Boolean = false,
+    val mcpEndpointUrl: String = "",
+    val hasMcpToken: Boolean = false,
+    val maskedMcpToken: String = "",
+
+    val discordEnabled: Boolean = false,
+    val hasDiscordBotToken: Boolean = false,
+    val maskedDiscordBotToken: String = "",
+    val discordOwnerId: String = "",
+    val discordAllowedBotIds: String = "",
+    val discordAllowedChannelId: String = ""
+) {
+    companion object {
+        const val DEFAULT_LLM_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+        const val DEFAULT_LLM_MODEL = "openai/gpt-4o-mini"
+        const val DEFAULT_PERPLEXITY_MODEL = "sonar"
+    }
+}
+
+class EncryptedSettingsManager(
+    private val store: SecureKeyValueStore,
+    private val diagnosticLog: DiagnosticLog? = null
+) {
+
+    private val _state = MutableStateFlow(loadSnapshot())
+    val state: StateFlow<AppSettingsSnapshot> = _state.asStateFlow()
+
+    private fun loadSnapshot(): AppSettingsSnapshot {
+        val llmKey = store.getString(KEY_LLM_API_KEY, "")
+        val pplxKey = store.getString(KEY_PERPLEXITY_API_KEY, "")
+        val ghPat = store.getString(KEY_GITHUB_PAT, "")
+        val mcpTok = store.getString(KEY_MCP_AUTH_TOKEN, "")
+        val discordTok = store.getString(KEY_DISCORD_BOT_TOKEN, "")
+
+        return AppSettingsSnapshot(
+            llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
+            llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
+            hasLlmApiKey = llmKey.isNotBlank(),
+            maskedLlmApiKey = DiagnosticRedactor.maskSecret(llmKey),
+
+            includeMemoryContext = store.getBoolean(KEY_INCLUDE_MEMORY_CONTEXT, false),
+            includeJournalContext = store.getBoolean(KEY_INCLUDE_JOURNAL_CONTEXT, false),
+
+            allowAiAvatarControl = store.getBoolean(KEY_ALLOW_AI_AVATAR_CONTROL, false),
+            avatarConfigJson = store.getString(KEY_AVATAR_CONFIG_JSON, ""),
+
+            sensorDeviceStatusEnabled = store.getBoolean(KEY_SENSOR_DEVICE_STATUS, false),
+            sensorCoarseLocationEnabled = store.getBoolean(KEY_SENSOR_COARSE_LOCATION, false),
+            sensorSpeechTtsEnabled = store.getBoolean(KEY_SENSOR_SPEECH_TTS, false),
+            sensorCameraSnapshotEnabled = store.getBoolean(KEY_SENSOR_CAMERA_SNAPSHOT, false),
+
+            perplexityEnabled = store.getBoolean(KEY_PERPLEXITY_ENABLED, false),
+            perplexityModel = store.getString(KEY_PERPLEXITY_MODEL, AppSettingsSnapshot.DEFAULT_PERPLEXITY_MODEL),
+            hasPerplexityKey = pplxKey.isNotBlank(),
+            maskedPerplexityKey = DiagnosticRedactor.maskSecret(pplxKey),
+
+            githubEnabled = store.getBoolean(KEY_GITHUB_ENABLED, false),
+            githubDefaultRepo = store.getString(KEY_GITHUB_DEFAULT_REPO, ""),
+            hasGithubPat = ghPat.isNotBlank(),
+            maskedGithubPat = DiagnosticRedactor.maskSecret(ghPat),
+
+            mcpEnabled = store.getBoolean(KEY_MCP_ENABLED, false),
+            mcpEndpointUrl = store.getString(KEY_MCP_ENDPOINT_URL, ""),
+            hasMcpToken = mcpTok.isNotBlank(),
+            maskedMcpToken = DiagnosticRedactor.maskSecret(mcpTok),
+
+            discordEnabled = store.getBoolean(KEY_DISCORD_ENABLED, false),
+            hasDiscordBotToken = discordTok.isNotBlank(),
+            maskedDiscordBotToken = DiagnosticRedactor.maskSecret(discordTok),
+            discordOwnerId = store.getString(KEY_DISCORD_OWNER_ID, ""),
+            discordAllowedBotIds = store.getString(KEY_DISCORD_ALLOWED_BOT_IDS, ""),
+            discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, "")
+        )
+    }
+
+    private fun refresh() {
+        _state.value = loadSnapshot()
+    }
+
+    fun getLlmApiKey(): String = store.getString(KEY_LLM_API_KEY, "")
+    fun getPerplexityApiKey(): String = store.getString(KEY_PERPLEXITY_API_KEY, "")
+    fun getGithubPat(): String = store.getString(KEY_GITHUB_PAT, "")
+    fun getMcpAuthToken(): String = store.getString(KEY_MCP_AUTH_TOKEN, "")
+    fun getDiscordBotToken(): String = store.getString(KEY_DISCORD_BOT_TOKEN, "")
+
+    fun saveLlmConfig(endpoint: String, model: String, apiKey: String?): ValidationResult {
+        val validation = EndpointValidator.validateEndpointUrl(endpoint)
+        if (validation is ValidationResult.Invalid) {
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
+            return validation
+        }
+        store.putString(KEY_LLM_ENDPOINT, (validation as ValidationResult.Valid).normalized)
+        store.putString(KEY_LLM_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_LLM_MODEL })
+        if (!apiKey.isNullOrBlank()) {
+            store.putString(KEY_LLM_API_KEY, apiKey.trim())
+        }
+        diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        refresh()
+        return validation
+    }
+
+    fun setIncludeMemoryContext(enabled: Boolean) {
+        store.putBoolean(KEY_INCLUDE_MEMORY_CONTEXT, enabled)
+        refresh()
+    }
+
+    fun setIncludeJournalContext(enabled: Boolean) {
+        store.putBoolean(KEY_INCLUDE_JOURNAL_CONTEXT, enabled)
+        refresh()
+    }
+
+    fun setAllowAiAvatarControl(enabled: Boolean) {
+        store.putBoolean(KEY_ALLOW_AI_AVATAR_CONTROL, enabled)
+        refresh()
+    }
+
+    fun saveAvatarConfigJson(json: String) {
+        store.putString(KEY_AVATAR_CONFIG_JSON, json)
+        refresh()
+    }
+
+    fun setSensorDeviceStatus(enabled: Boolean) {
+        store.putBoolean(KEY_SENSOR_DEVICE_STATUS, enabled)
+        refresh()
+    }
+
+    fun setSensorCoarseLocation(enabled: Boolean) {
+        store.putBoolean(KEY_SENSOR_COARSE_LOCATION, enabled)
+        refresh()
+    }
+
+    fun setSensorSpeechTts(enabled: Boolean) {
+        store.putBoolean(KEY_SENSOR_SPEECH_TTS, enabled)
+        refresh()
+    }
+
+    fun setSensorCameraSnapshot(enabled: Boolean) {
+        store.putBoolean(KEY_SENSOR_CAMERA_SNAPSHOT, enabled)
+        refresh()
+    }
+
+    fun savePerplexityConfig(enabled: Boolean, model: String, apiKey: String?) {
+        store.putBoolean(KEY_PERPLEXITY_ENABLED, enabled)
+        store.putString(KEY_PERPLEXITY_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_PERPLEXITY_MODEL })
+        if (!apiKey.isNullOrBlank()) {
+            store.putString(KEY_PERPLEXITY_API_KEY, apiKey.trim())
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        }
+        refresh()
+    }
+
+    fun saveGithubConfig(enabled: Boolean, defaultRepo: String, pat: String?): ValidationResult {
+        val repo = defaultRepo.trim()
+        if (!EndpointValidator.isValidGithubRepo(repo)) {
+            return ValidationResult.Invalid("Default repo must be owner/repo format.")
+        }
+        store.putBoolean(KEY_GITHUB_ENABLED, enabled)
+        store.putString(KEY_GITHUB_DEFAULT_REPO, repo)
+        if (!pat.isNullOrBlank()) {
+            store.putString(KEY_GITHUB_PAT, pat.trim())
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        }
+        refresh()
+        return ValidationResult.Valid(repo)
+    }
+
+    fun saveMcpConfig(enabled: Boolean, endpointUrl: String, authToken: String?): ValidationResult {
+        val trimmed = endpointUrl.trim()
+        if (enabled || trimmed.isNotEmpty()) {
+            val validation = EndpointValidator.validateEndpointUrl(trimmed)
+            if (validation is ValidationResult.Invalid) return validation
+            store.putString(KEY_MCP_ENDPOINT_URL, (validation as ValidationResult.Valid).normalized)
+        } else {
+            store.putString(KEY_MCP_ENDPOINT_URL, "")
+        }
+        store.putBoolean(KEY_MCP_ENABLED, enabled)
+        if (!authToken.isNullOrBlank()) {
+            store.putString(KEY_MCP_AUTH_TOKEN, authToken.trim())
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        }
+        refresh()
+        return ValidationResult.Valid(trimmed)
+    }
+
+    fun saveDiscordConfig(
+        enabled: Boolean,
+        botToken: String?,
+        ownerId: String,
+        allowedBotIds: String,
+        allowedChannelId: String
+    ): ValidationResult {
+        val owner = ownerId.trim()
+        val channel = allowedChannelId.trim()
+        if (owner.isNotEmpty() && !EndpointValidator.isValidSnowflake(owner)) {
+            return ValidationResult.Invalid("Owner User ID must be a valid Discord snowflake (17–20 digits).")
+        }
+        if (channel.isNotEmpty() && !EndpointValidator.isValidSnowflake(channel)) {
+            return ValidationResult.Invalid("Allowed Channel ID must be a valid Discord snowflake (17–20 digits).")
+        }
+        val botsValidation = EndpointValidator.validateSnowflakeList(allowedBotIds)
+        if (botsValidation is ValidationResult.Invalid) {
+            return botsValidation
+        }
+
+        store.putBoolean(KEY_DISCORD_ENABLED, enabled)
+        store.putString(KEY_DISCORD_OWNER_ID, owner)
+        store.putString(KEY_DISCORD_ALLOWED_BOT_IDS, (botsValidation as ValidationResult.Valid).normalized)
+        store.putString(KEY_DISCORD_ALLOWED_CHANNEL_ID, channel)
+        if (!botToken.isNullOrBlank()) {
+            store.putString(KEY_DISCORD_BOT_TOKEN, botToken.trim())
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        }
+        refresh()
+        return ValidationResult.Valid(owner)
+    }
+
+    fun setDiscordEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_DISCORD_ENABLED, enabled)
+        refresh()
+    }
+
+    fun clearSecrets() {
+        store.remove(KEY_LLM_API_KEY)
+        store.remove(KEY_PERPLEXITY_API_KEY)
+        store.remove(KEY_GITHUB_PAT)
+        store.remove(KEY_MCP_AUTH_TOKEN)
+        store.remove(KEY_DISCORD_BOT_TOKEN)
+        diagnosticLog?.record(DiagnosticAction.SECRETS_CLEARED, true)
+        refresh()
+    }
+
+    companion object {
+        private const val KEY_LLM_ENDPOINT = "llm_endpoint"
+        private const val KEY_LLM_MODEL = "llm_model"
+        private const val KEY_LLM_API_KEY = "secret_llm_api_key"
+
+        private const val KEY_INCLUDE_MEMORY_CONTEXT = "ctx_include_memory"
+        private const val KEY_INCLUDE_JOURNAL_CONTEXT = "ctx_include_journal"
+
+        private const val KEY_ALLOW_AI_AVATAR_CONTROL = "avatar_allow_ai"
+        private const val KEY_AVATAR_CONFIG_JSON = "avatar_config_json"
+
+        private const val KEY_SENSOR_DEVICE_STATUS = "sensor_device_status"
+        private const val KEY_SENSOR_COARSE_LOCATION = "sensor_coarse_location"
+        private const val KEY_SENSOR_SPEECH_TTS = "sensor_speech_tts"
+        private const val KEY_SENSOR_CAMERA_SNAPSHOT = "sensor_camera_snapshot"
+
+        private const val KEY_PERPLEXITY_ENABLED = "tool_perplexity_enabled"
+        private const val KEY_PERPLEXITY_MODEL = "tool_perplexity_model"
+        private const val KEY_PERPLEXITY_API_KEY = "secret_perplexity_api_key"
+
+        private const val KEY_GITHUB_ENABLED = "tool_github_enabled"
+        private const val KEY_GITHUB_DEFAULT_REPO = "tool_github_default_repo"
+        private const val KEY_GITHUB_PAT = "secret_github_pat"
+
+        private const val KEY_MCP_ENABLED = "tool_mcp_enabled"
+        private const val KEY_MCP_ENDPOINT_URL = "tool_mcp_endpoint_url"
+        private const val KEY_MCP_AUTH_TOKEN = "secret_mcp_auth_token"
+
+        private const val KEY_DISCORD_ENABLED = "discord_enabled"
+        private const val KEY_DISCORD_BOT_TOKEN = "secret_discord_bot_token"
+        private const val KEY_DISCORD_OWNER_ID = "discord_owner_id"
+        private const val KEY_DISCORD_ALLOWED_BOT_IDS = "discord_allowed_bot_ids"
+        private const val KEY_DISCORD_ALLOWED_CHANNEL_ID = "discord_allowed_channel_id"
+    }
+}

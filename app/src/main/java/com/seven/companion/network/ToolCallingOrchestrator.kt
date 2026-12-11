@@ -1,0 +1,399 @@
+package com.seven.companion.network
+
+import com.seven.companion.security.AppSettingsSnapshot
+import com.seven.companion.security.DiagnosticAction
+import com.seven.companion.security.DiagnosticLog
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+
+interface ToolExecutionBackend {
+    suspend fun getPinnedAndRecentMemories(): String
+    suspend fun getRecentJournals(): String
+    suspend fun memorySearch(query: String): String
+    suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String
+    suspend fun journalRead(date: String?): String
+    suspend fun journalWrite(date: String?, title: String, body: String): String
+    suspend fun readDeviceStatus(): String
+    suspend fun readCoarseLocation(): String
+    suspend fun speakTts(text: String): String
+    suspend fun perplexitySearch(query: String): String
+    suspend fun githubListFiles(repo: String?, path: String?): String
+    suspend fun githubGetFile(repo: String?, path: String): String
+    suspend fun mcpListTools(): String
+    suspend fun mcpCallTool(name: String, arguments: Map<String, Any?>): String
+}
+
+data class OrchestratorResult(
+    val finalText: String,
+    val roundsExecuted: Int,
+    val toolsExecuted: List<String>
+)
+
+/**
+ * Coordinates the OpenAI-compatible chat + tool-calling loop with strict security gates:
+ * - Max 4 tool-call rounds; 5th round omits `tools` to force a final text reply.
+ * - Strict Memory/Journal OFF enforcement: blocks BOTH system-prompt injection AND local tools.
+ * - Camera Snapshot is NEVER offered or accepted as a model tool.
+ * - Every sensor and external tool is strictly gated by its individual switch.
+ */
+class ToolCallingOrchestrator(
+    private val llmGateway: LlmGateway,
+    private val backend: ToolExecutionBackend,
+    private val diagnosticLog: DiagnosticLog
+) {
+
+    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
+
+    fun buildEnabledTools(settings: AppSettingsSnapshot): List<LlmToolDefinition> {
+        val list = mutableListOf<LlmToolDefinition>()
+
+        // Strict Memory OFF gate
+        if (settings.includeMemoryContext) {
+            list += LlmToolDefinition(
+                name = TOOL_MEMORY_SEARCH,
+                description = "Search the user's local Memory Vault by keyword.",
+                parametersSchema = objectSchema(
+                    properties = mapOf("query" to stringProp("Search query")),
+                    required = listOf("query")
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_MEMORY_SAVE,
+                description = "Save a new memory item into the user's local Memory Vault.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "title" to stringProp("Short title"),
+                        "body" to stringProp("Memory content"),
+                        "tags" to stringProp("Comma-separated tags"),
+                        "pinned" to mapOf("type" to "boolean", "description" to "Pin memory")
+                    ),
+                    required = listOf("title", "body")
+                )
+            )
+        }
+
+        // Strict Journal OFF gate
+        if (settings.includeJournalContext) {
+            list += LlmToolDefinition(
+                name = TOOL_JOURNAL_READ,
+                description = "Read a daily journal entry by YYYY-MM-DD date, or recent entries if omitted.",
+                parametersSchema = objectSchema(
+                    properties = mapOf("date" to stringProp("Optional YYYY-MM-DD date")),
+                    required = emptyList()
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_JOURNAL_WRITE,
+                description = "Create or update a daily journal entry for a YYYY-MM-DD date.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "date" to stringProp("Optional YYYY-MM-DD date (defaults to today)"),
+                        "title" to stringProp("Journal entry title"),
+                        "body" to stringProp("Journal entry body")
+                    ),
+                    required = listOf("title", "body")
+                )
+            )
+        }
+
+        // In-App Phone Sensors (Camera Snapshot is NEVER offered as a model tool!)
+        if (settings.sensorDeviceStatusEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_DEVICE_STATUS,
+                description = "Read one-shot device status (battery, ambient light, orientation, pressure).",
+                parametersSchema = objectSchema(emptyMap(), emptyList())
+            )
+        }
+        if (settings.sensorCoarseLocationEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_COARSE_LOCATION,
+                description = "Read one-shot coarse location rounded to 2 decimal places (~1 km).",
+                parametersSchema = objectSchema(emptyMap(), emptyList())
+            )
+        }
+        if (settings.sensorSpeechTtsEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_SPEAK_TTS,
+                description = "Speak a short phrase aloud via on-device TextToSpeech (1-400 characters).",
+                parametersSchema = objectSchema(
+                    properties = mapOf("text" to stringProp("Text to speak (1-400 chars)")),
+                    required = listOf("text")
+                )
+            )
+        }
+
+        // External tools (ALL OFF by default)
+        if (settings.perplexityEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_PERPLEXITY_SEARCH,
+                description = "Search the web using Perplexity API.",
+                parametersSchema = objectSchema(
+                    properties = mapOf("query" to stringProp("Search query")),
+                    required = listOf("query")
+                )
+            )
+        }
+        if (settings.githubEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_GITHUB_LIST_FILES,
+                description = "List files in a read-only GitHub repository directory.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "repo" to stringProp("owner/repo (optional if default repo configured)"),
+                        "path" to stringProp("Directory path inside repository")
+                    ),
+                    required = emptyList()
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_GITHUB_GET_FILE,
+                description = "Read a single file from a GitHub repository (read-only).",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "repo" to stringProp("owner/repo (optional if default repo configured)"),
+                        "path" to stringProp("File path inside repository")
+                    ),
+                    required = listOf("path")
+                )
+            )
+        }
+        if (settings.mcpEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_MCP_LIST_TOOLS,
+                description = "List tools from the user-configured HTTP JSON-RPC MCP server.",
+                parametersSchema = objectSchema(emptyMap(), emptyList())
+            )
+            list += LlmToolDefinition(
+                name = TOOL_MCP_CALL_TOOL,
+                description = "Invoke a named tool on the user-configured HTTP JSON-RPC MCP server.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "name" to stringProp("MCP tool name"),
+                        "arguments" to mapOf("type" to "object", "description" to "Tool arguments object")
+                    ),
+                    required = listOf("name")
+                )
+            )
+        }
+
+        return list
+    }
+
+    suspend fun buildSystemPrompt(settings: AppSettingsSnapshot): String = buildString {
+        appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
+        if (settings.allowAiAvatarControl) {
+            appendLine(
+                "You may optionally include an avatar directive tag such as " +
+                    "[[avatar: mood=curious, palette=neon_cyan, aura=halo_ring, energy=0.7]] " +
+                    "which will be applied to the avatar and hidden from the user."
+            )
+        }
+        if (settings.includeMemoryContext) {
+            val memories = backend.getPinnedAndRecentMemories()
+            if (memories.isNotBlank()) {
+                appendLine("\n[Memory Vault Context]")
+                appendLine(memories)
+            }
+        }
+        if (settings.includeJournalContext) {
+            val journals = backend.getRecentJournals()
+            if (journals.isNotBlank()) {
+                appendLine("\n[Recent Journal Context]")
+                appendLine(journals)
+            }
+        }
+    }
+
+    suspend fun runConversationTurn(
+        settings: AppSettingsSnapshot,
+        apiKey: String,
+        historyMessages: List<LlmTurnMessage>,
+        userMessage: String,
+        snapshotBase64Jpeg: String? = null
+    ): Result<OrchestratorResult> {
+        val systemPrompt = buildSystemPrompt(settings)
+        val enabledTools = buildEnabledTools(settings)
+
+        val workingMessages = mutableListOf<LlmTurnMessage>()
+        workingMessages += LlmTurnMessage(role = "system", content = systemPrompt)
+        workingMessages += historyMessages
+        workingMessages += LlmTurnMessage(
+            role = "user",
+            content = userMessage,
+            imageBase64Jpeg = snapshotBase64Jpeg
+        )
+
+        val executedToolNames = mutableListOf<String>()
+        var roundsExecuted = 0
+
+        // Rounds 1..MAX_TOOL_ROUNDS allow tool calls; round MAX_TOOL_ROUNDS + 1 (5th) omits tools to force final text reply.
+        for (round in 1..(MAX_TOOL_ROUNDS + 1)) {
+            roundsExecuted = round
+            val toolsForThisRound = if (round <= MAX_TOOL_ROUNDS) enabledTools else emptyList()
+
+            val response = llmGateway.complete(
+                endpoint = settings.llmEndpoint,
+                model = settings.llmModel,
+                apiKey = apiKey,
+                messages = workingMessages,
+                tools = toolsForThisRound
+            ).getOrElse { return Result.failure(it) }
+
+            if (response.toolCalls.isEmpty() || round > MAX_TOOL_ROUNDS) {
+                return Result.success(
+                    OrchestratorResult(
+                        finalText = response.content.ifBlank { "No text response returned." },
+                        roundsExecuted = roundsExecuted,
+                        toolsExecuted = executedToolNames
+                    )
+                )
+            }
+
+            workingMessages += LlmTurnMessage(
+                role = "assistant",
+                content = response.content.ifBlank { null },
+                toolCalls = response.toolCalls
+            )
+
+            for (call in response.toolCalls) {
+                val toolOutput = executeToolCall(call, settings)
+                executedToolNames += call.name
+                workingMessages += LlmTurnMessage(
+                    role = "tool",
+                    toolCallId = call.id,
+                    content = toolOutput
+                )
+            }
+        }
+
+        return Result.failure(IllegalStateException("Tool-calling loop terminated unexpectedly."))
+    }
+
+    suspend fun executeToolCall(call: LlmToolCall, settings: AppSettingsSnapshot): String {
+        val args = parseArgs(call.argumentsJson)
+
+        // Camera is strictly user-button-triggered only — NEVER permitted via model tool calls.
+        if (call.name.contains("camera", ignoreCase = true) || call.name.contains("snapshot", ignoreCase = true)) {
+            diagnosticLog.record(DiagnosticAction.TOOL_BLOCKED, false)
+            return "ERROR: Camera capture is user-button-triggered only and is never available as a model tool."
+        }
+
+        return try {
+            when (call.name) {
+                TOOL_MEMORY_SEARCH -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    diagnosticLog.record(DiagnosticAction.TOOL_MEMORY_SEARCH, true)
+                    backend.memorySearch(args["query"]?.toString().orEmpty())
+                }
+                TOOL_MEMORY_SAVE -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    diagnosticLog.record(DiagnosticAction.TOOL_MEMORY_SAVE, true)
+                    backend.memorySave(
+                        title = args["title"]?.toString().orEmpty(),
+                        body = args["body"]?.toString().orEmpty(),
+                        tags = args["tags"]?.toString().orEmpty(),
+                        pinned = (args["pinned"] as? Boolean) ?: false
+                    )
+                }
+                TOOL_JOURNAL_READ -> {
+                    if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
+                    diagnosticLog.record(DiagnosticAction.TOOL_JOURNAL_READ, true)
+                    backend.journalRead(args["date"]?.toString())
+                }
+                TOOL_JOURNAL_WRITE -> {
+                    if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
+                    diagnosticLog.record(DiagnosticAction.TOOL_JOURNAL_WRITE, true)
+                    backend.journalWrite(
+                        date = args["date"]?.toString(),
+                        title = args["title"]?.toString().orEmpty(),
+                        body = args["body"]?.toString().orEmpty()
+                    )
+                }
+                TOOL_DEVICE_STATUS -> {
+                    if (!settings.sensorDeviceStatusEnabled) return blocked("Device Status sensor is OFF.")
+                    backend.readDeviceStatus()
+                }
+                TOOL_COARSE_LOCATION -> {
+                    if (!settings.sensorCoarseLocationEnabled) return blocked("Coarse Location sensor is OFF.")
+                    backend.readCoarseLocation()
+                }
+                TOOL_SPEAK_TTS -> {
+                    if (!settings.sensorSpeechTtsEnabled) return blocked("Speech/TTS sensor is OFF.")
+                    backend.speakTts(args["text"]?.toString().orEmpty())
+                }
+                TOOL_PERPLEXITY_SEARCH -> {
+                    if (!settings.perplexityEnabled) return blocked("Perplexity search is OFF.")
+                    backend.perplexitySearch(args["query"]?.toString().orEmpty())
+                }
+                TOOL_GITHUB_LIST_FILES -> {
+                    if (!settings.githubEnabled) return blocked("GitHub read-only tool is OFF.")
+                    backend.githubListFiles(args["repo"]?.toString(), args["path"]?.toString())
+                }
+                TOOL_GITHUB_GET_FILE -> {
+                    if (!settings.githubEnabled) return blocked("GitHub read-only tool is OFF.")
+                    backend.githubGetFile(args["repo"]?.toString(), args["path"]?.toString().orEmpty())
+                }
+                TOOL_MCP_LIST_TOOLS -> {
+                    if (!settings.mcpEnabled) return blocked("MCP client is OFF.")
+                    backend.mcpListTools()
+                }
+                TOOL_MCP_CALL_TOOL -> {
+                    if (!settings.mcpEnabled) return blocked("MCP client is OFF.")
+                    @Suppress("UNCHECKED_CAST")
+                    val nestedArgs = (args["arguments"] as? Map<String, Any?>) ?: emptyMap()
+                    backend.mcpCallTool(args["name"]?.toString().orEmpty(), nestedArgs)
+                }
+                else -> blocked("Unknown or unauthorized tool '${call.name}'.")
+            }
+        } catch (e: Exception) {
+            diagnosticLog.record(DiagnosticAction.TOOL_BLOCKED, false)
+            "ERROR: Tool execution failed."
+        }
+    }
+
+    private fun blocked(reason: String): String {
+        diagnosticLog.record(DiagnosticAction.TOOL_BLOCKED, false)
+        return "ERROR: $reason"
+    }
+
+    private fun parseArgs(json: String): Map<String, Any?> {
+        if (json.isBlank()) return emptyMap()
+        return try {
+            mapAdapter.fromJson(json) ?: emptyMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun stringProp(description: String): Map<String, Any?> =
+        mapOf("type" to "string", "description" to description)
+
+    private fun objectSchema(
+        properties: Map<String, Any?>,
+        required: List<String>
+    ): Map<String, Any?> = mapOf(
+        "type" to "object",
+        "properties" to properties,
+        "required" to required
+    )
+
+    companion object {
+        const val MAX_TOOL_ROUNDS = 4
+
+        const val TOOL_MEMORY_SEARCH = "memory_search"
+        const val TOOL_MEMORY_SAVE = "memory_save"
+        const val TOOL_JOURNAL_READ = "journal_read"
+        const val TOOL_JOURNAL_WRITE = "journal_write"
+        const val TOOL_DEVICE_STATUS = "device_status"
+        const val TOOL_COARSE_LOCATION = "coarse_location"
+        const val TOOL_SPEAK_TTS = "speak_tts"
+        const val TOOL_PERPLEXITY_SEARCH = "perplexity_search"
+        const val TOOL_GITHUB_LIST_FILES = "github_list_files"
+        const val TOOL_GITHUB_GET_FILE = "github_get_file"
+        const val TOOL_MCP_LIST_TOOLS = "mcp_list_tools"
+        const val TOOL_MCP_CALL_TOOL = "mcp_call_tool"
+    }
+}

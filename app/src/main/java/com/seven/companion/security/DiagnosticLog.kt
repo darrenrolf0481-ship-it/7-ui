@@ -1,0 +1,105 @@
+package com.seven.companion.security
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Closed set of action codes permitted in diagnostic logs.
+ * Free-form text, user content, sensor values, and secrets are NEVER stored.
+ */
+enum class DiagnosticAction(val code: String) {
+    APP_INIT("APP_INIT"),
+    LLM_REQUEST("LLM_REQUEST"),
+    LLM_RESPONSE("LLM_RESPONSE"),
+    TOOL_MEMORY_SEARCH("TOOL_MEMORY_SEARCH"),
+    TOOL_MEMORY_SAVE("TOOL_MEMORY_SAVE"),
+    TOOL_JOURNAL_READ("TOOL_JOURNAL_READ"),
+    TOOL_JOURNAL_WRITE("TOOL_JOURNAL_WRITE"),
+    TOOL_PERPLEXITY("TOOL_PERPLEXITY"),
+    TOOL_GITHUB("TOOL_GITHUB"),
+    TOOL_MCP_LIST("TOOL_MCP_LIST"),
+    TOOL_MCP_CALL("TOOL_MCP_CALL"),
+    TOOL_BLOCKED("TOOL_BLOCKED"),
+    SENSOR_DEVICE("SENSOR_DEVICE"),
+    SENSOR_LOCATION("SENSOR_LOCATION"),
+    SENSOR_TTS("SENSOR_TTS"),
+    SENSOR_CAMERA("SENSOR_CAMERA"),
+    BACKUP_EXPORT("BACKUP_EXPORT"),
+    BACKUP_IMPORT("BACKUP_IMPORT"),
+    SECRETS_SAVED("SECRETS_SAVED"),
+    SECRETS_CLEARED("SECRETS_CLEARED"),
+    AVATAR_DIRECTIVE("AVATAR_DIRECTIVE"),
+    DISCORD_START("DISCORD_START"),
+    DISCORD_STOP("DISCORD_STOP"),
+    DISCORD_GATEWAY("DISCORD_GATEWAY"),
+    DISCORD_REPLY("DISCORD_REPLY"),
+    DISCORD_CIRCUIT_BREAK("DISCORD_CIRCUIT_BREAK")
+}
+
+data class DiagnosticEntry(
+    val timestampMs: Long,
+    val action: DiagnosticAction,
+    val ok: Boolean
+) {
+    fun formatLine(): String {
+        val status = if (ok) "OK" else "FAIL"
+        return "$timestampMs | ${action.code} | $status"
+    }
+}
+
+object DiagnosticRedactor {
+
+    private val SECRET_PATTERNS = listOf(
+        Regex("""(?i)(bearer\s+)[A-Za-z0-9._\-+/=]{8,}"""),
+        Regex("""(?i)(bot\s+)[A-Za-z0-9._\-]{16,}"""),
+        Regex("""\bsk-[A-Za-z0-9_\-]{12,}\b"""),
+        Regex("""\bpplx-[A-Za-z0-9_\-]{12,}\b"""),
+        Regex("""\bghp_[A-Za-z0-9]{20,}\b"""),
+        Regex("""\bgithub_pat_[A-Za-z0-9_]{20,}\b"""),
+        Regex("""[MN][A-Za-z\d]{23,28}\.[\w-]{6}\.[\w-]{27,}""")
+    )
+
+    fun maskSecret(secret: String): String {
+        val trimmed = secret.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.length <= 8) return "••••••••"
+        return "${trimmed.take(3)}••••••••${trimmed.takeLast(3)}"
+    }
+
+    fun redactSecrets(input: String): String {
+        var sanitized = input
+        for (pattern in SECRET_PATTERNS) {
+            sanitized = pattern.replace(sanitized, "[REDACTED]")
+        }
+        return sanitized
+    }
+
+    fun isClosedActionCode(code: String): Boolean =
+        DiagnosticAction.entries.any { it.code == code }
+}
+
+class DiagnosticLog(private val maxEntries: Int = 100) {
+
+    private val lock = Any()
+    private val buffer = ArrayDeque<DiagnosticEntry>(maxEntries)
+    private val _entries = MutableStateFlow<List<DiagnosticEntry>>(emptyList())
+    val entries: StateFlow<List<DiagnosticEntry>> = _entries.asStateFlow()
+
+    fun record(action: DiagnosticAction, ok: Boolean, timestampMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            if (buffer.size >= maxEntries) {
+                buffer.removeFirst()
+            }
+            buffer.addLast(DiagnosticEntry(timestampMs = timestampMs, action = action, ok = ok))
+            _entries.value = buffer.toList().asReversed()
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            buffer.clear()
+            _entries.value = emptyList()
+        }
+    }
+}

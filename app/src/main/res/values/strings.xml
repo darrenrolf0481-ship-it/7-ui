@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Seven</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_memory">Vault</string>
+    <string name="nav_journal">Journal</string>
+    <string name="nav_settings">Settings</string>
+    <string name="discord_channel_name">Discord Bridge</string>
+    <string name="discord_channel_desc">Status notification while the optional Discord bridge is running.</string>
+    <string name="discord_notif_title">Seven Discord Bridge Active</string>
+    <string name="discord_notif_text">Connected via user-enabled Discord bridge.</string>
+    <string name="discord_action_stop">Stop</string>
+</resources>
