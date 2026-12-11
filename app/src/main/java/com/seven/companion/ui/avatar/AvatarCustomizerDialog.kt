@@ -43,9 +43,6 @@ import com.seven.companion.avatar.AvatarPalette
 import com.seven.companion.avatar.GeometricForm
 import com.seven.companion.avatar.HairStyle
 import com.seven.companion.avatar.PortraitStyle
-import com.seven.companion.ui.theme.DeepSpacePanel
-import com.seven.companion.ui.theme.NeonCyan
-import com.seven.companion.ui.theme.PanelBorder
 
 @Composable
 fun AvatarCustomizerDialog(
@@ -56,6 +53,7 @@ fun AvatarCustomizerDialog(
     onDismiss: () -> Unit
 ) {
     var draft by remember(initialConfig) { mutableStateOf(initialConfig) }
+    val colors = MaterialTheme.colorScheme
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -64,8 +62,8 @@ fun AvatarCustomizerDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .border(1.dp, NeonCyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-            color = DeepSpacePanel,
+                .border(1.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+            color = colors.surface,
             shape = RoundedCornerShape(14.dp)
         ) {
             Column(
@@ -77,7 +75,7 @@ fun AvatarCustomizerDialog(
                 Text(
                     text = "AVATAR CUSTOMIZER",
                     style = MaterialTheme.typography.titleMedium,
-                    color = NeonCyan
+                    color = colors.primary
                 )
 
                 // 156.dp live high-detail Canvas preview
@@ -90,8 +88,8 @@ fun AvatarCustomizerDialog(
                     Box(
                         modifier = Modifier
                             .size(156.dp)
-                            .background(MaterialTheme.colorScheme.background, RoundedCornerShape(16.dp))
-                            .border(1.dp, PanelBorder, RoundedCornerShape(16.dp))
+                            .background(colors.background, RoundedCornerShape(16.dp))
+                            .border(1.dp, colors.outline, RoundedCornerShape(16.dp))
                             .padding(6.dp)
                     ) {
                         ChatAvatarCanvas(config = draft)
@@ -125,8 +123,8 @@ fun AvatarCustomizerDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("ENERGY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${(draft.energy * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = NeonCyan)
+                        Text("ENERGY", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        Text("${(draft.energy * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = colors.primary)
                     }
                     Slider(
                         value = draft.energy,
@@ -146,7 +144,7 @@ fun AvatarCustomizerDialog(
                         Text(
                             "Apply [[avatar: ...]] directives from assistant replies",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                     }
                     Switch(

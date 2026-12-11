@@ -10,4 +10,27 @@
     <string name="discord_notif_title">Seven Discord Bridge Active</string>
     <string name="discord_notif_text">Connected via user-enabled Discord bridge.</string>
     <string name="discord_action_stop">Stop</string>
+    <string name="camera_screen_title">CAMERA CAPTURE</string>
+    <string name="camera_screen_subtitle">IN-MEMORY ONLY • ≤1024 PX • ZERO DISK WRITES</string>
+    <string name="camera_back_desc">Navigate back</string>
+    <string name="camera_switch_lens_desc">Switch camera lens</string>
+    <string name="camera_flash_desc">Cycle flash mode</string>
+    <string name="camera_shutter_desc">Capture in-memory snapshot</string>
+    <string name="camera_retake">Retake</string>
+    <string name="camera_attach_to_chat">Attach to Chat</string>
+    <string name="camera_disabled_title">Camera Snapshot Is OFF</string>
+    <string name="camera_disabled_body">Camera access is disabled by default for privacy. Enable Camera Snapshot to grant permission and open the live viewfinder. Captures stay strictly in memory (≤1024 px) and are never written to disk or exposed as a model tool.</string>
+    <string name="camera_enable_button">Enable Camera &amp; Grant Permission</string>
+    <string name="camera_permission_title">Camera Permission Required</string>
+    <string name="camera_permission_body">Grant camera permission to start the live CameraX preview. Images are captured strictly in memory and never saved to storage.</string>
+    <string name="camera_grant_permission_button">Grant Camera Permission</string>
+    <string name="camera_open_preview_button">Open Camera Preview</string>
+    <string name="memory_viz_title">MEMORY MESH</string>
+    <string name="memory_viz_subtitle">CONSTELLATION GRAPH • TAG CLUSTERS</string>
+    <string name="memory_viz_back_desc">Return to Memory Vault</string>
+    <string name="memory_viz_reset_desc">Reset graph zoom and position</string>
+    <string name="memory_viz_open_button">Mesh View</string>
+    <string name="memory_viz_empty_title">No Memory Nodes to Visualize</string>
+    <string name="memory_viz_empty_body">Add memories with comma-separated tags in the Memory Vault to illuminate shared-tag connections and clusters here.</string>
+    <string name="memory_viz_clear_filters">Clear Filters</string>
 </resources>

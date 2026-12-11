@@ -43,12 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.ui.SevenViewModel
-import com.seven.companion.ui.theme.AmberPulse
-import com.seven.companion.ui.theme.CrimsonAlert
-import com.seven.companion.ui.theme.DeepSpacePanel
-import com.seven.companion.ui.theme.NeonCyan
-import com.seven.companion.ui.theme.ObsidianVoid
-import com.seven.companion.ui.theme.PanelBorder
 import java.time.LocalDate
 
 @Composable
@@ -57,6 +51,7 @@ fun JournalScreen(
     modifier: Modifier = Modifier
 ) {
     val journals by viewModel.journals.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var editingJournal by remember { mutableStateOf<JournalEntity?>(null) }
@@ -78,14 +73,14 @@ fun JournalScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
+            .background(colors.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(
-                color = DeepSpacePanel,
+                color = colors.surface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.5.dp, PanelBorder)
+                    .border(0.5.dp, colors.outline)
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -96,11 +91,11 @@ fun JournalScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("DAILY JOURNAL", style = MaterialTheme.typography.titleMedium, color = AmberPulse)
+                        Text("DAILY JOURNAL", style = MaterialTheme.typography.titleMedium, color = colors.tertiary)
                         Text(
                             "${journals.size} ENTRIES • SAF SYNCED",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeonCyan
+                            color = colors.primary
                         )
                     }
                     OutlinedTextField(
@@ -132,7 +127,7 @@ fun JournalScreen(
                             Text(
                                 text = "No daily journal entries yet. Tap + to write today's entry.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.onSurfaceVariant
                             )
                         }
                     }
@@ -150,8 +145,8 @@ fun JournalScreen(
 
         FloatingActionButton(
             onClick = { showCreateDialog = true },
-            containerColor = AmberPulse,
-            contentColor = ObsidianVoid,
+            containerColor = colors.tertiary,
+            contentColor = colors.onTertiary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
@@ -186,7 +181,7 @@ fun JournalScreen(
     deletingJournal?.let { entry ->
         AlertDialog(
             onDismissRequest = { deletingJournal = null },
-            containerColor = DeepSpacePanel,
+            containerColor = colors.surface,
             title = { Text("Delete Journal Entry?", style = MaterialTheme.typography.titleMedium) },
             text = { Text("Remove journal entry for ${entry.date}?") },
             confirmButton = {
@@ -197,7 +192,7 @@ fun JournalScreen(
                     },
                     modifier = Modifier.testTag("confirm_delete_journal_button")
                 ) {
-                    Text("Delete", color = CrimsonAlert)
+                    Text("Delete", color = colors.error)
                 }
             },
             dismissButton = {
@@ -213,12 +208,13 @@ private fun JournalCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = DeepSpacePanel,
+        color = colors.surface,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, PanelBorder, RoundedCornerShape(10.dp))
+            .border(1.dp, colors.outline, RoundedCornerShape(10.dp))
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -229,25 +225,25 @@ private fun JournalCard(
                     Text(
                         text = entry.date,
                         style = MaterialTheme.typography.labelMedium,
-                        color = AmberPulse
+                        color = colors.tertiary
                     )
                     Text(
                         text = entry.title,
                         style = MaterialTheme.typography.titleSmall,
-                        color = NeonCyan
+                        color = colors.primary
                     )
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit journal entry", tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Edit, contentDescription = "Edit journal entry", tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete journal entry", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Delete, contentDescription = "Delete journal entry", tint = colors.error, modifier = Modifier.size(18.dp))
                 }
             }
             Text(
                 text = entry.body,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.onSurface
             )
         }
     }
@@ -259,6 +255,7 @@ private fun JournalEditorDialog(
     onSave: (date: String, title: String, body: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     val defaultDate = remember { LocalDate.now().toString() }
     var date by remember(existing) { mutableStateOf(existing?.date ?: defaultDate) }
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
@@ -267,12 +264,12 @@ private fun JournalEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSpacePanel,
+        containerColor = colors.surface,
         title = {
             Text(
                 if (existing == null) "NEW JOURNAL ENTRY" else "EDIT JOURNAL ENTRY",
                 style = MaterialTheme.typography.titleMedium,
-                color = AmberPulse
+                color = colors.tertiary
             )
         },
         text = {

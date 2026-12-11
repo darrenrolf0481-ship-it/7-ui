@@ -2,6 +2,7 @@ package com.seven.companion
 
 import com.seven.companion.security.EncryptedSettingsManager
 import com.seven.companion.security.SecureKeyValueStore
+import com.seven.companion.ui.theme.AppThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,5 +80,23 @@ class EncryptedSettingsManagerTest {
         assertEquals("", manager.getGithubPat())
         assertEquals("", manager.getMcpAuthToken())
         assertEquals("", manager.getDiscordBotToken())
+    }
+
+    @Test
+    fun persistsThemeModeAndDynamicColorAcrossClearSecrets() {
+        val store = InMemorySecureStore()
+        val manager = EncryptedSettingsManager(store)
+
+        assertEquals(AppThemeMode.SYSTEM, manager.state.value.themeMode)
+        assertTrue(manager.state.value.dynamicColorEnabled)
+
+        manager.setThemeMode(AppThemeMode.LIGHT)
+        manager.setDynamicColorEnabled(false)
+        assertEquals(AppThemeMode.LIGHT, manager.state.value.themeMode)
+        assertFalse(manager.state.value.dynamicColorEnabled)
+
+        manager.clearSecrets()
+        assertEquals(AppThemeMode.LIGHT, manager.state.value.themeMode)
+        assertFalse(manager.state.value.dynamicColorEnabled)
     }
 }

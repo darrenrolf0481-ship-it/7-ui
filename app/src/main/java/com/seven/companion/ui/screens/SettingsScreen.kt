@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,23 +42,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.seven.companion.R
 import com.seven.companion.ui.SevenViewModel
-import com.seven.companion.ui.theme.AmberPulse
-import com.seven.companion.ui.theme.CrimsonAlert
-import com.seven.companion.ui.theme.DeepSpacePanel
-import com.seven.companion.ui.theme.ElevatedPanel
-import com.seven.companion.ui.theme.EmeraldSignal
-import com.seven.companion.ui.theme.NeonCyan
-import com.seven.companion.ui.theme.NeonViolet
-import com.seven.companion.ui.theme.ObsidianVoid
-import com.seven.companion.ui.theme.PanelBorder
+import com.seven.companion.ui.theme.AppThemeMode
+import com.seven.companion.ui.theme.LocalSevenColors
 
 @Composable
 fun SettingsScreen(
     viewModel: SevenViewModel,
+    onOpenCamera: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -68,6 +65,10 @@ fun SettingsScreen(
     val settingsBanner by viewModel.settingsBanner.collectAsStateWithLifecycle()
     val sensorTransient by viewModel.sensorTransientStatus.collectAsStateWithLifecycle()
     val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
+
+    val colors = MaterialTheme.colorScheme
+    val successColor = LocalSevenColors.current.success
+    val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     // Draft form states (never pre-populated with plaintext secrets)
     var llmEndpoint by remember(settings.llmEndpoint) { mutableStateOf(settings.llmEndpoint) }
@@ -119,7 +120,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid),
+            .background(colors.background),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -127,19 +128,19 @@ fun SettingsScreen(
         settingsBanner?.let { banner ->
             item {
                 Surface(
-                    color = ElevatedPanel,
+                    color = colors.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, NeonCyan.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .border(1.dp, colors.primary.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(banner, style = MaterialTheme.typography.bodySmall, color = NeonCyan, modifier = Modifier.weight(1f))
+                        Text(banner, style = MaterialTheme.typography.bodySmall, color = colors.primary, modifier = Modifier.weight(1f))
                         IconButton(onClick = viewModel::dismissSettingsBanner, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss settings banner", tint = NeonCyan)
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss settings banner", tint = colors.primary)
                         }
                     }
                 }
@@ -148,22 +149,60 @@ fun SettingsScreen(
 
         // 1. Live Status Counters
         item {
-            SettingsPanel("STATUS OVERVIEW", NeonCyan) {
+            SettingsPanel("STATUS OVERVIEW", colors.primary) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StatTile("MEMORIES", "$memoryCount", NeonCyan, Modifier.weight(1f))
-                    StatTile("PINNED", "$pinnedCount", AmberPulse, Modifier.weight(1f))
-                    StatTile("JOURNALS", "$journalCount", NeonViolet, Modifier.weight(1f))
-                    StatTile("DISCORD", discordStatus, EmeraldSignal, Modifier.weight(1f))
+                    StatTile("MEMORIES", "$memoryCount", colors.primary, Modifier.weight(1f))
+                    StatTile("PINNED", "$pinnedCount", colors.tertiary, Modifier.weight(1f))
+                    StatTile("JOURNALS", "$journalCount", colors.secondary, Modifier.weight(1f))
+                    StatTile("DISCORD", discordStatus, successColor, Modifier.weight(1f))
                 }
             }
         }
 
-        // 2. LLM Endpoint & Encrypted Key Config
+        // 2. Appearance (Dynamic Material 3 Color Scheme + Dark/Light/System)
         item {
-            SettingsPanel("LLM ENDPOINT (ENCRYPTED KEYSTORE)", NeonCyan) {
+            SettingsPanel("APPEARANCE & MATERIAL 3 THEME", colors.secondary) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.themeMode == mode,
+                            onClick = { viewModel.setThemeMode(mode) },
+                            label = {
+                                Text(
+                                    text = mode.name,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("theme_mode_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+                ToggleRow(
+                    title = "Dynamic Color (Material You)",
+                    subtitle = if (dynamicSupported) {
+                        "Adapt palette from system wallpaper on Android 12+; falls back to Seven palette when OFF."
+                    } else {
+                        "Requires Android 12+ (API 31); using Seven dark/light palette on this device."
+                    },
+                    checked = settings.dynamicColorEnabled && dynamicSupported,
+                    enabled = dynamicSupported,
+                    onCheckedChange = viewModel::setDynamicColorEnabled,
+                    testTag = "toggle_dynamic_color"
+                )
+            }
+        }
+
+        // 3. LLM Endpoint & Encrypted Key Config
+        item {
+            SettingsPanel("LLM ENDPOINT (ENCRYPTED KEYSTORE)", colors.primary) {
                 OutlinedTextField(
                     value = llmEndpoint,
                     onValueChange = { llmEndpoint = it },
@@ -206,7 +245,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = { showClearSecretsDialog = true },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonAlert),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
                         modifier = Modifier.testTag("clear_secrets_button")
                     ) {
                         Text("Clear Secrets")
@@ -215,9 +254,9 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Context Toggles (Strict OFF Enforcement)
+        // 4. Context Toggles (Strict OFF Enforcement)
         item {
-            SettingsPanel("CONTEXT & LOCAL TOOL GATES (STRICT OFF)", NeonViolet) {
+            SettingsPanel("CONTEXT & LOCAL TOOL GATES (STRICT OFF)", colors.secondary) {
                 ToggleRow(
                     title = "Include Memory Vault context",
                     subtitle = "When OFF: blocks both system-prompt injection AND memory_search/memory_save tools.",
@@ -242,9 +281,9 @@ fun SettingsScreen(
             }
         }
 
-        // 4. In-App Phone Sensors (ALL 4 OFF by default)
+        // 5. In-App Phone Sensors (ALL 4 OFF by default)
         item {
-            SettingsPanel("IN-APP PHONE SENSORS (ALL OFF BY DEFAULT)", AmberPulse) {
+            SettingsPanel("IN-APP PHONE SENSORS (ALL OFF BY DEFAULT)", colors.tertiary) {
                 ToggleRow(
                     title = "1. Device Status",
                     subtitle = "Battery, ambient light, orientation, pressure — one-shot read, unregistered immediately.",
@@ -262,7 +301,7 @@ fun SettingsScreen(
                             Text("Test One-Shot Read", style = MaterialTheme.typography.labelSmall)
                         }
                         sensorTransient?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = EmeraldSignal)
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = successColor)
                         }
                     }
                 }
@@ -296,13 +335,23 @@ fun SettingsScreen(
                     },
                     testTag = "toggle_sensor_camera"
                 )
+                if (settings.sensorCameraSnapshotEnabled) {
+                    OutlinedButton(
+                        onClick = onOpenCamera,
+                        modifier = Modifier.testTag("settings_open_camera_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.camera_open_preview_button),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
             }
         }
 
-        // 5. External Tools (ALL OFF by default)
+        // 6. External Tools (ALL OFF by default)
         item {
-            SettingsPanel("EXTERNAL TOOLS (ALL OFF BY DEFAULT)", NeonCyan) {
-                // Perplexity
+            SettingsPanel("EXTERNAL TOOLS (ALL OFF BY DEFAULT)", colors.primary) {
                 ToggleRow(
                     title = "Perplexity Web Search",
                     subtitle = "Switch-gated HTTPS calls to api.perplexity.ai/chat/completions.",
@@ -342,7 +391,6 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(6.dp))
 
-                // Read-Only GitHub
                 ToggleRow(
                     title = "Read-Only GitHub",
                     subtitle = "api.github.com listFiles / getFile ONLY — never writes or uploads memories.",
@@ -382,7 +430,6 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(6.dp))
 
-                // HTTP JSON-RPC MCP Client
                 ToggleRow(
                     title = "HTTP JSON-RPC MCP Client",
                     subtitle = "tools/list & tools/call ONLY over https:// or http://127.0.0.1 (no stdio/process spawn).",
@@ -422,9 +469,9 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Optional Discord Bridge (OFF by default, no auto-start at boot)
+        // 7. Optional Discord Bridge (OFF by default, no auto-start at boot)
         item {
-            SettingsPanel("OPTIONAL DISCORD BRIDGE (OFF BY DEFAULT)", NeonViolet) {
+            SettingsPanel("OPTIONAL DISCORD BRIDGE (OFF BY DEFAULT)", colors.secondary) {
                 ToggleRow(
                     title = "Run Discord Bridge Service",
                     subtitle = "Non-exported dataSync foreground service, allowlist + 6-turn bot circuit breaker, no boot auto-start.",
@@ -494,9 +541,9 @@ fun SettingsScreen(
             }
         }
 
-        // 7. Diagnostic Log (Closed Action Codes Only — Last 100 Entries)
+        // 8. Diagnostic Log (Closed Action Codes Only — Last 100 Entries)
         item {
-            SettingsPanel("DIAGNOSTIC LOG (CLOSED CODES ONLY • LAST 100)", EmeraldSignal) {
+            SettingsPanel("DIAGNOSTIC LOG (CLOSED CODES ONLY • LAST 100)", successColor) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -505,11 +552,11 @@ fun SettingsScreen(
                     Text(
                         text = "(timestamp | action_code | OK/FAIL) — zero content or secrets",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = viewModel::clearDiagnosticLog) {
-                        Text("Clear", color = CrimsonAlert)
+                        Text("Clear", color = colors.error)
                     }
                 }
 
@@ -519,8 +566,8 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(ObsidianVoid, RoundedCornerShape(6.dp))
-                            .border(0.5.dp, PanelBorder, RoundedCornerShape(6.dp))
+                            .background(colors.background, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, colors.outline, RoundedCornerShape(6.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -528,14 +575,14 @@ fun SettingsScreen(
                             Text(
                                 text = entry.formatLine(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (entry.ok) EmeraldSignal else CrimsonAlert
+                                color = if (entry.ok) successColor else colors.error
                             )
                         }
                         if (diagnostics.size > 30) {
                             Text(
                                 text = "... +${diagnostics.size - 30} older entries (100 max buffer)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.onSurfaceVariant
                             )
                         }
                     }
@@ -547,7 +594,7 @@ fun SettingsScreen(
     if (showClearSecretsDialog) {
         AlertDialog(
             onDismissRequest = { showClearSecretsDialog = false },
-            containerColor = DeepSpacePanel,
+            containerColor = colors.surface,
             title = { Text("Clear All Stored Secrets?", style = MaterialTheme.typography.titleMedium) },
             text = { Text("This wipes your LLM API key, Perplexity key, GitHub PAT, MCP token, and Discord Bot token from EncryptedSharedPreferences.") },
             confirmButton = {
@@ -558,7 +605,7 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.testTag("confirm_clear_secrets_button")
                 ) {
-                    Text("Clear Secrets", color = CrimsonAlert)
+                    Text("Clear Secrets", color = colors.error)
                 }
             },
             dismissButton = {
@@ -574,8 +621,9 @@ private fun SettingsPanel(
     accent: Color,
     content: @Composable () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = DeepSpacePanel,
+        color = colors.surface,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -598,16 +646,17 @@ private fun StatTile(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .background(ObsidianVoid, RoundedCornerShape(8.dp))
+            .background(colors.background, RoundedCornerShape(8.dp))
             .border(0.5.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
             .padding(vertical = 8.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(value, style = MaterialTheme.typography.titleSmall, color = accent, maxLines = 1)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
     }
 }
 
@@ -617,19 +666,22 @@ private fun ToggleRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    testTag: String
+    testTag: String,
+    enabled: Boolean = true
 ) {
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )

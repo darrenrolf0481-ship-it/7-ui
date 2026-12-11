@@ -5,12 +5,13 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
 ## Features
 
 1. **Chat Screen**: Local Room/SQLite conversation history, status indicator, Clear Chat confirmation dialog (preserves saved memories), collapsible `148.dp` Live Portrait Stage (collapsed by default), `100%` pure Jetpack Compose Canvas Avatar (`ChatAvatarCanvas.kt` with 4 portrait styles, 5 hairstyles, 4 attires, 5 3D-feel geometric forms, 6 moods, 6 palettes, 5 auras, energy slider, blinking, and LOD scaling), `AvatarCustomizerDialog` (`156.dp` preview), and optional `[[avatar: ...]]` reply directive parser.
-2. **Memory Vault Screen**: Local Room/SQLite store with search, pinned filter, create/edit/delete, and Storage Access Framework (SAF) Export/Import writing **both** a lossless JSON bundle (`seven-backup-YYYYMMDD-HHmmss.json`, `schemaVersion = 1`) and in-place Obsidian Markdown files (`Obsidian/Journals/Seven YYYY-MM-DD.md`, `Obsidian/Memories/Memories Index.md`, `Obsidian/Memories/<safe-title>-<shortId>.md`), with a hard 10 MB streaming import cap (`readStreamBounded`).
+2. **Memory Vault & Memory Mesh Visualization**: Local Room/SQLite store with search, pinned filter, create/edit/delete, an interactive **Memory Mesh** visualization screen (`MemoryVisualizationRoute`, pan/pinch-to-zoom shared-tag constellation graph, node inspector, and tag cluster distribution chart), and Storage Access Framework (SAF) Export/Import writing **both** a lossless JSON bundle (`seven-backup-YYYYMMDD-HHmmss.json`, `schemaVersion = 1`) and in-place Obsidian Markdown files (`Obsidian/Journals/Seven YYYY-MM-DD.md`, `Obsidian/Memories/Memories Index.md`, `Obsidian/Memories/<safe-title>-<shortId>.md`), with a hard 10 MB streaming import cap (`readStreamBounded`).
 3. **Journal Screen**: Daily `YYYY-MM-DD` journal entries stored locally in Room and automatically included in SAF JSON + Obsidian Markdown backups.
 4. **Settings & Status Screen**:
+   - **Appearance**: Material 3 dynamic color (Android 12+ Material You) with System / Dark / Light theme switching and custom dark/light fallback palettes across all screens.
    - HTTPS-only (or `http://127.0.0.1` loopback) OpenAI-compatible LLM endpoint, Model ID, and Android Keystore `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`) secret storage with one-tap **Clear Secrets**.
    - Strict OFF enforcement for Memory Vault & Journal context toggles (blocking both system-prompt injection and local tools when OFF).
-   - 4 OFF-by-default phone sensors: Device Status, Coarse Location (`ACCESS_COARSE_LOCATION` only, 2-decimal ~1 km rounding, 10 s timeout), Speech/TTS (1–400 chars), and user-button-only in-memory Camera Snapshot (`<= 1024 px` long side, zero disk writes, never exposed as a model tool).
+   - 4 OFF-by-default phone sensors: Device Status, Coarse Location (`ACCESS_COARSE_LOCATION` only, 2-decimal ~1 km rounding, 10 s timeout), Speech/TTS (1–400 chars), and user-button-only in-memory Camera Snapshot (`<= 1024 px` long side, zero disk writes, never exposed as a model tool) with an interactive CameraX preview & capture screen (`CameraCaptureRoute`) offering live viewfinder, tap-to-focus, flash/lens controls, and in-memory Retake/Attach review.
    - 3 OFF-by-default external tools: Perplexity Search, Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only), with a hard 4-round tool-calling cap (5th round omits `tools`).
    - Optional OFF-by-default Discord Bridge (`DiscordBridgeService`, non-exported `dataSync`, `START_NOT_STICKY`, one-tap Stop notification, allowlist + 6-turn bot circuit breaker, reply sanitizer/chunker).
    - Closed-action-code Diagnostic Log (last 100 entries of `timestamp | action_code | OK/FAIL`, zero content or secrets).
@@ -49,7 +50,9 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
 | `androidx.documentfile:documentfile` | `1.0.1` | Android Storage Access Framework (SAF) folder/file backup & restore |
 | `com.squareup.okhttp3:okhttp` | `4.12.0` | Redirect-disabled HTTPS/loopback HTTP client & Discord WebSocket |
 | `com.squareup.moshi:moshi`, `moshi-kotlin` | `1.15.2` | JSON serialization for LLM, MCP, Discord, and SAF backups |
-| `androidx.camera:camera-core`, `camera2`, `lifecycle` | `1.4.1` | In-memory CameraX `ImageProxy` capture |
+| `androidx.camera:camera-core`, `camera2`, `lifecycle`, `view` | `1.4.1` | CameraX `PreviewView` live viewfinder & in-memory `ImageProxy` capture |
+| `androidx.navigation:navigation-compose` | `2.8.9` | Jetpack Compose navigation graph & backstack management |
+| `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.8.0` | Type-safe `@Serializable` Compose navigation route keys |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.10.1` | Structured asynchronous execution |
 | `junit:junit` (test) | `4.13.2` | JVM unit testing |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test` (test) | `1.10.1` | Coroutine unit testing |

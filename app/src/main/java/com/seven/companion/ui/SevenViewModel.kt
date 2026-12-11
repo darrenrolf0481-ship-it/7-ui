@@ -1,6 +1,7 @@
 package com.seven.companion.ui
 
 import android.net.Uri
+import androidx.camera.core.ImageCapture
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -18,6 +19,7 @@ import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticEntry
 import com.seven.companion.security.ValidationResult
 import com.seven.companion.sensors.InMemoryCameraSnapshot
+import com.seven.companion.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -115,6 +117,20 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 }
             )
         }
+    }
+
+    /**
+     * Captures a single frame in memory from the live CameraX preview screen's bound ImageCapture.
+     * Strictly user-button-triggered — never exposed as a model tool.
+     */
+    suspend fun captureFromPreview(imageCapture: ImageCapture): Result<InMemoryCameraSnapshot> {
+        return app.sensorsManager.captureFromImageCaptureInMemory(imageCapture)
+    }
+
+    fun attachCapturedSnapshot(snapshot: InMemoryCameraSnapshot) {
+        _pendingSnapshot.value = snapshot
+        _chatStatusMessage.value =
+            "In-memory snapshot ready (${snapshot.width}x${snapshot.height} px, zero disk writes)."
     }
 
     fun speakMessage(text: String) {
@@ -302,6 +318,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
         _settingsBanner.value = "All stored API keys, PATs, and tokens cleared."
     }
+
+    fun setThemeMode(mode: AppThemeMode) = app.settingsManager.setThemeMode(mode)
+    fun setDynamicColorEnabled(enabled: Boolean) = app.settingsManager.setDynamicColorEnabled(enabled)
 
     fun setIncludeMemoryContext(enabled: Boolean) = app.settingsManager.setIncludeMemoryContext(enabled)
     fun setIncludeJournalContext(enabled: Boolean) = app.settingsManager.setIncludeJournalContext(enabled)

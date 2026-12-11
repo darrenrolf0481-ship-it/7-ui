@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.seven.companion.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -94,7 +95,10 @@ data class AppSettingsSnapshot(
     val maskedDiscordBotToken: String = "",
     val discordOwnerId: String = "",
     val discordAllowedBotIds: String = "",
-    val discordAllowedChannelId: String = ""
+    val discordAllowedChannelId: String = "",
+
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val dynamicColorEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_LLM_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -155,7 +159,12 @@ class EncryptedSettingsManager(
             maskedDiscordBotToken = DiagnosticRedactor.maskSecret(discordTok),
             discordOwnerId = store.getString(KEY_DISCORD_OWNER_ID, ""),
             discordAllowedBotIds = store.getString(KEY_DISCORD_ALLOWED_BOT_IDS, ""),
-            discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, "")
+            discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, ""),
+
+            themeMode = runCatching {
+                AppThemeMode.valueOf(store.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name))
+            }.getOrDefault(AppThemeMode.SYSTEM),
+            dynamicColorEnabled = store.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, true)
         )
     }
 
@@ -305,6 +314,16 @@ class EncryptedSettingsManager(
         refresh()
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        store.putString(KEY_THEME_MODE, mode.name)
+        refresh()
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_DYNAMIC_COLOR_ENABLED, enabled)
+        refresh()
+    }
+
     fun clearSecrets() {
         store.remove(KEY_LLM_API_KEY)
         store.remove(KEY_PERPLEXITY_API_KEY)
@@ -348,5 +367,8 @@ class EncryptedSettingsManager(
         private const val KEY_DISCORD_OWNER_ID = "discord_owner_id"
         private const val KEY_DISCORD_ALLOWED_BOT_IDS = "discord_allowed_bot_ids"
         private const val KEY_DISCORD_ALLOWED_CHANNEL_ID = "discord_allowed_channel_id"
+
+        private const val KEY_THEME_MODE = "ui_theme_mode"
+        private const val KEY_DYNAMIC_COLOR_ENABLED = "ui_dynamic_color_enabled"
     }
 }

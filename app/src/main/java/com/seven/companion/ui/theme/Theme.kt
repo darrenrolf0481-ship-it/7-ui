@@ -1,12 +1,21 @@
 package com.seven.companion.ui.theme
 
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -15,18 +24,46 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seven.companion.R
 
-val ObsidianVoid = Color(0xFF000008)
-val DeepSpacePanel = Color(0xFF0B0B1A)
-val ElevatedPanel = Color(0xFF121228)
-val PanelBorder = Color(0xFF23254A)
-val NeonCyan = Color(0xFF00F3FF)
-val NeonViolet = Color(0xFF9D00FF)
-val AmberPulse = Color(0xFFFFB300)
-val EmeraldSignal = Color(0xFF00FF99)
-val CrimsonAlert = Color(0xFFFF2A6D)
-val TextBright = Color(0xFFEAEBFF)
-val TextDim = Color(0xFF969AC0)
-val TextGhost = Color(0xFF5D6188)
+enum class AppThemeMode {
+    SYSTEM,
+    DARK,
+    LIGHT
+}
+
+@Immutable
+data class SevenExtendedColors(
+    val success: Color
+)
+
+val LocalSevenColors = staticCompositionLocalOf {
+    SevenExtendedColors(success = EmeraldSignalDark)
+}
+
+// Dark fallback palette (Obsidian deep-space aesthetic)
+private val ObsidianVoid = Color(0xFF000008)
+private val DeepSpacePanel = Color(0xFF0B0B1A)
+private val ElevatedPanel = Color(0xFF121228)
+private val PanelBorder = Color(0xFF23254A)
+private val NeonCyan = Color(0xFF00F3FF)
+private val NeonViolet = Color(0xFF9D00FF)
+private val AmberPulse = Color(0xFFFFB300)
+private val EmeraldSignalDark = Color(0xFF00FF99)
+private val CrimsonAlert = Color(0xFFFF2A6D)
+private val TextBright = Color(0xFFEAEBFF)
+private val TextDim = Color(0xFF969AC0)
+
+// Light fallback palette (Crisp lunar daylight with accessible contrast)
+private val LunarBackground = Color(0xFFF4F6FC)
+private val LunarSurface = Color(0xFFFFFFFF)
+private val LunarSurfaceVariant = Color(0xFFE7ECF8)
+private val LunarOutline = Color(0xFFC2CAE0)
+private val DeepCyanLight = Color(0xFF006978)
+private val DeepVioletLight = Color(0xFF6B21A8)
+private val DeepAmberLight = Color(0xFF9A5B00)
+private val EmeraldSignalLight = Color(0xFF007A4B)
+private val CrimsonAlertLight = Color(0xFFC6164E)
+private val TextInkLight = Color(0xFF0F1326)
+private val TextMutedLight = Color(0xFF474E6B)
 
 val OrbitronFont = FontFamily(
     Font(R.font.orbitron, FontWeight.Normal),
@@ -46,7 +83,7 @@ val JetBrainsMonoFont = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
-private val SevenDarkColorScheme = darkColorScheme(
+val SevenDarkColorScheme = darkColorScheme(
     primary = NeonCyan,
     onPrimary = Color(0xFF001A1E),
     primaryContainer = Color(0xFF00363D),
@@ -71,6 +108,33 @@ private val SevenDarkColorScheme = darkColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFF420A1E),
     onErrorContainer = Color(0xFFFFB4C8)
+)
+
+val SevenLightColorScheme = lightColorScheme(
+    primary = DeepCyanLight,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFB3F3FF),
+    onPrimaryContainer = Color(0xFF001F24),
+    secondary = DeepVioletLight,
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFEDD9FF),
+    onSecondaryContainer = Color(0xFF26004D),
+    tertiary = DeepAmberLight,
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFE1B3),
+    onTertiaryContainer = Color(0xFF331B00),
+    background = LunarBackground,
+    onBackground = TextInkLight,
+    surface = LunarSurface,
+    onSurface = TextInkLight,
+    surfaceVariant = LunarSurfaceVariant,
+    onSurfaceVariant = TextMutedLight,
+    outline = LunarOutline,
+    outlineVariant = Color(0xFFD9DFF0),
+    error = CrimsonAlertLight,
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFD9E2),
+    onErrorContainer = Color(0xFF3F0014)
 )
 
 val SevenTypography = Typography(
@@ -145,11 +209,39 @@ val SevenShapes = Shapes(
 )
 
 @Composable
-fun SevenTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = SevenDarkColorScheme,
-        typography = SevenTypography,
-        shapes = SevenShapes,
-        content = content
+fun isDarkThemeResolved(themeMode: AppThemeMode): Boolean = when (themeMode) {
+    AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    AppThemeMode.DARK -> true
+    AppThemeMode.LIGHT -> false
+}
+
+@Composable
+fun SevenTheme(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    dynamicColor: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val darkTheme = isDarkThemeResolved(themeMode)
+    val context = LocalContext.current
+
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> SevenDarkColorScheme
+        else -> SevenLightColorScheme
+    }
+
+    val extendedColors = SevenExtendedColors(
+        success = if (darkTheme) EmeraldSignalDark else EmeraldSignalLight
     )
+
+    CompositionLocalProvider(LocalSevenColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = SevenTypography,
+            shapes = SevenShapes,
+            content = content
+        )
+    }
 }

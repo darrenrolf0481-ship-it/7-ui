@@ -406,6 +406,66 @@ class PhoneSensorsManager(
         }
     }
 
+    /**
+     * Captures a single frame strictly in memory from an already-bound CameraX ImageCapture
+     * (used by the interactive CameraCaptureScreen preview). Enforces the exact same sensor switch,
+     * CAMERA permission check, <= 1024 px downscale, zero-disk-write guarantee, and closed-code
+     * diagnostic logging. User-button-triggered only — NEVER exposed as a model tool.
+     */
+    suspend fun captureFromImageCaptureInMemory(
+        imageCapture: ImageCapture
+    ): Result<InMemoryCameraSnapshot> {
+        val snap = settings.state.value
+        PhoneSensorsPolicy.requireSensorEnabled(snap.sensorCameraSnapshotEnabled, "camera_snapshot")
+            .onFailure {
+                diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
+                return Result.failure(it)
+            }
+
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
+            return Result.failure(SecurityException("Camera permission not granted."))
+        }
+
+        val executor = Executors.newSingleThreadExecutor()
+        return try {
+            val proxy = suspendCancellableCoroutine<ImageProxy> { cont ->
+                imageCapture.takePicture(
+                    executor,
+                    object : ImageCapture.OnImageCapturedCallback() {
+                        override fun onCaptureSuccess(image: ImageProxy) {
+                            if (cont.isActive) cont.resume(image) else image.close()
+                        }
+
+                        override fun onError(exception: ImageCaptureException) {
+                            if (cont.isActive) cont.resumeWithException(exception)
+                        }
+                    }
+                )
+            }
+
+            val result = withContext(Dispatchers.Default) {
+                try {
+                    encodeImageProxyInMemory(proxy)
+                } finally {
+                    proxy.close()
+                }
+            }
+
+            diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, true)
+            Result.success(result)
+        } catch (e: Exception) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
+            Result.failure(e)
+        } finally {
+            executor.shutdown()
+        }
+    }
+
     private fun encodeImageProxyInMemory(proxy: ImageProxy): InMemoryCameraSnapshot {
         val buffer = proxy.planes[0].buffer
         val bytes = ByteArray(buffer.remaining())

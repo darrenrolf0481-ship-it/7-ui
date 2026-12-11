@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
@@ -51,27 +51,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.seven.companion.R
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.ui.SevenViewModel
-import com.seven.companion.ui.theme.AmberPulse
-import com.seven.companion.ui.theme.CrimsonAlert
-import com.seven.companion.ui.theme.DeepSpacePanel
-import com.seven.companion.ui.theme.ElevatedPanel
-import com.seven.companion.ui.theme.EmeraldSignal
-import com.seven.companion.ui.theme.NeonCyan
-import com.seven.companion.ui.theme.NeonViolet
-import com.seven.companion.ui.theme.ObsidianVoid
-import com.seven.companion.ui.theme.PanelBorder
+import com.seven.companion.ui.theme.LocalSevenColors
 
 @Composable
 fun MemoryVaultScreen(
     viewModel: SevenViewModel,
+    onOpenVisualization: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allMemories by viewModel.memories.collectAsStateWithLifecycle()
     val backupBanner by viewModel.backupBanner.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    val successColor = LocalSevenColors.current.success
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var pinnedOnly by rememberSaveable { mutableStateOf(false) }
@@ -108,15 +105,15 @@ fun MemoryVaultScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
+            .background(colors.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Vault Header + SAF Backup Actions
             Surface(
-                color = DeepSpacePanel,
+                color = colors.surface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.5.dp, PanelBorder)
+                    .border(0.5.dp, colors.outline)
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -127,12 +124,29 @@ fun MemoryVaultScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("MEMORY VAULT", style = MaterialTheme.typography.titleMedium, color = NeonCyan)
-                        Text(
-                            "${allMemories.size} ITEMS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NeonViolet
-                        )
+                        Column {
+                            Text("MEMORY VAULT", style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                            Text(
+                                "${allMemories.size} ITEMS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.secondary
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenVisualization,
+                            modifier = Modifier.testTag("open_memory_visualization_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Hub,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.memory_viz_open_button),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
 
                     Row(
@@ -188,12 +202,12 @@ fun MemoryVaultScreen(
 
             backupBanner?.let { banner ->
                 Surface(
-                    color = ElevatedPanel,
+                    color = colors.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .border(1.dp, EmeraldSignal.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .border(1.dp, successColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
@@ -202,11 +216,11 @@ fun MemoryVaultScreen(
                         Text(
                             text = banner,
                             style = MaterialTheme.typography.bodySmall,
-                            color = EmeraldSignal,
+                            color = successColor,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = viewModel::dismissBackupBanner, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss backup banner", tint = EmeraldSignal)
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss backup banner", tint = successColor)
                         }
                     }
                 }
@@ -228,7 +242,7 @@ fun MemoryVaultScreen(
                             Text(
                                 text = "No memories yet. Tap + to create one or Import JSON from SAF.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.onSurfaceVariant
                             )
                         }
                     }
@@ -247,8 +261,8 @@ fun MemoryVaultScreen(
 
         FloatingActionButton(
             onClick = { showCreateDialog = true },
-            containerColor = NeonCyan,
-            contentColor = ObsidianVoid,
+            containerColor = colors.primary,
+            contentColor = colors.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
@@ -283,7 +297,7 @@ fun MemoryVaultScreen(
     deletingMemory?.let { mem ->
         AlertDialog(
             onDismissRequest = { deletingMemory = null },
-            containerColor = DeepSpacePanel,
+            containerColor = colors.surface,
             title = { Text("Delete Memory?", style = MaterialTheme.typography.titleMedium) },
             text = { Text("Permanently remove '${mem.title}' from the local Memory Vault?") },
             confirmButton = {
@@ -294,7 +308,7 @@ fun MemoryVaultScreen(
                     },
                     modifier = Modifier.testTag("confirm_delete_memory_button")
                 ) {
-                    Text("Delete", color = CrimsonAlert)
+                    Text("Delete", color = colors.error)
                 }
             },
             dismissButton = {
@@ -311,14 +325,15 @@ private fun MemoryCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = DeepSpacePanel,
+        color = colors.surface,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
             .border(
                 width = 1.dp,
-                color = if (memory.pinned) AmberPulse.copy(alpha = 0.5f) else PanelBorder,
+                color = if (memory.pinned) colors.tertiary.copy(alpha = 0.55f) else colors.outline,
                 shape = RoundedCornerShape(10.dp)
             )
     ) {
@@ -330,22 +345,22 @@ private fun MemoryCard(
                 Text(
                     text = memory.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (memory.pinned) AmberPulse else NeonCyan,
+                    color = if (memory.pinned) colors.tertiary else colors.primary,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onTogglePin, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Default.PushPin,
                         contentDescription = if (memory.pinned) "Unpin memory" else "Pin memory",
-                        tint = if (memory.pinned) AmberPulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (memory.pinned) colors.tertiary else colors.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit memory", tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Edit, contentDescription = "Edit memory", tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = colors.error, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -353,7 +368,7 @@ private fun MemoryCard(
                 Text(
                     text = memory.body,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = colors.onSurface
                 )
             }
 
@@ -361,7 +376,7 @@ private fun MemoryCard(
                 Text(
                     text = "TAGS: ${memory.tags}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = NeonViolet
+                    color = colors.secondary
                 )
             }
         }
@@ -374,6 +389,7 @@ private fun MemoryEditorDialog(
     onSave: (title: String, body: String, tags: String, pinned: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var body by remember(existing) { mutableStateOf(existing?.body ?: "") }
     var tags by remember(existing) { mutableStateOf(existing?.tags ?: "") }
@@ -381,12 +397,12 @@ private fun MemoryEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSpacePanel,
+        containerColor = colors.surface,
         title = {
             Text(
                 if (existing == null) "NEW MEMORY" else "EDIT MEMORY",
                 style = MaterialTheme.typography.titleMedium,
-                color = NeonCyan
+                color = colors.primary
             )
         },
         text = {

@@ -58,21 +58,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.avatar.AvatarCustomizerDialog
 import com.seven.companion.ui.avatar.ChatAvatarCanvas
-import com.seven.companion.ui.theme.AmberPulse
-import com.seven.companion.ui.theme.CrimsonAlert
-import com.seven.companion.ui.theme.DeepSpacePanel
-import com.seven.companion.ui.theme.ElevatedPanel
-import com.seven.companion.ui.theme.EmeraldSignal
-import com.seven.companion.ui.theme.NeonCyan
-import com.seven.companion.ui.theme.NeonViolet
-import com.seven.companion.ui.theme.ObsidianVoid
-import com.seven.companion.ui.theme.PanelBorder
+import com.seven.companion.ui.theme.LocalSevenColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +71,7 @@ import java.util.Locale
 @Composable
 fun ChatScreen(
     viewModel: SevenViewModel,
+    onOpenCamera: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
@@ -89,7 +81,8 @@ fun ChatScreen(
     val statusMessage by viewModel.chatStatusMessage.collectAsStateWithLifecycle()
     val pendingSnapshot by viewModel.pendingSnapshot.collectAsStateWithLifecycle()
 
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val colors = MaterialTheme.colorScheme
+    val successColor = LocalSevenColors.current.success
     val listState = rememberLazyListState()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -112,19 +105,19 @@ fun ChatScreen(
         else -> "KEY REQUIRED"
     }
     val statusBadgeColor = when {
-        isSending -> AmberPulse
-        endpointReady -> EmeraldSignal
-        else -> CrimsonAlert
+        isSending -> colors.tertiary
+        endpointReady -> successColor
+        else -> colors.error
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
+            .background(colors.background)
             .drawBehind {
-                // Subtle holographic obsidian coordinate grid
+                // Subtle adaptive coordinate grid
                 val step = 48.dp.toPx()
-                val gridColor = NeonCyan.copy(alpha = 0.04f)
+                val gridColor = colors.primary.copy(alpha = 0.05f)
                 var x = 0f
                 while (x < size.width) {
                     drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
@@ -139,11 +132,11 @@ fun ChatScreen(
     ) {
         // Header bar
         Surface(
-            color = DeepSpacePanel,
+            color = colors.surface,
             tonalElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.5.dp, PanelBorder)
+                .border(0.5.dp, colors.outline)
         ) {
             Row(
                 modifier = Modifier
@@ -160,7 +153,7 @@ fun ChatScreen(
                     Text(
                         text = "SEVEN",
                         style = MaterialTheme.typography.titleMedium,
-                        color = NeonCyan
+                        color = colors.primary
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -177,10 +170,10 @@ fun ChatScreen(
                             color = statusBadgeColor
                         )
                         if (settings.includeMemoryContext) {
-                            Text("MEM", style = MaterialTheme.typography.labelSmall, color = NeonViolet)
+                            Text("MEM", style = MaterialTheme.typography.labelSmall, color = colors.secondary)
                         }
                         if (settings.includeJournalContext) {
-                            Text("JRN", style = MaterialTheme.typography.labelSmall, color = AmberPulse)
+                            Text("JRN", style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
                         }
                     }
                 }
@@ -192,7 +185,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = if (stageExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (stageExpanded) "Collapse Live Portrait Stage" else "Expand Live Portrait Stage",
-                        tint = NeonCyan
+                        tint = colors.primary
                     )
                 }
 
@@ -203,7 +196,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = "Customize Avatar",
-                        tint = NeonViolet
+                        tint = colors.secondary
                     )
                 }
 
@@ -214,7 +207,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Clear Chat History",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = colors.onSurfaceVariant
                     )
                 }
             }
@@ -230,8 +223,8 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(148.dp)
-                    .background(DeepSpacePanel.copy(alpha = 0.85f))
-                    .border(0.5.dp, NeonViolet.copy(alpha = 0.35f))
+                    .background(colors.surface.copy(alpha = 0.9f))
+                    .border(0.5.dp, colors.secondary.copy(alpha = 0.35f))
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("live_portrait_stage"),
                 contentAlignment = Alignment.Center
@@ -247,22 +240,22 @@ fun ChatScreen(
                         Text(
                             text = "LIVE PORTRAIT STAGE",
                             style = MaterialTheme.typography.labelMedium,
-                            color = NeonCyan
+                            color = colors.primary
                         )
                         Text(
                             text = "MODE: ${avatarConfig.mode.name}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                         Text(
                             text = "MOOD: ${avatarConfig.mood.name} • ${(avatarConfig.energy * 100).toInt()}%",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                         Text(
                             text = if (settings.allowAiAvatarControl) "AI DIRECTIVES: ON" else "AI DIRECTIVES: LOCKED",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (settings.allowAiAvatarControl) EmeraldSignal else AmberPulse
+                            color = if (settings.allowAiAvatarControl) successColor else colors.tertiary
                         )
                     }
                 }
@@ -272,11 +265,11 @@ fun ChatScreen(
         // Status banner if any
         statusMessage?.let { msg ->
             Surface(
-                color = ElevatedPanel,
+                color = colors.surfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .border(1.dp, AmberPulse.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
+                    .border(1.dp, colors.tertiary.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Row(
@@ -286,11 +279,11 @@ fun ChatScreen(
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AmberPulse,
+                        color = colors.tertiary,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = viewModel::dismissChatStatus, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss status", tint = AmberPulse)
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss status", tint = colors.tertiary)
                     }
                 }
             }
@@ -320,12 +313,12 @@ fun ChatScreen(
                         Text(
                             text = "LOCAL COMPANION TERMINAL",
                             style = MaterialTheme.typography.titleMedium,
-                            color = NeonCyan
+                            color = colors.primary
                         )
                         Text(
                             text = "Local-first storage active. Configure your HTTPS or 127.0.0.1 endpoint in Settings, then send a message below.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                     }
                 }
@@ -349,12 +342,12 @@ fun ChatScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = NeonCyan
+                            color = colors.primary
                         )
                         Text(
                             text = "SYNTHESIZING RESPONSE...",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeonCyan
+                            color = colors.primary
                         )
                     }
                 }
@@ -367,31 +360,31 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .background(ElevatedPanel, RoundedCornerShape(8.dp))
-                    .border(1.dp, NeonCyan.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .background(colors.surfaceVariant, RoundedCornerShape(8.dp))
+                    .border(1.dp, colors.primary.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "IN-MEMORY SNAPSHOT (${snap.width}x${snap.height} px)",
                     style = MaterialTheme.typography.labelSmall,
-                    color = NeonCyan,
+                    color = colors.primary,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = viewModel::clearPendingSnapshot, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Discard snapshot", tint = CrimsonAlert)
+                    Icon(Icons.Default.Close, contentDescription = "Discard snapshot", tint = colors.error)
                 }
             }
         }
 
         // Composer bar
         Surface(
-            color = DeepSpacePanel,
+            color = colors.surface,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.5.dp, PanelBorder)
+                .border(0.5.dp, colors.outline)
         ) {
             Row(
                 modifier = Modifier
@@ -400,18 +393,16 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (settings.sensorCameraSnapshotEnabled) {
-                    IconButton(
-                        onClick = { viewModel.captureSnapshotForChat(lifecycleOwner) },
-                        enabled = !isSending,
-                        modifier = Modifier.testTag("camera_snapshot_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CameraAlt,
-                            contentDescription = "Capture in-memory camera snapshot",
-                            tint = NeonCyan
-                        )
-                    }
+                IconButton(
+                    onClick = onOpenCamera,
+                    enabled = !isSending,
+                    modifier = Modifier.testTag("camera_snapshot_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = "Open CameraX snapshot preview",
+                        tint = if (settings.sensorCameraSnapshotEnabled) colors.primary else colors.onSurfaceVariant
+                    )
                 }
 
                 OutlinedTextField(
@@ -421,16 +412,16 @@ fun ChatScreen(
                         Text(
                             text = "Transmit message to Seven...",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                     },
                     singleLine = false,
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NeonCyan,
-                        unfocusedBorderColor = PanelBorder,
-                        focusedContainerColor = ObsidianVoid,
-                        unfocusedContainerColor = ObsidianVoid
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.outline,
+                        focusedContainerColor = colors.background,
+                        unfocusedContainerColor = colors.background
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -448,16 +439,16 @@ fun ChatScreen(
                         .size(48.dp)
                         .background(
                             if (!isSending && (inputText.isNotBlank() || pendingSnapshot != null))
-                                NeonCyan.copy(alpha = 0.16f) else Color.Transparent,
+                                colors.primary.copy(alpha = 0.16f) else Color.Transparent,
                             RoundedCornerShape(10.dp)
                         )
-                        .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                         .testTag("send_message_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send message",
-                        tint = NeonCyan
+                        tint = colors.primary
                     )
                 }
             }
@@ -480,7 +471,7 @@ fun ChatScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            containerColor = DeepSpacePanel,
+            containerColor = colors.surface,
             title = { Text("Clear Chat History?", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
@@ -496,7 +487,7 @@ fun ChatScreen(
                     },
                     modifier = Modifier.testTag("confirm_clear_chat_button")
                 ) {
-                    Text("Clear Chat", color = CrimsonAlert)
+                    Text("Clear Chat", color = colors.error)
                 }
             },
             dismissButton = {
@@ -515,6 +506,7 @@ private fun ChatBubble(
     onSpeak: () -> Unit
 ) {
     val isUser = message.role == "user"
+    val colors = MaterialTheme.colorScheme
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val timestampText = remember(message.timestamp) { timeFormatter.format(Date(message.timestamp)) }
 
@@ -526,12 +518,12 @@ private fun ChatBubble(
             modifier = Modifier
                 .widthIn(max = 310.dp)
                 .background(
-                    color = if (isUser) NeonCyan.copy(alpha = 0.09f) else NeonViolet.copy(alpha = 0.11f),
+                    color = if (isUser) colors.primary.copy(alpha = 0.10f) else colors.secondary.copy(alpha = 0.10f),
                     shape = RoundedCornerShape(10.dp)
                 )
                 .border(
                     width = 1.dp,
-                    color = if (isUser) NeonCyan.copy(alpha = 0.35f) else NeonViolet.copy(alpha = 0.35f),
+                    color = if (isUser) colors.primary.copy(alpha = 0.35f) else colors.secondary.copy(alpha = 0.35f),
                     shape = RoundedCornerShape(10.dp)
                 )
                 .padding(12.dp),
@@ -545,27 +537,27 @@ private fun ChatBubble(
                 Text(
                     text = if (isUser) "YOU" else "SEVEN",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isUser) NeonCyan else NeonViolet
+                    color = if (isUser) colors.primary else colors.secondary
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (message.hasSnapshotAttachment) {
                         Text(
                             text = "[SNAPSHOT] ",
                             style = MaterialTheme.typography.labelSmall,
-                            color = AmberPulse
+                            color = colors.tertiary
                         )
                     }
                     Text(
                         text = timestampText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.onSurfaceVariant
                     )
                     if (!isUser && ttsEnabled) {
                         IconButton(onClick = onSpeak, modifier = Modifier.size(28.dp)) {
                             Icon(
                                 imageVector = Icons.Default.VolumeUp,
                                 contentDescription = "Speak reply aloud",
-                                tint = NeonCyan,
+                                tint = colors.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -575,7 +567,7 @@ private fun ChatBubble(
             Text(
                 text = message.content,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.onSurface
             )
         }
     }
