@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +62,7 @@ class AndroidEncryptedKeyValueStore(context: Context) : SecureKeyValueStore {
 data class AppSettingsSnapshot(
     val llmEndpoint: String = DEFAULT_LLM_ENDPOINT,
     val llmModel: String = DEFAULT_LLM_MODEL,
+    val llmFallbackModels: String = DEFAULT_LLM_FALLBACK_MODELS,
     val hasLlmApiKey: Boolean = false,
     val maskedLlmApiKey: String = "",
 
@@ -102,7 +104,8 @@ data class AppSettingsSnapshot(
 ) {
     companion object {
         const val DEFAULT_LLM_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
-        const val DEFAULT_LLM_MODEL = "openai/gpt-4o-mini"
+        const val DEFAULT_LLM_MODEL = ModelFallbackRouter.DEFAULT_PRIMARY_MODEL
+        val DEFAULT_LLM_FALLBACK_MODELS: String = ModelFallbackRouter.DEFAULT_FALLBACK_MODELS_TEXT
         const val DEFAULT_PERPLEXITY_MODEL = "sonar"
     }
 }
@@ -125,6 +128,7 @@ class EncryptedSettingsManager(
         return AppSettingsSnapshot(
             llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
             llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
+            llmFallbackModels = store.getString(KEY_LLM_FALLBACK_MODELS, AppSettingsSnapshot.DEFAULT_LLM_FALLBACK_MODELS),
             hasLlmApiKey = llmKey.isNotBlank(),
             maskedLlmApiKey = DiagnosticRedactor.maskSecret(llmKey),
 
@@ -178,7 +182,12 @@ class EncryptedSettingsManager(
     fun getMcpAuthToken(): String = store.getString(KEY_MCP_AUTH_TOKEN, "")
     fun getDiscordBotToken(): String = store.getString(KEY_DISCORD_BOT_TOKEN, "")
 
-    fun saveLlmConfig(endpoint: String, model: String, apiKey: String?): ValidationResult {
+    fun saveLlmConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ): ValidationResult {
         val validation = EndpointValidator.validateEndpointUrl(endpoint)
         if (validation is ValidationResult.Invalid) {
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
@@ -186,6 +195,9 @@ class EncryptedSettingsManager(
         }
         store.putString(KEY_LLM_ENDPOINT, (validation as ValidationResult.Valid).normalized)
         store.putString(KEY_LLM_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_LLM_MODEL })
+        if (fallbackModels != null) {
+            store.putString(KEY_LLM_FALLBACK_MODELS, fallbackModels.trim())
+        }
         if (!apiKey.isNullOrBlank()) {
             store.putString(KEY_LLM_API_KEY, apiKey.trim())
         }
@@ -337,6 +349,7 @@ class EncryptedSettingsManager(
     companion object {
         private const val KEY_LLM_ENDPOINT = "llm_endpoint"
         private const val KEY_LLM_MODEL = "llm_model"
+        private const val KEY_LLM_FALLBACK_MODELS = "llm_fallback_models"
         private const val KEY_LLM_API_KEY = "secret_llm_api_key"
 
         private const val KEY_INCLUDE_MEMORY_CONTEXT = "ctx_include_memory"

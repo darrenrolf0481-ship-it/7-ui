@@ -229,18 +229,25 @@ class ToolCallingOrchestrator(
         val executedToolNames = mutableListOf<String>()
         var roundsExecuted = 0
 
+        val candidateModels = ModelFallbackRouter.buildCandidateChain(
+            primaryModel = settings.llmModel,
+            fallbackModelsRaw = settings.llmFallbackModels
+        )
+
         // Rounds 1..MAX_TOOL_ROUNDS allow tool calls; round MAX_TOOL_ROUNDS + 1 (5th) omits tools to force final text reply.
         for (round in 1..(MAX_TOOL_ROUNDS + 1)) {
             roundsExecuted = round
             val toolsForThisRound = if (round <= MAX_TOOL_ROUNDS) enabledTools else emptyList()
 
-            val response = llmGateway.complete(
-                endpoint = settings.llmEndpoint,
-                model = settings.llmModel,
-                apiKey = apiKey,
-                messages = workingMessages,
-                tools = toolsForThisRound
-            ).getOrElse { return Result.failure(it) }
+            val response = ModelFallbackRouter.executeWithFallback(candidateModels) { candidateModel ->
+                llmGateway.complete(
+                    endpoint = settings.llmEndpoint,
+                    model = candidateModel,
+                    apiKey = apiKey,
+                    messages = workingMessages,
+                    tools = toolsForThisRound
+                )
+            }.getOrElse { return Result.failure(it) }
 
             if (response.toolCalls.isEmpty() || round > MAX_TOOL_ROUNDS) {
                 return Result.success(

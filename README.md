@@ -71,6 +71,25 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
 
 ## Recent Changes
 
+### 2026-12-11 — Built-In Google Gemma Automatic Model Fallback Chain
+- **Files changed:**
+  - `app/src/main/java/com/seven/companion/network/ModelFallbackRouter.kt` *(new)*
+  - `app/src/main/java/com/seven/companion/network/LlmChatClient.kt`
+  - `app/src/main/java/com/seven/companion/security/EncryptedSettingsManager.kt`
+  - `app/src/main/java/com/seven/companion/network/ToolCallingOrchestrator.kt`
+  - `app/src/main/java/com/seven/companion/ui/SevenViewModel.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/SettingsScreen.kt`
+  - `app/src/test/java/com/seven/companion/ModelFallbackRouterTest.kt` *(new)*
+  - `README.md`
+- **What changed:**
+  - Replaced the placeholder default model with Seven's lineage default primary (`google/gemma-4-31b-it:free`) and built-in automatic fallback chain (`google/gemma-4-26b-a4b-it:free` → `google/gemma-4-31b-it` → `nvidia/nemotron-3.5-super-vl:free`).
+  - `OpenAiCompatibleLlmClient` now reports non-2xx HTTP status codes via `LlmHttpException`, and `ToolCallingOrchestrator` walks primary → fallbacks automatically on `402`, `404`, `408`, `429`, `5xx`, network `IOException`, or malformed/empty provider replies while stopping immediately on `401`/`403` auth errors or invalid endpoint arguments.
+  - Added an editable multi-line **Fallback Models** field and a one-tap **Reset to Google Gemma fallback chain** button in Settings, persisted via `EncryptedSharedPreferences`.
+  - Added JVM unit tests in `ModelFallbackRouterTest.kt`.
+- **Permissions added/removed:** none.
+- **Dependencies added/removed:** none.
+- **Security, network, storage, or logging changes:** `OpenAiCompatibleLlmClient` preserves strict HTTPS/loopback validation, redirect blocking, and zero logging interceptors; fallback model list is persisted alongside `llm_model` in `EncryptedSharedPreferences`.
+
 ### 2026-12-11 — Cosmetic Pigeon ("Iridescent Rock Dove / Moonlit Roost") UI Redesign
 - **Files changed (cosmetic only):**
   - `app/src/main/java/com/seven/companion/ui/theme/Theme.kt`

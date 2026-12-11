@@ -145,7 +145,7 @@ class OpenAiCompatibleLlmClient(
                 if (!response.isSuccessful) {
                     diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, false)
                     return@withContext Result.failure(
-                        IllegalStateException("LLM endpoint returned HTTP ${response.code}.")
+                        LlmHttpException(response.code, "LLM endpoint returned HTTP ${response.code}.")
                     )
                 }
                 val raw = response.body?.string().orEmpty()

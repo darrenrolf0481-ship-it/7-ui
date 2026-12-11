@@ -304,8 +304,13 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     // --- Settings & Controls ---
 
-    fun saveLlmConfig(endpoint: String, model: String, apiKey: String?) {
-        when (val res = app.settingsManager.saveLlmConfig(endpoint, model, apiKey)) {
+    fun saveLlmConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ) {
+        when (val res = app.settingsManager.saveLlmConfig(endpoint, model, apiKey, fallbackModels)) {
             is ValidationResult.Valid -> _settingsBanner.value = "LLM configuration saved securely."
             is ValidationResult.Invalid -> _settingsBanner.value = res.reason
         }

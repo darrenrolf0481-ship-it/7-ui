@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.R
+import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
 import com.seven.companion.ui.components.PigeonCrestEmblem
@@ -76,6 +77,7 @@ fun SettingsScreen(
     // Draft form states (never pre-populated with plaintext secrets)
     var llmEndpoint by remember(settings.llmEndpoint) { mutableStateOf(settings.llmEndpoint) }
     var llmModel by remember(settings.llmModel) { mutableStateOf(settings.llmModel) }
+    var llmFallbackModels by remember(settings.llmFallbackModels) { mutableStateOf(settings.llmFallbackModels) }
     var llmApiKeyInput by remember { mutableStateOf("") }
 
     var perplexityModel by remember(settings.perplexityModel) { mutableStateOf(settings.perplexityModel) }
@@ -263,10 +265,33 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = llmModel,
                     onValueChange = { llmModel = it },
-                    label = { Text("Model ID") },
+                    label = { Text("Primary Model ID") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("llm_model_input")
                 )
+                OutlinedTextField(
+                    value = llmFallbackModels,
+                    onValueChange = { llmFallbackModels = it },
+                    label = { Text("Fallback Models (auto-failover order, one per line)") },
+                    supportingText = {
+                        Text(
+                            "Tried in order on 402/404/408/429/5xx or network error. Stops on 401/403.",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth().testTag("llm_fallback_models_input")
+                )
+                TextButton(
+                    onClick = {
+                        llmModel = ModelFallbackRouter.DEFAULT_PRIMARY_MODEL
+                        llmFallbackModels = ModelFallbackRouter.DEFAULT_FALLBACK_MODELS_TEXT
+                    },
+                    modifier = Modifier.testTag("reset_gemma_chain_button")
+                ) {
+                    Text("Reset to Google Gemma fallback chain")
+                }
                 OutlinedTextField(
                     value = llmApiKeyInput,
                     onValueChange = { llmApiKeyInput = it },
@@ -286,7 +311,12 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.saveLlmConfig(llmEndpoint, llmModel, llmApiKeyInput.takeIf { it.isNotBlank() })
+                            viewModel.saveLlmConfig(
+                                endpoint = llmEndpoint,
+                                model = llmModel,
+                                apiKey = llmApiKeyInput.takeIf { it.isNotBlank() },
+                                fallbackModels = llmFallbackModels
+                            )
                             llmApiKeyInput = ""
                         },
                         modifier = Modifier.weight(1f).testTag("save_llm_config_button")
