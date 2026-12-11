@@ -1,10 +1,18 @@
 package com.seven.companion.ui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.dp
+import com.seven.companion.ui.theme.LocalSevenColors
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -69,41 +77,59 @@ private fun SevenBottomNavigationBar(
     onNavigate: (SevenTopLevelDestination) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val pigeon = LocalSevenColors.current
 
-    NavigationBar(
-        containerColor = colors.surface,
-        windowInsets = WindowInsets.navigationBars,
-        modifier = Modifier.testTag("bottom_navigation_bar")
-    ) {
-        SevenTopLevelDestination.entries.forEach { destination ->
-            val selected = currentDestination?.hierarchy?.any {
-                it.hasRoute(destination.route::class)
-            } == true
+    Column {
+        // Subtle iridescent pigeon neck-shimmer hairline above bottom navigation
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.5.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            pigeon.iridescentTeal.copy(alpha = 0.55f),
+                            pigeon.iridescentPlum.copy(alpha = 0.70f),
+                            pigeon.roostGold.copy(alpha = 0.45f),
+                        )
+                    )
+                )
+        )
+        NavigationBar(
+            containerColor = colors.surface,
+            windowInsets = WindowInsets.navigationBars,
+            modifier = Modifier.testTag("bottom_navigation_bar")
+        ) {
+            SevenTopLevelDestination.entries.forEach { destination ->
+                val selected = currentDestination?.hierarchy?.any {
+                    it.hasRoute(destination.route::class)
+                } == true
 
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onNavigate(destination) },
-                icon = {
-                    Icon(
-                        imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
-                        contentDescription = stringResource(destination.labelRes)
-                    )
-                },
-                label = {
-                    Text(
-                        text = stringResource(destination.labelRes),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.primary,
-                    selectedTextColor = colors.primary,
-                    indicatorColor = colors.primary.copy(alpha = 0.14f),
-                    unselectedIconColor = colors.onSurfaceVariant,
-                    unselectedTextColor = colors.onSurfaceVariant
-                ),
-                modifier = Modifier.testTag(destination.testTag)
-            )
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onNavigate(destination) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                            contentDescription = stringResource(destination.labelRes)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(destination.labelRes),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = pigeon.iridescentTeal,
+                        selectedTextColor = pigeon.iridescentTeal,
+                        indicatorColor = pigeon.iridescentPlum.copy(alpha = 0.18f),
+                        unselectedIconColor = colors.onSurfaceVariant,
+                        unselectedTextColor = colors.onSurfaceVariant
+                    ),
+                    modifier = Modifier.testTag(destination.testTag)
+                )
+            }
         }
     }
 }

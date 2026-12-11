@@ -57,6 +57,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.R
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.ui.SevenViewModel
+import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.PigeonCrestEmblem
+import com.seven.companion.ui.components.PigeonRoostBackdrop
 import com.seven.companion.ui.theme.LocalSevenColors
 
 @Composable
@@ -107,14 +110,14 @@ fun MemoryVaultScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
+        PigeonRoostBackdrop()
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Vault Header + SAF Backup Actions
             Surface(
-                color = colors.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(0.5.dp, colors.outline)
+                color = colors.surface.copy(alpha = 0.94f),
+                modifier = Modifier.fillMaxWidth()
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -124,13 +127,19 @@ fun MemoryVaultScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("MEMORY VAULT", style = MaterialTheme.typography.titleMedium, color = colors.primary)
-                            Text(
-                                "${allMemories.size} ITEMS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.secondary
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PigeonCrestEmblem(size = 30.dp)
+                            Column {
+                                Text("MEMORY VAULT", style = MaterialTheme.typography.titleMedium, color = LocalSevenColors.current.iridescentTeal)
+                                Text(
+                                    "${allMemories.size} ITEMS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalSevenColors.current.iridescentPlum
+                                )
+                            }
                         }
                         OutlinedButton(
                             onClick = onOpenVisualization,
@@ -197,6 +206,8 @@ fun MemoryVaultScreen(
                             modifier = Modifier.testTag("memory_pinned_filter")
                         )
                     }
+                }
+                FeatherDivider()
                 }
             }
 

@@ -30,40 +30,51 @@ enum class AppThemeMode {
     LIGHT
 }
 
+/**
+ * Extended Iridescent Rock-Dove (Pigeon) palette available on every screen,
+ * giving Seven a distinct moonlit-roost & neck-feather shimmer identity even
+ * when system dynamic colors are enabled.
+ */
 @Immutable
 data class SevenExtendedColors(
-    val success: Color
+    val success: Color,
+    val iridescentTeal: Color = PigeonNeckTealDark,
+    val iridescentPlum: Color = PigeonNeckPlumDark,
+    val doveSilver: Color = DovePearlDark,
+    val roostGold: Color = RoostDuskGoldDark,
+    val wingBarSlate: Color = WingBarSlateDark,
+    val isDark: Boolean = true
 )
 
 val LocalSevenColors = staticCompositionLocalOf {
     SevenExtendedColors(success = EmeraldSignalDark)
 }
 
-// Dark fallback palette (Obsidian deep-space aesthetic)
-private val ObsidianVoid = Color(0xFF000008)
-private val DeepSpacePanel = Color(0xFF0B0B1A)
-private val ElevatedPanel = Color(0xFF121228)
-private val PanelBorder = Color(0xFF23254A)
-private val NeonCyan = Color(0xFF00F3FF)
-private val NeonViolet = Color(0xFF9D00FF)
-private val AmberPulse = Color(0xFFFFB300)
-private val EmeraldSignalDark = Color(0xFF00FF99)
-private val CrimsonAlert = Color(0xFFFF2A6D)
-private val TextBright = Color(0xFFEAEBFF)
-private val TextDim = Color(0xFF969AC0)
+// Dark palette — "Moonlit Roost & Iridescent Rock Dove"
+private val RoostMidnight = Color(0xFF0D101B)
+private val DoveSlateSurface = Color(0xFF151929)
+private val PerchedStonePanel = Color(0xFF1E2438)
+private val WingBarSlateDark = Color(0xFF313954)
+private val PigeonNeckTealDark = Color(0xFF4FD1C5)
+private val PigeonNeckPlumDark = Color(0xFFC68BFF)
+private val RoostDuskGoldDark = Color(0xFFF4C57A)
+private val EmeraldSignalDark = Color(0xFF34D399)
+private val CrimsonAlert = Color(0xFFF45B7A)
+private val DovePearlDark = Color(0xFFEDF0F7)
+private val WingMistDark = Color(0xFFA0A9C4)
 
-// Light fallback palette (Crisp lunar daylight with accessible contrast)
-private val LunarBackground = Color(0xFFF4F6FC)
-private val LunarSurface = Color(0xFFFFFFFF)
-private val LunarSurfaceVariant = Color(0xFFE7ECF8)
-private val LunarOutline = Color(0xFFC2CAE0)
-private val DeepCyanLight = Color(0xFF006978)
-private val DeepVioletLight = Color(0xFF6B21A8)
-private val DeepAmberLight = Color(0xFF9A5B00)
-private val EmeraldSignalLight = Color(0xFF007A4B)
-private val CrimsonAlertLight = Color(0xFFC6164E)
-private val TextInkLight = Color(0xFF0F1326)
-private val TextMutedLight = Color(0xFF474E6B)
+// Light palette — "Morning Rooftop & Soft Dove Pearl"
+private val MorningPearlBackground = Color(0xFFF6F4F1)
+private val SoftFeatherSurface = Color(0xFFFFFFFF)
+private val LimestoneSurfaceVariant = Color(0xFFECEAE6)
+private val WingBarSlateLight = Color(0xFFC8CDD9)
+private val PigeonNeckTealLight = Color(0xFF0F766E)
+private val PigeonNeckPlumLight = Color(0xFF7E22CE)
+private val RoostDuskGoldLight = Color(0xFFB45309)
+private val EmeraldSignalLight = Color(0xFF047857)
+private val CrimsonAlertLight = Color(0xFFBE123C)
+private val DoveInkLight = Color(0xFF181C2B)
+private val WingMistLight = Color(0xFF525A73)
 
 val OrbitronFont = FontFamily(
     Font(R.font.orbitron, FontWeight.Normal),
@@ -84,57 +95,57 @@ val JetBrainsMonoFont = FontFamily(
 )
 
 val SevenDarkColorScheme = darkColorScheme(
-    primary = NeonCyan,
-    onPrimary = Color(0xFF001A1E),
-    primaryContainer = Color(0xFF00363D),
-    onPrimaryContainer = Color(0xFFA6F8FF),
-    secondary = NeonViolet,
-    onSecondary = Color(0xFFF6EAFF),
-    secondaryContainer = Color(0xFF2B0D4D),
-    onSecondaryContainer = Color(0xFFE4C6FF),
-    tertiary = AmberPulse,
-    onTertiary = Color(0xFF241600),
-    tertiaryContainer = Color(0xFF3E2900),
-    onTertiaryContainer = Color(0xFFFFE09E),
-    background = ObsidianVoid,
-    onBackground = TextBright,
-    surface = DeepSpacePanel,
-    onSurface = TextBright,
-    surfaceVariant = ElevatedPanel,
-    onSurfaceVariant = TextDim,
-    outline = PanelBorder,
-    outlineVariant = Color(0xFF191B36),
+    primary = PigeonNeckTealDark,
+    onPrimary = Color(0xFF062320),
+    primaryContainer = Color(0xFF123B3A),
+    onPrimaryContainer = Color(0xFFB9F6EE),
+    secondary = PigeonNeckPlumDark,
+    onSecondary = Color(0xFF280D45),
+    secondaryContainer = Color(0xFF351D52),
+    onSecondaryContainer = Color(0xFFEDD6FF),
+    tertiary = RoostDuskGoldDark,
+    onTertiary = Color(0xFF2D1B02),
+    tertiaryContainer = Color(0xFF47300E),
+    onTertiaryContainer = Color(0xFFFFE6BD),
+    background = RoostMidnight,
+    onBackground = DovePearlDark,
+    surface = DoveSlateSurface,
+    onSurface = DovePearlDark,
+    surfaceVariant = PerchedStonePanel,
+    onSurfaceVariant = WingMistDark,
+    outline = WingBarSlateDark,
+    outlineVariant = Color(0xFF232940),
     error = CrimsonAlert,
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFF420A1E),
-    onErrorContainer = Color(0xFFFFB4C8)
+    errorContainer = Color(0xFF471222),
+    onErrorContainer = Color(0xFFFFC1CE)
 )
 
 val SevenLightColorScheme = lightColorScheme(
-    primary = DeepCyanLight,
+    primary = PigeonNeckTealLight,
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFB3F3FF),
-    onPrimaryContainer = Color(0xFF001F24),
-    secondary = DeepVioletLight,
+    primaryContainer = Color(0xFFCCFBF1),
+    onPrimaryContainer = Color(0xFF042F2E),
+    secondary = PigeonNeckPlumLight,
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFEDD9FF),
-    onSecondaryContainer = Color(0xFF26004D),
-    tertiary = DeepAmberLight,
+    secondaryContainer = Color(0xFFF3E8FF),
+    onSecondaryContainer = Color(0xFF3B0764),
+    tertiary = RoostDuskGoldLight,
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFE1B3),
-    onTertiaryContainer = Color(0xFF331B00),
-    background = LunarBackground,
-    onBackground = TextInkLight,
-    surface = LunarSurface,
-    onSurface = TextInkLight,
-    surfaceVariant = LunarSurfaceVariant,
-    onSurfaceVariant = TextMutedLight,
-    outline = LunarOutline,
-    outlineVariant = Color(0xFFD9DFF0),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF451A03),
+    background = MorningPearlBackground,
+    onBackground = DoveInkLight,
+    surface = SoftFeatherSurface,
+    onSurface = DoveInkLight,
+    surfaceVariant = LimestoneSurfaceVariant,
+    onSurfaceVariant = WingMistLight,
+    outline = WingBarSlateLight,
+    outlineVariant = Color(0xFFDDDCE2),
     error = CrimsonAlertLight,
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFD9E2),
-    onErrorContainer = Color(0xFF3F0014)
+    errorContainer = Color(0xFFFFE4E6),
+    onErrorContainer = Color(0xFF4C0519)
 )
 
 val SevenTypography = Typography(
@@ -143,28 +154,28 @@ val SevenTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = 2.sp
+        letterSpacing = 1.6.sp
     ),
     headlineSmall = TextStyle(
         fontFamily = OrbitronFont,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
-        letterSpacing = 1.5.sp
+        letterSpacing = 1.2.sp
     ),
     titleMedium = TextStyle(
         fontFamily = OrbitronFont,
         fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 1.6.sp
+        letterSpacing = 1.4.sp
     ),
     titleSmall = TextStyle(
         fontFamily = JetBrainsMonoFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 1.sp
+        letterSpacing = 0.8.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = RajdhaniFont,
@@ -189,23 +200,24 @@ val SevenTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.8.sp
+        letterSpacing = 0.7.sp
     ),
     labelSmall = TextStyle(
         fontFamily = JetBrainsMonoFont,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
-        letterSpacing = 1.sp
+        letterSpacing = 0.9.sp
     )
 )
 
+// Softer organic wing-curve shapes (distinct from sharp cyber terminals)
 val SevenShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(6.dp),
-    medium = RoundedCornerShape(10.dp),
-    large = RoundedCornerShape(14.dp),
-    extraLarge = RoundedCornerShape(18.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
@@ -233,7 +245,13 @@ fun SevenTheme(
     }
 
     val extendedColors = SevenExtendedColors(
-        success = if (darkTheme) EmeraldSignalDark else EmeraldSignalLight
+        success = if (darkTheme) EmeraldSignalDark else EmeraldSignalLight,
+        iridescentTeal = if (darkTheme) PigeonNeckTealDark else PigeonNeckTealLight,
+        iridescentPlum = if (darkTheme) PigeonNeckPlumDark else PigeonNeckPlumLight,
+        doveSilver = if (darkTheme) DovePearlDark else DoveInkLight,
+        roostGold = if (darkTheme) RoostDuskGoldDark else RoostDuskGoldLight,
+        wingBarSlate = if (darkTheme) WingBarSlateDark else WingBarSlateLight,
+        isDark = darkTheme
     )
 
     CompositionLocalProvider(LocalSevenColors provides extendedColors) {

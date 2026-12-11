@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -48,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.R
 import com.seven.companion.ui.SevenViewModel
+import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.PigeonCrestEmblem
 import com.seven.companion.ui.theme.AppThemeMode
 import com.seven.companion.ui.theme.LocalSevenColors
 
@@ -124,6 +127,53 @@ fun SettingsScreen(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Cosmetic Iridescent Pigeon Header Card
+        item {
+            val pigeon = LocalSevenColors.current
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                pigeon.iridescentTeal.copy(alpha = 0.50f),
+                                pigeon.iridescentPlum.copy(alpha = 0.55f),
+                                pigeon.roostGold.copy(alpha = 0.40f),
+                            )
+                        ),
+                        shape = RoundedCornerShape(20.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PigeonCrestEmblem(size = 42.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SEVEN • ROOST SETTINGS",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = pigeon.iridescentTeal
+                            )
+                            Text(
+                                text = "Iridescent Rock-Dove theme • All tools & bridges OFF by default",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FeatherDivider()
+                }
+            }
+        }
+
         // Banner
         settingsBanner?.let { banner ->
             item {

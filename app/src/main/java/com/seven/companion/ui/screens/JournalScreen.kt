@@ -43,6 +43,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.ui.SevenViewModel
+import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.PigeonCrestEmblem
+import com.seven.companion.ui.components.PigeonRoostBackdrop
+import com.seven.companion.ui.theme.LocalSevenColors
 import java.time.LocalDate
 
 @Composable
@@ -75,13 +79,13 @@ fun JournalScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
+        PigeonRoostBackdrop()
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(
-                color = colors.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(0.5.dp, colors.outline)
+                color = colors.surface.copy(alpha = 0.94f),
+                modifier = Modifier.fillMaxWidth()
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -91,11 +95,17 @@ fun JournalScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("DAILY JOURNAL", style = MaterialTheme.typography.titleMedium, color = colors.tertiary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PigeonCrestEmblem(size = 28.dp)
+                            Text("DAILY JOURNAL", style = MaterialTheme.typography.titleMedium, color = LocalSevenColors.current.roostGold)
+                        }
                         Text(
                             "${journals.size} ENTRIES • SAF SYNCED",
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.primary
+                            color = LocalSevenColors.current.iridescentTeal
                         )
                     }
                     OutlinedTextField(
@@ -108,6 +118,8 @@ fun JournalScreen(
                             .fillMaxWidth()
                             .testTag("journal_search_input")
                     )
+                }
+                FeatherDivider()
                 }
             }
 

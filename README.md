@@ -68,3 +68,23 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
 - Cannot sync memories to any cloud service, upload memories to GitHub, or expose the camera as an LLM tool.
 - Cannot log user chat messages, memories, journals, Discord messages/usernames, sensor readings, coordinates, images, or API keys.
 - Cannot fall back to plaintext `SharedPreferences` or allow Android Auto Backup (`android:allowBackup="false"`).
+
+## Recent Changes
+
+### 2026-12-11 — Cosmetic Pigeon ("Iridescent Rock Dove / Moonlit Roost") UI Redesign
+- **Files changed (cosmetic only):**
+  - `app/src/main/java/com/seven/companion/ui/theme/Theme.kt`
+  - `app/src/main/java/com/seven/companion/ui/components/PigeonVisuals.kt` *(new)*
+  - `app/src/main/java/com/seven/companion/ui/navigation/SevenMainScaffold.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/ChatScreen.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/MemoryVaultScreen.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/JournalScreen.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/SettingsScreen.kt`
+  - `README.md`
+- **What changed:**
+  - Replaced the cyber-obsidian neon cyan/grid look with a bespoke **Iridescent Rock Dove / Moonlit Roost** visual identity: twilight slate surfaces, iridescent pigeon-neck teal (`#4FD1C5`) + plum (`#C68BFF`) + warm dusk gold (`#F4C57A`), and softer wing-curved rounded shapes.
+  - Added pure Jetpack Compose Canvas visuals in `PigeonVisuals.kt`: `PigeonCrestEmblem` (sculpted rock-dove profile with shimmering teal-to-plum collar, twin dark wing-bars, and amber eye glint), `PigeonRoostBackdrop` (moonlit zenith glow, quiet resting rooftop pigeon silhouettes, and 5 slow drifting translucent feathers), and `FeatherDivider`.
+  - Applied the backdrop, crest emblem, iridescent hairlines, pill composer, and asymmetric wing-curved chat bubbles across Chat, Memory Vault, Journal, Settings, and the bottom navigation bar.
+- **Permissions added/removed:** none.
+- **Dependencies added/removed:** none.
+- **Security, network, storage, or logging changes:** none (strictly cosmetic UI).

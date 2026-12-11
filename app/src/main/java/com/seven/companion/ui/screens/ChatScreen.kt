@@ -53,8 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -63,6 +62,9 @@ import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.avatar.AvatarCustomizerDialog
 import com.seven.companion.ui.avatar.ChatAvatarCanvas
+import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.PigeonCrestEmblem
+import com.seven.companion.ui.components.PigeonRoostBackdrop
 import com.seven.companion.ui.theme.LocalSevenColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,7 +84,8 @@ fun ChatScreen(
     val pendingSnapshot by viewModel.pendingSnapshot.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.colorScheme
-    val successColor = LocalSevenColors.current.success
+    val pigeon = LocalSevenColors.current
+    val successColor = pigeon.success
     val listState = rememberLazyListState()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -100,61 +103,55 @@ fun ChatScreen(
     val isLoopback = settings.llmEndpoint.startsWith("http://127.0.0.1")
     val endpointReady = settings.hasLlmApiKey || isLoopback
     val statusBadgeText = when {
-        isSending -> "TRANSMITTING"
-        endpointReady -> "LINK READY"
+        isSending -> "IN FLIGHT"
+        endpointReady -> "AT THE ROOST"
         else -> "KEY REQUIRED"
     }
     val statusBadgeColor = when {
-        isSending -> colors.tertiary
-        endpointReady -> successColor
+        isSending -> pigeon.roostGold
+        endpointReady -> pigeon.iridescentTeal
         else -> colors.error
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .drawBehind {
-                // Subtle adaptive coordinate grid
-                val step = 48.dp.toPx()
-                val gridColor = colors.primary.copy(alpha = 0.05f)
-                var x = 0f
-                while (x < size.width) {
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                    x += step
-                }
-                var y = 0f
-                while (y < size.height) {
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += step
-                }
-            }
     ) {
-        // Header bar
+        // Moonlit roost & drifting iridescent feathers backdrop (cosmetic)
+        PigeonRoostBackdrop()
+
+        Column(modifier = Modifier.fillMaxSize()) {
+        // Header bar with iridescent pigeon shimmer accent
         Surface(
-            color = colors.surface,
+            color = colors.surface.copy(alpha = 0.94f),
             tonalElevation = 2.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(0.5.dp, colors.outline)
+            modifier = Modifier.fillMaxWidth()
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(modifier = Modifier.size(40.dp)) {
+                Box(modifier = Modifier.size(42.dp)) {
                     ChatAvatarCanvas(config = avatarConfig, isThinking = isSending)
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "SEVEN",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.primary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PigeonCrestEmblem(size = 20.dp, showMoonHalo = false)
+                        Text(
+                            text = "SEVEN",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = pigeon.iridescentTeal
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -170,10 +167,10 @@ fun ChatScreen(
                             color = statusBadgeColor
                         )
                         if (settings.includeMemoryContext) {
-                            Text("MEM", style = MaterialTheme.typography.labelSmall, color = colors.secondary)
+                            Text("MEM", style = MaterialTheme.typography.labelSmall, color = pigeon.iridescentPlum)
                         }
                         if (settings.includeJournalContext) {
-                            Text("JRN", style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
+                            Text("JRN", style = MaterialTheme.typography.labelSmall, color = pigeon.roostGold)
                         }
                     }
                 }
@@ -185,7 +182,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = if (stageExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (stageExpanded) "Collapse Live Portrait Stage" else "Expand Live Portrait Stage",
-                        tint = colors.primary
+                        tint = pigeon.iridescentTeal
                     )
                 }
 
@@ -196,7 +193,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = "Customize Avatar",
-                        tint = colors.secondary
+                        tint = pigeon.iridescentPlum
                     )
                 }
 
@@ -211,6 +208,8 @@ fun ChatScreen(
                     )
                 }
             }
+            FeatherDivider()
+            }
         }
 
         // Collapsible 148.dp Live Portrait Stage
@@ -223,8 +222,26 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(148.dp)
-                    .background(colors.surface.copy(alpha = 0.9f))
-                    .border(0.5.dp, colors.secondary.copy(alpha = 0.35f))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                colors.surface.copy(alpha = 0.92f),
+                                pigeon.iridescentPlum.copy(alpha = 0.10f),
+                                pigeon.iridescentTeal.copy(alpha = 0.08f),
+                                colors.surface.copy(alpha = 0.92f),
+                            )
+                        )
+                    )
+                    .border(
+                        width = 0.8.dp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                pigeon.iridescentTeal.copy(alpha = 0.45f),
+                                pigeon.iridescentPlum.copy(alpha = 0.55f),
+                                pigeon.roostGold.copy(alpha = 0.35f),
+                            )
+                        )
+                    )
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("live_portrait_stage"),
                 contentAlignment = Alignment.Center
@@ -237,11 +254,17 @@ fun ChatScreen(
                         ChatAvatarCanvas(config = avatarConfig, isThinking = isSending)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "LIVE PORTRAIT STAGE",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PigeonCrestEmblem(size = 18.dp, showMoonHalo = false)
+                            Text(
+                                text = "PERCHED PORTRAIT",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = pigeon.iridescentTeal
+                            )
+                        }
                         Text(
                             text = "MODE: ${avatarConfig.mode.name}",
                             style = MaterialTheme.typography.bodySmall,
@@ -255,7 +278,7 @@ fun ChatScreen(
                         Text(
                             text = if (settings.allowAiAvatarControl) "AI DIRECTIVES: ON" else "AI DIRECTIVES: LOCKED",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (settings.allowAiAvatarControl) successColor else colors.tertiary
+                            color = if (settings.allowAiAvatarControl) successColor else pigeon.roostGold
                         )
                     }
                 }
@@ -307,16 +330,18 @@ fun ChatScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(modifier = Modifier.size(96.dp)) {
+                        Box(modifier = Modifier.size(104.dp)) {
                             ChatAvatarCanvas(config = avatarConfig)
                         }
+                        PigeonCrestEmblem(size = 38.dp, showMoonHalo = true)
                         Text(
-                            text = "LOCAL COMPANION TERMINAL",
+                            text = "SEVEN • THE ROOST",
                             style = MaterialTheme.typography.titleMedium,
-                            color = colors.primary
+                            color = pigeon.iridescentTeal
                         )
+                        FeatherDivider(modifier = Modifier.widthIn(max = 180.dp))
                         Text(
-                            text = "Local-first storage active. Configure your HTTPS or 127.0.0.1 endpoint in Settings, then send a message below.",
+                            text = "Local-first roost active. Configure your HTTPS or 127.0.0.1 endpoint in Settings, then send a message below.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant
                         )
@@ -379,13 +404,13 @@ fun ChatScreen(
             }
         }
 
-        // Composer bar
+        // Composer bar (soft pill-curved wing style)
         Surface(
-            color = colors.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(0.5.dp, colors.outline)
+            color = colors.surface.copy(alpha = 0.95f),
+            modifier = Modifier.fillMaxWidth()
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+            FeatherDivider()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -401,7 +426,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Default.CameraAlt,
                         contentDescription = "Open CameraX snapshot preview",
-                        tint = if (settings.sensorCameraSnapshotEnabled) colors.primary else colors.onSurfaceVariant
+                        tint = if (settings.sensorCameraSnapshotEnabled) pigeon.iridescentTeal else colors.onSurfaceVariant
                     )
                 }
 
@@ -410,18 +435,19 @@ fun ChatScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = "Transmit message to Seven...",
+                            text = "Send a note to Seven...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant
                         )
                     },
+                    shape = RoundedCornerShape(24.dp),
                     singleLine = false,
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
+                        focusedBorderColor = pigeon.iridescentTeal,
                         unfocusedBorderColor = colors.outline,
-                        focusedContainerColor = colors.background,
-                        unfocusedContainerColor = colors.background
+                        focusedContainerColor = colors.background.copy(alpha = 0.85f),
+                        unfocusedContainerColor = colors.background.copy(alpha = 0.85f)
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -438,20 +464,39 @@ fun ChatScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .background(
-                            if (!isSending && (inputText.isNotBlank() || pendingSnapshot != null))
-                                colors.primary.copy(alpha = 0.16f) else Color.Transparent,
-                            RoundedCornerShape(10.dp)
+                            brush = Brush.linearGradient(
+                                colors = if (!isSending && (inputText.isNotBlank() || pendingSnapshot != null)) {
+                                    listOf(
+                                        pigeon.iridescentTeal.copy(alpha = 0.24f),
+                                        pigeon.iridescentPlum.copy(alpha = 0.24f),
+                                    )
+                                } else {
+                                    listOf(Color.Transparent, Color.Transparent)
+                                }
+                            ),
+                            shape = CircleShape
                         )
-                        .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    pigeon.iridescentTeal.copy(alpha = 0.60f),
+                                    pigeon.iridescentPlum.copy(alpha = 0.55f),
+                                )
+                            ),
+                            shape = CircleShape
+                        )
                         .testTag("send_message_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send message",
-                        tint = colors.primary
+                        tint = pigeon.iridescentTeal
                     )
                 }
             }
+            }
+        }
         }
     }
 
@@ -507,8 +552,14 @@ private fun ChatBubble(
 ) {
     val isUser = message.role == "user"
     val colors = MaterialTheme.colorScheme
+    val pigeon = LocalSevenColors.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val timestampText = remember(message.timestamp) { timeFormatter.format(Date(message.timestamp)) }
+    val bubbleShape = if (isUser) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+    } else {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -518,15 +569,43 @@ private fun ChatBubble(
             modifier = Modifier
                 .widthIn(max = 310.dp)
                 .background(
-                    color = if (isUser) colors.primary.copy(alpha = 0.10f) else colors.secondary.copy(alpha = 0.10f),
-                    shape = RoundedCornerShape(10.dp)
+                    brush = if (isUser) {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                pigeon.iridescentTeal.copy(alpha = 0.15f),
+                                pigeon.iridescentTeal.copy(alpha = 0.08f),
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                colors.surface.copy(alpha = 0.92f),
+                                pigeon.iridescentPlum.copy(alpha = 0.13f),
+                            )
+                        )
+                    },
+                    shape = bubbleShape
                 )
                 .border(
                     width = 1.dp,
-                    color = if (isUser) colors.primary.copy(alpha = 0.35f) else colors.secondary.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(10.dp)
+                    brush = if (isUser) {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                pigeon.iridescentTeal.copy(alpha = 0.45f),
+                                pigeon.iridescentTeal.copy(alpha = 0.22f),
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                pigeon.iridescentPlum.copy(alpha = 0.50f),
+                                pigeon.iridescentTeal.copy(alpha = 0.40f),
+                            )
+                        )
+                    },
+                    shape = bubbleShape
                 )
-                .padding(12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -534,11 +613,19 @@ private fun ChatBubble(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = if (isUser) "YOU" else "SEVEN",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isUser) colors.primary else colors.secondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (!isUser) {
+                        PigeonCrestEmblem(size = 14.dp, showMoonHalo = false)
+                    }
+                    Text(
+                        text = if (isUser) "YOU" else "SEVEN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isUser) pigeon.iridescentTeal else pigeon.iridescentPlum
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (message.hasSnapshotAttachment) {
                         Text(
