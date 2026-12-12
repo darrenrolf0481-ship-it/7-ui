@@ -198,6 +198,18 @@ fun PigeonCrestEmblem(
             radius = (minDim * 0.020f).coerceAtLeast(0.7f),
             center = Offset(w * 0.695f, h * 0.31f),
         )
+        // Catchlight — cosmetic glint only
+        drawCircle(
+            color = Color.White.copy(alpha = 0.85f),
+            radius = (minDim * 0.012f).coerceAtLeast(0.6f),
+            center = Offset(w * 0.678f, h * 0.298f),
+        )
+        // Second neck speckle so the collar reads as feather, not a flat patch
+        drawCircle(
+            color = lerp(teal, Color.White, 0.35f).copy(alpha = 0.55f),
+            radius = (minDim * 0.018f).coerceAtLeast(0.7f),
+            center = Offset(w * 0.60f, h * 0.44f),
+        )
     }
 }
 

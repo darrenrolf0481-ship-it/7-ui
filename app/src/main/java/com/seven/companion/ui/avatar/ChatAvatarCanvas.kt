@@ -131,7 +131,8 @@ private fun resolvePalette(palette: AvatarPalette): PaletteColors = when (palett
 /**
  * 100% Pure Jetpack Compose Canvas Avatar (zero WebView, zero external assets).
  * Supports 4 Human Portrait styles, 5 Hairstyles, 4 Attires, 5 3D-feel Geometric forms,
- * 6 Moods, 6 Palettes, 5 Auras, energy slider, smooth transitions, blinking, and LOD scaling (`minDim >= 110f`).
+ * 6 Moods, 6 Palettes, 5 Auras, energy slider, blinking, and LOD scaling (`minDim >= 110f`).
+ * Cosmetic depth only: lip volume, cheek rim light, hair strands, and inner form facets.
  */
 @Composable
 fun ChatAvatarCanvas(
@@ -277,20 +278,59 @@ fun ChatAvatarCanvas(
             highDetail = highDetail
         )
 
-        // Crisp outer holographic bezel
-        drawCircle(
-            brush = Brush.sweepGradient(
-                colors = listOf(
-                    palette.primary.copy(alpha = 0.85f),
-                    palette.secondary.copy(alpha = 0.5f),
-                    palette.highlight.copy(alpha = 0.8f),
-                    palette.primary.copy(alpha = 0.85f)
+        // Orbiting thinking sparks when synthesizing a reply
+        if (isThinking) {
+            drawThinkingSparks(
+                isPortrait = config.mode == AvatarMode.PORTRAIT,
+                center = center,
+                radius = radius,
+                palette = palette,
+                orbitDeg = orbitDeg,
+                pulsePhase = pulsePhase
+            )
+        }
+
+        // Rotating sweep-gradient holographic bezel
+        rotate(degrees = orbitDeg, pivot = center) {
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    colors = listOf(
+                        palette.primary.copy(alpha = 0.90f),
+                        palette.secondary.copy(alpha = 0.45f),
+                        palette.highlight.copy(alpha = 0.85f),
+                        palette.primary.copy(alpha = 0.90f)
+                    ),
+                    center = center
                 ),
-                center = center
-            ),
-            radius = radius * 1.03f,
-            center = center,
-            style = Stroke(width = if (highDetail) 2.2f else 1.5f)
+                radius = radius * 1.03f,
+                center = center,
+                style = Stroke(width = if (highDetail) 2.4f else 1.5f)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawThinkingSparks(
+    isPortrait: Boolean,
+    center: Offset,
+    radius: Float,
+    palette: PaletteColors,
+    orbitDeg: Float,
+    pulsePhase: Float
+) {
+    val originY = if (isPortrait) center.y - radius * 0.62f else center.y
+    val spread = if (isPortrait) radius * 0.22f else radius * 0.48f
+    val orbitRad = Math.toRadians(orbitDeg.toDouble()).toFloat()
+    for (i in 0 until 3) {
+        val a = orbitRad * 2.2f + (i * 2f * PI.toFloat()) / 3f
+        val px = center.x + cos(a) * spread
+        val py = originY + sin(a) * if (isPortrait) radius * 0.06f else spread
+        val alpha = (0.45f + 0.40f * kotlin.math.abs(sin(pulsePhase + i))).coerceIn(0.25f, 0.95f)
+        val sparkColor = if (i == 1) palette.highlight else palette.primary
+        drawCircle(
+            color = sparkColor.copy(alpha = alpha),
+            radius = radius * (0.020f + if (i == 1) 0.009f else 0f),
+            center = Offset(px, py)
         )
     }
 }
@@ -639,6 +679,159 @@ private fun DrawScope.drawPortraitAvatar(
 
     // 9. Front Bangs & Hair Sheen
     drawFrontHairAndSheen(config.hairStyle, headCenter, headW, headH, palette, highDetail)
+
+    // 10. Cosmetic finish — lip volume, rim light, strands, style marks (no layout change)
+    drawPortraitFinish(
+        config = config,
+        palette = palette,
+        headCenter = headCenter,
+        headW = headW,
+        headH = headH,
+        moodLift = moodLift,
+        energy = energy,
+        pulsePhase = pulsePhase,
+        highDetail = highDetail,
+        mouthY = mouthY,
+        mouthW = mouthW
+    )
+}
+
+private fun DrawScope.drawPortraitFinish(
+    config: AvatarConfig,
+    palette: PaletteColors,
+    headCenter: Offset,
+    headW: Float,
+    headH: Float,
+    moodLift: Float,
+    energy: Float,
+    pulsePhase: Float,
+    highDetail: Boolean,
+    mouthY: Float,
+    mouthW: Float
+) {
+    if (!highDetail) return
+
+    drawArc(
+        color = palette.highlight.copy(alpha = 0.26f + energy * 0.14f),
+        startAngle = -78f,
+        sweepAngle = 70f,
+        useCenter = false,
+        topLeft = Offset(headCenter.x - headW * 0.40f, headCenter.y - headH * 0.40f),
+        size = Size(headW * 0.86f, headH * 0.92f),
+        style = Stroke(width = 2.1f, cap = StrokeCap.Round)
+    )
+
+    drawLine(
+        color = palette.skinLight.copy(alpha = 0.5f),
+        start = Offset(headCenter.x - headW * 0.012f, headCenter.y + headH * 0.02f),
+        end = Offset(headCenter.x - headW * 0.028f, headCenter.y + headH * 0.15f),
+        strokeWidth = 1.35f,
+        cap = StrokeCap.Round
+    )
+    drawCircle(
+        color = palette.skinShadow.copy(alpha = 0.32f),
+        radius = headW * 0.016f,
+        center = Offset(headCenter.x - headW * 0.04f, headCenter.y + headH * 0.17f)
+    )
+    drawCircle(
+        color = palette.skinShadow.copy(alpha = 0.32f),
+        radius = headW * 0.016f,
+        center = Offset(headCenter.x + headW * 0.018f, headCenter.y + headH * 0.17f)
+    )
+
+    val lip = Path().apply {
+        val lift = moodLift * headH * 0.035f
+        moveTo(headCenter.x - mouthW * 0.42f, mouthY + headH * 0.012f)
+        quadraticTo(
+            headCenter.x,
+            mouthY + headH * 0.05f + lift,
+            headCenter.x + mouthW * 0.42f,
+            mouthY + headH * 0.012f
+        )
+        quadraticTo(
+            headCenter.x,
+            mouthY - headH * 0.008f + lift * 0.25f,
+            headCenter.x - mouthW * 0.42f,
+            mouthY + headH * 0.012f
+        )
+        close()
+    }
+    drawPath(path = lip, color = Color(0xFFC46B78).copy(alpha = 0.7f))
+
+    when (config.hairStyle) {
+        HairStyle.LONG_WAVE, HairStyle.HIGH_PONY -> {
+            val strand = palette.primary.copy(alpha = 0.18f + 0.08f * kotlin.math.abs(sin(pulsePhase)))
+            drawLine(
+                color = strand,
+                start = Offset(headCenter.x - headW * 0.46f, headCenter.y - headH * 0.04f),
+                end = Offset(headCenter.x - headW * 0.60f, headCenter.y + headH * 0.58f),
+                strokeWidth = 1.8f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = strand.copy(alpha = strand.alpha * 0.8f),
+                start = Offset(headCenter.x + headW * 0.48f, headCenter.y),
+                end = Offset(headCenter.x + headW * 0.64f, headCenter.y + headH * 0.64f),
+                strokeWidth = 1.5f,
+                cap = StrokeCap.Round
+            )
+        }
+        HairStyle.BRAIDED_CROWN -> {
+            for (i in 0 until 7) {
+                val t = i / 6f
+                val ang = Math.toRadians((206.0 + t * 128.0))
+                val bx = headCenter.x + (cos(ang) * headW * 0.50f).toFloat()
+                val by = headCenter.y - headH * 0.18f + (sin(ang) * headH * 0.16f).toFloat()
+                drawCircle(
+                    color = if (i % 2 == 0) palette.hairBase else palette.hairShade,
+                    radius = headW * 0.05f,
+                    center = Offset(bx, by)
+                )
+            }
+        }
+        else -> Unit
+    }
+
+    when (config.portraitStyle) {
+        PortraitStyle.ETHEREAL -> {
+            drawOval(
+                color = palette.highlight.copy(alpha = 0.10f + energy * 0.08f),
+                topLeft = Offset(headCenter.x - headW * 0.72f, headCenter.y - headH * 0.70f),
+                size = Size(headW * 1.44f, headH * 1.32f),
+                style = Stroke(width = 1.3f)
+            )
+        }
+        PortraitStyle.CYBER -> {
+            val glow = palette.primary.copy(alpha = 0.42f + 0.18f * sin(pulsePhase))
+            drawLine(
+                color = glow,
+                start = Offset(headCenter.x - headW * 0.16f, headCenter.y - headH * 0.20f),
+                end = Offset(headCenter.x + headW * 0.20f, headCenter.y - headH * 0.22f),
+                strokeWidth = 1.15f,
+                cap = StrokeCap.Round
+            )
+        }
+        PortraitStyle.STRUCTURED -> {
+            drawLine(
+                color = palette.skinShadow.copy(alpha = 0.32f),
+                start = Offset(headCenter.x + headW * 0.16f, headCenter.y + headH * 0.08f),
+                end = Offset(headCenter.x + headW * 0.30f, headCenter.y + headH * 0.22f),
+                strokeWidth = 1.2f,
+                cap = StrokeCap.Round
+            )
+        }
+        PortraitStyle.FLOWING -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(palette.highlight.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(headCenter.x - headW * 0.08f, headCenter.y - headH * 0.18f),
+                    radius = headW * 0.42f
+                ),
+                radius = headW * 0.42f,
+                center = Offset(headCenter.x - headW * 0.08f, headCenter.y - headH * 0.18f)
+            )
+        }
+    }
 }
 
 private fun DrawScope.drawExpressiveEye(
@@ -941,6 +1134,14 @@ private fun DrawScope.drawGeometricAvatar(
                 // 3D inner facets
                 drawLine(palette.highlight.copy(alpha = 0.85f), Offset(center.x, center.y - r), Offset(center.x, center.y + r), 2f)
                 drawLine(palette.highlight.copy(alpha = 0.55f), Offset(center.x - r * 0.72f, center.y), Offset(center.x + r * 0.72f, center.y), 1.8f)
+                val facet = Path().apply {
+                    moveTo(center.x, center.y - r * 0.88f)
+                    lineTo(center.x + r * 0.26f, center.y - r * 0.04f)
+                    lineTo(center.x, center.y + r * 0.16f)
+                    lineTo(center.x - r * 0.16f, center.y - r * 0.06f)
+                    close()
+                }
+                drawPath(path = facet, color = palette.highlight.copy(alpha = 0.26f))
                 drawPath(diamond, color = palette.highlight, style = Stroke(width = 2.2f))
             }
         }
@@ -968,6 +1169,11 @@ private fun DrawScope.drawGeometricAvatar(
                         style = Stroke(width = 2.4f)
                     )
                 }
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.55f),
+                    radius = r * 0.11f,
+                    center = Offset(center.x - r * 0.26f, center.y - r * 0.30f)
+                )
             }
         }
         GeometricForm.STAR -> {
@@ -982,6 +1188,8 @@ private fun DrawScope.drawGeometricAvatar(
             )
             if (highDetail) {
                 drawPath(star, color = palette.highlight.copy(alpha = 0.85f), style = Stroke(width = 2f))
+                val innerStar = starPolygonPath(center, r * 0.38f, r * 0.14f, 6, orbitDeg * 0.35f)
+                drawPath(innerStar, color = Color.White.copy(alpha = 0.24f))
             }
         }
         GeometricForm.HEX -> {
@@ -1000,6 +1208,28 @@ private fun DrawScope.drawGeometricAvatar(
                 color = palette.highlight,
                 style = Stroke(width = if (highDetail) 2.5f else 1.5f)
             )
+            if (highDetail) {
+                drawCircle(
+                    color = palette.primary.copy(alpha = 0.20f),
+                    radius = r * 0.18f,
+                    center = center
+                )
+                for (i in 0 until 6) {
+                    val ang = Math.toRadians((orbitDeg * 0.25f + i * 60f).toDouble())
+                    drawLine(
+                        color = palette.highlight.copy(alpha = 0.36f),
+                        start = Offset(
+                            center.x + (cos(ang) * r * 0.54f).toFloat(),
+                            center.y + (sin(ang) * r * 0.54f).toFloat()
+                        ),
+                        end = Offset(
+                            center.x + (cos(ang) * r * 0.94f).toFloat(),
+                            center.y + (sin(ang) * r * 0.94f).toFloat()
+                        ),
+                        strokeWidth = 1.3f
+                    )
+                }
+            }
         }
         GeometricForm.PULSE_RING -> {
             val ringCount = if (highDetail) 4 else 2

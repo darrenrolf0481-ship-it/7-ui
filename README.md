@@ -36,6 +36,7 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
 | `android.permission.ACCESS_COARSE_LOCATION` | Runtime | ONLY when **Coarse Location** toggle is turned ON | One-shot coarse fix rounded to 2 decimal places (~1 km), 10 s timeout |
 | `android.permission.POST_NOTIFICATIONS` | Runtime (API 33+) | ONLY when **Discord Bridge** toggle is turned ON | Ongoing foreground service status notification with one-tap Stop action |
 | `android.permission.FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Install-time | On install | Non-exported `DiscordBridgeService` (`dataSync`, `START_NOT_STICKY`) |
+| `android.permission.VIBRATE` | Install-time | On install | Switch-gated (OFF by default) sensory haptic waveforms (`heartbeat`, `nudge`, `spark`) via `HapticFeedbackManager` |
 
 ## Dependencies
 
@@ -70,6 +71,20 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
 - Cannot fall back to plaintext `SharedPreferences` or allow Android Auto Backup (`android:allowBackup="false"`).
 
 ## Recent Changes
+
+### 2026-12-12 — Avatar Polish & Permissions Table Sync
+- **Files changed (cosmetic + docs):**
+  - `app/src/main/java/com/seven/companion/ui/avatar/ChatAvatarCanvas.kt`
+  - `app/src/main/java/com/seven/companion/ui/components/PigeonVisuals.kt`
+  - `app/src/main/java/com/seven/companion/ui/avatar/AvatarCustomizerDialog.kt`
+  - `README.md`
+- **What changed:**
+  - Brought over the cosmetic portrait depth & form facets (`ChatAvatarCanvas.kt`: lip volume, cheek rim light, nose highlight, side hair strands, braided-crown beads, rotating sweep bezel, orbiting thinking sparks, crystal/star facets, orb catchlight, hex spokes) and rock-dove crest eye glint + feather speckle (`PigeonVisuals.kt`).
+  - Upgraded `AvatarCustomizerDialog.kt` with gradient circle palette swatches, a one-tap **Reset** button, and a **Still | Thinking** live preview toggle (preserving the Resonance Halo and Phi slider).
+  - Documented `android.permission.VIBRATE` in the Permissions Table above to match `AndroidManifest.xml`.
+- **Permissions added/removed:** none (`VIBRATE` was already declared in `AndroidManifest.xml`; now documented in README).
+- **Dependencies added/removed:** none.
+- **Security, network, storage, or logging changes:** none (strictly cosmetic UI + README sync).
 
 ### 2026-12-12 — Chat, Discord, fallback, and roost UI fixes
 - Failed chat sends keep the draft, drop the unanswered user row, and no longer start until an API key is present. The message list stays put while you are reading older history, and scrolls the in-flight indicator into view when you are already at the bottom.

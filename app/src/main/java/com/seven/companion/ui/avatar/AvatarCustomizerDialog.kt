@@ -2,6 +2,7 @@ package com.seven.companion.ui.avatar
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -30,7 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -56,6 +64,7 @@ fun AvatarCustomizerDialog(
     onDismiss: () -> Unit
 ) {
     var draft by remember(initialConfig) { mutableStateOf(initialConfig) }
+    var previewThinking by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
 
     Dialog(
@@ -75,11 +84,26 @@ fun AvatarCustomizerDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "AVATAR CUSTOMIZER",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.primary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "AVATAR CUSTOMIZER",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.primary
+                    )
+                    TextButton(
+                        onClick = {
+                            draft = AvatarConfig()
+                            previewThinking = false
+                        },
+                        modifier = Modifier.testTag("avatar_reset_button")
+                    ) {
+                        Text("Reset", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
 
                 // 156.dp live high-detail Canvas preview with Resonance Halo
                 val resonanceSpec = rememberResonanceSpec(draft.mood, draft.phi)
@@ -101,7 +125,7 @@ fun AvatarCustomizerDialog(
                                 .border(1.dp, resonanceSpec.primaryColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                                 .padding(6.dp)
                         ) {
-                            ChatAvatarCanvas(config = draft)
+                            ChatAvatarCanvas(config = draft, isThinking = previewThinking)
                         }
                     }
                 }
@@ -125,8 +149,29 @@ fun AvatarCustomizerDialog(
                 }
 
                 EnumChipSection("MOOD", AvatarMood.entries, draft.mood) { draft = draft.copy(mood = it) }
-                EnumChipSection("PALETTE", AvatarPalette.entries, draft.palette) { draft = draft.copy(palette = it) }
+                PaletteSwatchSection(selected = draft.palette) { draft = draft.copy(palette = it) }
                 EnumChipSection("AURA", AvatarAura.entries, draft.aura) { draft = draft.copy(aura = it) }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "PREVIEW MOTION",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !previewThinking,
+                            onClick = { previewThinking = false },
+                            label = { Text("STILL", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = previewThinking,
+                            onClick = { previewThinking = true },
+                            label = { Text("THINKING", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("avatar_preview_thinking_chip")
+                        )
+                    }
+                }
 
                 Column {
                     Row(
@@ -243,4 +288,55 @@ private fun <T : Enum<T>> EnumChipSection(
             }
         }
     }
+}
+
+@Composable
+private fun PaletteSwatchSection(
+    selected: AvatarPalette,
+    onSelect: (AvatarPalette) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "PALETTE • ${selected.name.replace('_', ' ')}",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AvatarPalette.entries.forEach { pal ->
+                val (primary, secondary) = paletteSwatchColors(pal)
+                val isSelected = pal == selected
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Color.White else colors.outline,
+                            shape = CircleShape
+                        )
+                        .padding(4.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(primary, secondary)))
+                        .clickable(role = Role.Button) { onSelect(pal) }
+                        .semantics { contentDescription = "${pal.name.replace('_', ' ')} palette" }
+                        .testTag("avatar_palette_${pal.name.lowercase()}")
+                )
+            }
+        }
+    }
+}
+
+private fun paletteSwatchColors(palette: AvatarPalette): Pair<Color, Color> = when (palette) {
+    AvatarPalette.NEON_CYAN -> Color(0xFF00F3FF) to Color(0xFF7B2FFF)
+    AvatarPalette.COSMIC_VIOLET -> Color(0xFFB84DFF) to Color(0xFF00D4FF)
+    AvatarPalette.AMBER_PULSE -> Color(0xFFFFB300) to Color(0xFFFF5722)
+    AvatarPalette.EMERALD_VOID -> Color(0xFF00FF99) to Color(0xFF00B8D4)
+    AvatarPalette.CRIMSON_SYNTH -> Color(0xFFFF2A6D) to Color(0xFF9D00FF)
+    AvatarPalette.SILVER_LUNAR -> Color(0xFFD6E4FF) to Color(0xFF6E8BFF)
 }
