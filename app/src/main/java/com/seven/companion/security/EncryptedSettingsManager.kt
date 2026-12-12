@@ -76,6 +76,7 @@ data class AppSettingsSnapshot(
     val sensorCoarseLocationEnabled: Boolean = false,
     val sensorSpeechTtsEnabled: Boolean = false,
     val sensorCameraSnapshotEnabled: Boolean = false,
+    val sensorHapticsEnabled: Boolean = false,
 
     val perplexityEnabled: Boolean = false,
     val perplexityModel: String = DEFAULT_PERPLEXITY_MODEL,
@@ -142,6 +143,7 @@ class EncryptedSettingsManager(
             sensorCoarseLocationEnabled = store.getBoolean(KEY_SENSOR_COARSE_LOCATION, false),
             sensorSpeechTtsEnabled = store.getBoolean(KEY_SENSOR_SPEECH_TTS, false),
             sensorCameraSnapshotEnabled = store.getBoolean(KEY_SENSOR_CAMERA_SNAPSHOT, false),
+            sensorHapticsEnabled = store.getBoolean(KEY_SENSOR_HAPTICS, false),
 
             perplexityEnabled = store.getBoolean(KEY_PERPLEXITY_ENABLED, false),
             perplexityModel = store.getString(KEY_PERPLEXITY_MODEL, AppSettingsSnapshot.DEFAULT_PERPLEXITY_MODEL),
@@ -243,6 +245,11 @@ class EncryptedSettingsManager(
 
     fun setSensorCameraSnapshot(enabled: Boolean) {
         store.putBoolean(KEY_SENSOR_CAMERA_SNAPSHOT, enabled)
+        refresh()
+    }
+
+    fun setSensorHaptics(enabled: Boolean) {
+        store.putBoolean(KEY_SENSOR_HAPTICS, enabled)
         refresh()
     }
 
@@ -362,6 +369,7 @@ class EncryptedSettingsManager(
         private const val KEY_SENSOR_COARSE_LOCATION = "sensor_coarse_location"
         private const val KEY_SENSOR_SPEECH_TTS = "sensor_speech_tts"
         private const val KEY_SENSOR_CAMERA_SNAPSHOT = "sensor_camera_snapshot"
+        private const val KEY_SENSOR_HAPTICS = "sensor_haptics_enabled"
 
         private const val KEY_PERPLEXITY_ENABLED = "tool_perplexity_enabled"
         private const val KEY_PERPLEXITY_MODEL = "tool_perplexity_model"

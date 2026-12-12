@@ -97,3 +97,39 @@ interface JournalDao {
     @Query("DELETE FROM journals WHERE date = :date")
     suspend fun deleteByDate(date: String)
 }
+
+@Dao
+interface DreamLogDao {
+    @Query("SELECT * FROM dream_logs ORDER BY date DESC, updatedAt DESC")
+    fun observeAll(): Flow<List<DreamLogEntity>>
+
+    @Query("SELECT * FROM dream_logs ORDER BY date DESC, updatedAt DESC")
+    suspend fun getAllSnapshot(): List<DreamLogEntity>
+
+    @Query("SELECT * FROM dream_logs ORDER BY date DESC, updatedAt DESC LIMIT :limit")
+    suspend fun getRecentSnapshot(limit: Int = 7): List<DreamLogEntity>
+
+    @Query(
+        "SELECT * FROM dream_logs WHERE date LIKE '%' || :query || '%' " +
+            "OR title LIKE '%' || :query || '%' " +
+            "OR summary LIKE '%' || :query || '%' " +
+            "OR themes LIKE '%' || :query || '%' " +
+            "ORDER BY date DESC, updatedAt DESC LIMIT :limit"
+    )
+    suspend fun search(query: String, limit: Int = 20): List<DreamLogEntity>
+
+    @Query("SELECT COUNT(*) FROM dream_logs")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM dream_logs")
+    suspend fun count(): Int
+
+    @Upsert
+    suspend fun upsert(entry: DreamLogEntity)
+
+    @Upsert
+    suspend fun upsertAll(entries: List<DreamLogEntity>)
+
+    @Query("DELETE FROM dream_logs WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

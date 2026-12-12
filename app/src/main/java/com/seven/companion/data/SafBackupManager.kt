@@ -13,7 +13,8 @@ import java.nio.charset.StandardCharsets
 data class ExportReport(
     val jsonFileName: String,
     val memoryCount: Int,
-    val journalCount: Int
+    val journalCount: Int,
+    val dreamLogCount: Int = 0
 )
 
 class SafBackupManager(
@@ -29,7 +30,12 @@ class SafBackupManager(
 
             val memories = repository.getAllMemoriesSnapshot()
             val journals = repository.getAllJournalsSnapshot()
-            val tree = BackupSerializer.buildObsidianExport(memories, journals)
+            val dreamLogs = repository.getAllDreamLogsSnapshot()
+            val tree = BackupSerializer.buildObsidianExport(
+                memories = memories,
+                journals = journals,
+                dreamLogs = dreamLogs
+            )
 
             // 1. Write lossless timestamped JSON bundle
             writeTextFileInPlace(rootDir, tree.jsonFileName, "application/json", tree.jsonContent)
@@ -38,6 +44,7 @@ class SafBackupManager(
             val obsidianDir = getOrCreateDirectory(rootDir, "Obsidian")
             val journalsDir = getOrCreateDirectory(obsidianDir, "Journals")
             val memoriesDir = getOrCreateDirectory(obsidianDir, "Memories")
+            val dreamsDir = getOrCreateDirectory(obsidianDir, "Dreams")
 
             for ((name, content) in tree.journalMarkdownFiles) {
                 writeTextFileInPlace(journalsDir, name, "text/markdown", content)
@@ -46,13 +53,17 @@ class SafBackupManager(
             for ((name, content) in tree.memoryMarkdownFiles) {
                 writeTextFileInPlace(memoriesDir, name, "text/markdown", content)
             }
+            for ((name, content) in tree.dreamLogMarkdownFiles) {
+                writeTextFileInPlace(dreamsDir, name, "text/markdown", content)
+            }
 
             diagnosticLog.record(DiagnosticAction.BACKUP_EXPORT, true)
             Result.success(
                 ExportReport(
                     jsonFileName = tree.jsonFileName,
                     memoryCount = memories.size,
-                    journalCount = journals.size
+                    journalCount = journals.size,
+                    dreamLogCount = dreamLogs.size
                 )
             )
         } catch (e: Exception) {

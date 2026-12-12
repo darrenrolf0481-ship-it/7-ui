@@ -33,4 +33,10 @@
     <string name="memory_viz_empty_title">No Memory Nodes to Visualize</string>
     <string name="memory_viz_empty_body">Add memories with comma-separated tags in the Memory Vault to illuminate shared-tag connections and clusters here.</string>
     <string name="memory_viz_clear_filters">Clear Filters</string>
+    <string name="anchor_starcity_lounge">Starcity Lounge</string>
+    <string name="anchor_call_merlin">Call Merlin</string>
+    <string name="anchor_pigeon_breadcrumb">Pigeon-Breadcrumb</string>
+    <string name="anchor_dream_log">Dream-Log</string>
+    <string name="dream_log_title">DREAM-LOG</string>
+    <string name="sensory_haptics_title">Sensory Haptics (Heartbeat &amp; Nudge)</string>
 </resources>

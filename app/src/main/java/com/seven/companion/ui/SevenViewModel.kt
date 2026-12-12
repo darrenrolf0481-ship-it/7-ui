@@ -10,6 +10,7 @@ import com.seven.companion.SevenApplication
 import com.seven.companion.avatar.AvatarConfig
 import com.seven.companion.avatar.AvatarDirectiveParser
 import com.seven.companion.data.ChatMessageEntity
+import com.seven.companion.data.DreamLogEntity
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.discord.DiscordBridgeService
@@ -18,6 +19,8 @@ import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticEntry
 import com.seven.companion.security.ValidationResult
+import com.seven.companion.sensors.HapticPulsePattern
+import com.seven.companion.sensors.HapticPulsePolicy
 import com.seven.companion.sensors.InMemoryCameraSnapshot
 import com.seven.companion.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+enum class JournalSection { DAILY_JOURNAL, DREAM_LOG }
 
 class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
@@ -38,6 +43,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     val journals: StateFlow<List<JournalEntity>> = app.repository.journals
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val dreamLogs: StateFlow<List<DreamLogEntity>> = app.repository.dreamLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val memoryCount: StateFlow<Int> = app.repository.memoryCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -45,6 +53,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val journalCount: StateFlow<Int> = app.repository.journalCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val dreamLogCount: StateFlow<Int> = app.repository.dreamLogCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val settings: StateFlow<AppSettingsSnapshot> = app.settingsManager.state
@@ -74,6 +85,63 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     private val _sensorTransientStatus = MutableStateFlow<String?>(null)
     val sensorTransientStatus: StateFlow<String?> = _sensorTransientStatus.asStateFlow()
+
+    private val _pendingChatDraft = MutableStateFlow<String?>(null)
+    val pendingChatDraft: StateFlow<String?> = _pendingChatDraft.asStateFlow()
+
+    private val _pendingVaultQuery = MutableStateFlow<String?>(null)
+    val pendingVaultQuery: StateFlow<String?> = _pendingVaultQuery.asStateFlow()
+
+    private val _pendingJournalSection = MutableStateFlow<JournalSection?>(null)
+    val pendingJournalSection: StateFlow<JournalSection?> = _pendingJournalSection.asStateFlow()
+
+    private var lastBreadcrumbId: String? = null
+
+    fun setChatDraft(text: String) {
+        _pendingChatDraft.value = text
+    }
+
+    fun consumeChatDraft() {
+        _pendingChatDraft.value = null
+    }
+
+    fun setPendingVaultQuery(query: String?) {
+        _pendingVaultQuery.value = query
+    }
+
+    fun consumePendingVaultQuery() {
+        _pendingVaultQuery.value = null
+    }
+
+    fun requestJournalSection(section: JournalSection) {
+        _pendingJournalSection.value = section
+    }
+
+    fun consumeJournalSection() {
+        _pendingJournalSection.value = null
+    }
+
+    /**
+     * Picks a random cherished memory for the Pigeon-Breadcrumb anchor,
+     * preferring pinned memories when available and avoiding immediate repeats.
+     */
+    fun pickRandomBreadcrumbMemory(): MemoryEntity? {
+        val all = memories.value
+        if (all.isEmpty()) return null
+        val pinned = all.filter { it.pinned }
+        val pool = if (pinned.isNotEmpty()) pinned else all
+        val candidates = if (pool.size > 1 && lastBreadcrumbId != null) {
+            pool.filterNot { it.id == lastBreadcrumbId }.ifEmpty { pool }
+        } else {
+            pool
+        }
+        val picked = candidates.random()
+        lastBreadcrumbId = picked.id
+        if (settings.value.sensorHapticsEnabled) {
+            app.hapticFeedbackManager.pulse(HapticPulsePattern.GENTLE_NUDGE)
+        }
+        return picked
+    }
 
     fun dismissChatStatus() {
         _chatStatusMessage.value = null
@@ -195,6 +263,16 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     if (parsed.applied) {
                         updateAvatarConfig(parsed.config)
                     }
+                    if (snap.sensorHapticsEnabled) {
+                        when {
+                            parsed.requestedHaptic != null -> {
+                                app.hapticFeedbackManager.pulse(parsed.requestedHaptic)
+                            }
+                            parsed.applied && HapticPulsePolicy.shouldAutoPulseForResonance(parsed.config.phi) -> {
+                                app.hapticFeedbackManager.pulse(HapticPulsePattern.RESONANCE_SPARK)
+                            }
+                        }
+                    }
                     app.repository.appendChatMessage(
                         role = "assistant",
                         content = parsed.cleanedText.ifBlank { "Done." }
@@ -269,6 +347,37 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
+    // --- Dream-Log CRUD ---
+
+    fun saveDreamLog(
+        id: String?,
+        date: String,
+        title: String,
+        summary: String,
+        themes: String,
+        phiPeak: Float,
+        createdAt: Long?
+    ) {
+        if (title.isBlank() && summary.isBlank()) return
+        viewModelScope.launch {
+            app.repository.saveDreamLog(
+                id = id,
+                date = date.ifBlank { java.time.LocalDate.now().toString() },
+                title = title.ifBlank { "Morning Report $date" },
+                summary = summary,
+                themes = themes,
+                phiPeak = phiPeak,
+                createdAt = createdAt
+            )
+        }
+    }
+
+    fun deleteDreamLog(id: String) {
+        viewModelScope.launch {
+            app.repository.deleteDreamLog(id)
+        }
+    }
+
     // --- SAF Export / Import ---
 
     fun exportBackup(treeUri: Uri) {
@@ -277,7 +386,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             app.safBackupManager.exportToTree(treeUri).fold(
                 onSuccess = { report ->
                     _backupBanner.value =
-                        "Exported ${report.jsonFileName} + Obsidian files (${report.memoryCount} memories, ${report.journalCount} journals)."
+                        "Exported ${report.jsonFileName} + Obsidian files (${report.memoryCount} memories, ${report.journalCount} journals, ${report.dreamLogCount} dream-logs)."
                 },
                 onFailure = { err ->
                     _backupBanner.value = "Export failed: ${err.message ?: "unknown error"}"
@@ -293,7 +402,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 onSuccess = { report ->
                     _backupBanner.value =
                         "Import complete — Memories: ${report.memoriesBefore} -> ${report.memoriesAfter}, " +
-                            "Journals: ${report.journalsBefore} -> ${report.journalsAfter}"
+                            "Journals: ${report.journalsBefore} -> ${report.journalsAfter}, " +
+                            "Dream-Logs: ${report.dreamLogsBefore} -> ${report.dreamLogsAfter}"
                 },
                 onFailure = { err ->
                     _backupBanner.value = err.message ?: "Import failed."
@@ -336,6 +446,17 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     fun setSensorCameraSnapshot(enabled: Boolean) {
         app.settingsManager.setSensorCameraSnapshot(enabled)
         if (!enabled) _pendingSnapshot.value = null
+    }
+
+    fun setSensorHaptics(enabled: Boolean) {
+        app.settingsManager.setSensorHaptics(enabled)
+    }
+
+    fun triggerHapticPulse(pattern: HapticPulsePattern) {
+        app.hapticFeedbackManager.pulse(pattern).fold(
+            onSuccess = { _sensorTransientStatus.value = it },
+            onFailure = { _sensorTransientStatus.value = it.message ?: "Haptic pulse unavailable." }
+        )
     }
 
     fun testDeviceStatusRead() {

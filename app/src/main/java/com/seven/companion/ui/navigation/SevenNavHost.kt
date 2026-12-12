@@ -9,6 +9,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.seven.companion.ui.JournalSection
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.screens.CameraCaptureScreen
 import com.seven.companion.ui.screens.ChatScreen
@@ -56,7 +57,18 @@ fun SevenNavHost(
         composable<ChatRoute> {
             ChatScreen(
                 viewModel = viewModel,
-                onOpenCamera = openCamera
+                onOpenCamera = openCamera,
+                onOpenVaultFiltered = { query ->
+                    viewModel.setPendingVaultQuery(query)
+                    navController.navigateToTopLevel(SevenTopLevelDestination.MEMORY)
+                },
+                onOpenDreamLog = {
+                    viewModel.requestJournalSection(JournalSection.DREAM_LOG)
+                    navController.navigateToTopLevel(SevenTopLevelDestination.JOURNAL)
+                },
+                onOpenSettings = {
+                    navController.navigateToTopLevel(SevenTopLevelDestination.SETTINGS)
+                }
             )
         }
         composable<MemoryVaultRoute> {
@@ -66,7 +78,13 @@ fun SevenNavHost(
             )
         }
         composable<JournalRoute> {
-            JournalScreen(viewModel = viewModel)
+            JournalScreen(
+                viewModel = viewModel,
+                onReflectInChat = { draft ->
+                    viewModel.setChatDraft(draft)
+                    navController.navigateToTopLevel(SevenTopLevelDestination.CHAT)
+                }
+            )
         }
         composable<SettingsRoute> {
             SettingsScreen(

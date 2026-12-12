@@ -18,15 +18,28 @@ import org.junit.Test
 private class StubBackend : ToolExecutionBackend {
     var memorySearchCalls = 0
     var journalReadCalls = 0
+    var dreamLogReadCalls = 0
+    var dreamLogWriteCalls = 0
+    var hapticPulseCalls = 0
     override suspend fun getPinnedAndRecentMemories(): String = "SECRET_MEM_LINE"
     override suspend fun getRecentJournals(): String = "SECRET_JRN_LINE"
+    override suspend fun getRecentDreamLogs(): String = "SECRET_DREAM_LINE"
     override suspend fun memorySearch(query: String): String { memorySearchCalls++; return "mem_hit" }
     override suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String = "saved"
     override suspend fun journalRead(date: String?): String { journalReadCalls++; return "jrn_hit" }
     override suspend fun journalWrite(date: String?, title: String, body: String): String = "written"
+    override suspend fun dreamLogRead(query: String?): String { dreamLogReadCalls++; return "dream_hit" }
+    override suspend fun dreamLogWrite(
+        date: String?,
+        title: String,
+        summary: String,
+        themes: String,
+        phiPeak: Float?
+    ): String { dreamLogWriteCalls++; return "dream_saved" }
     override suspend fun readDeviceStatus(): String = "battery=85%"
     override suspend fun readCoarseLocation(): String = "37.77,-122.42"
     override suspend fun speakTts(text: String): String = "ok"
+    override suspend fun triggerHapticPulse(pattern: String): String { hapticPulseCalls++; return "pulsed:$pattern" }
     override suspend fun perplexitySearch(query: String): String = "web_hit"
     override suspend fun githubListFiles(repo: String?, path: String?): String = "README.md"
     override suspend fun githubGetFile(repo: String?, path: String): String = "content"
@@ -56,16 +69,18 @@ class ToolCallingOrchestratorTest {
         val lockedSettings = AppSettingsSnapshot(
             includeMemoryContext = false,
             includeJournalContext = false,
-            sensorCameraSnapshotEnabled = true
+            sensorCameraSnapshotEnabled = true,
+            sensorHapticsEnabled = false
         )
         val systemPrompt = orchestrator.buildSystemPrompt(lockedSettings)
         assertFalse(systemPrompt.contains("SECRET_MEM_LINE"))
         assertFalse(systemPrompt.contains("SECRET_JRN_LINE"))
+        assertFalse(systemPrompt.contains("SECRET_DREAM_LINE"))
 
         val offeredTools = orchestrator.buildEnabledTools(lockedSettings)
         assertTrue(offeredTools.isEmpty())
 
-        // Direct model calls to disabled memory, journal, or camera tools are rejected
+        // Direct model calls to disabled memory, journal, dream-log, haptics, or camera tools are rejected
         val memBlocked = orchestrator.executeToolCall(
             LlmToolCall("1", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, "{\"query\":\"x\"}"),
             lockedSettings
@@ -80,11 +95,67 @@ class ToolCallingOrchestratorTest {
         assertTrue(jrnBlocked.startsWith("ERROR:"))
         assertEquals(0, backend.journalReadCalls)
 
+        val dreamBlocked = orchestrator.executeToolCall(
+            LlmToolCall("2b", ToolCallingOrchestrator.TOOL_DREAM_LOG_WRITE, "{\"title\":\"REM\",\"summary\":\"Synth\"}"),
+            lockedSettings
+        )
+        assertTrue(dreamBlocked.startsWith("ERROR:"))
+        assertEquals(0, backend.dreamLogWriteCalls)
+
+        val hapticBlocked = orchestrator.executeToolCall(
+            LlmToolCall("2c", ToolCallingOrchestrator.TOOL_HAPTIC_PULSE, "{\"pattern\":\"heartbeat\"}"),
+            lockedSettings
+        )
+        assertTrue(hapticBlocked.startsWith("ERROR:"))
+        assertEquals(0, backend.hapticPulseCalls)
+
         val camBlocked = orchestrator.executeToolCall(
             LlmToolCall("3", "camera_snapshot", "{}"),
             lockedSettings
         )
         assertTrue(camBlocked.startsWith("ERROR:"))
+    }
+
+    @Test
+    fun enablesDreamLogAndHapticToolsOnlyWhenSwitchesAreOn() = runTest {
+        val backend = StubBackend()
+        val log = DiagnosticLog()
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = Result.success(LlmCompletionResponse("ok"))
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val enabled = AppSettingsSnapshot(
+            includeJournalContext = true,
+            sensorHapticsEnabled = true
+        )
+
+        val systemPrompt = orchestrator.buildSystemPrompt(enabled)
+        assertTrue(systemPrompt.contains("SECRET_DREAM_LINE"))
+
+        val offeredNames = orchestrator.buildEnabledTools(enabled).map { it.name }.toSet()
+        assertTrue(ToolCallingOrchestrator.TOOL_DREAM_LOG_READ in offeredNames)
+        assertTrue(ToolCallingOrchestrator.TOOL_DREAM_LOG_WRITE in offeredNames)
+        assertTrue(ToolCallingOrchestrator.TOOL_HAPTIC_PULSE in offeredNames)
+
+        val dreamRes = orchestrator.executeToolCall(
+            LlmToolCall("d1", ToolCallingOrchestrator.TOOL_DREAM_LOG_READ, "{\"query\":\"indigo\"}"),
+            enabled
+        )
+        assertEquals("dream_hit", dreamRes)
+        assertEquals(1, backend.dreamLogReadCalls)
+
+        val hapticRes = orchestrator.executeToolCall(
+            LlmToolCall("h1", ToolCallingOrchestrator.TOOL_HAPTIC_PULSE, "{\"pattern\":\"heartbeat\"}"),
+            enabled
+        )
+        assertEquals("pulsed:heartbeat", hapticRes)
+        assertEquals(1, backend.hapticPulseCalls)
     }
 
     @Test

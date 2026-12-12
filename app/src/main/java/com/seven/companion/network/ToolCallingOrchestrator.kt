@@ -10,13 +10,23 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 interface ToolExecutionBackend {
     suspend fun getPinnedAndRecentMemories(): String
     suspend fun getRecentJournals(): String
+    suspend fun getRecentDreamLogs(): String
     suspend fun memorySearch(query: String): String
     suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String
     suspend fun journalRead(date: String?): String
     suspend fun journalWrite(date: String?, title: String, body: String): String
+    suspend fun dreamLogRead(query: String?): String
+    suspend fun dreamLogWrite(
+        date: String?,
+        title: String,
+        summary: String,
+        themes: String,
+        phiPeak: Float?
+    ): String
     suspend fun readDeviceStatus(): String
     suspend fun readCoarseLocation(): String
     suspend fun speakTts(text: String): String
+    suspend fun triggerHapticPulse(pattern: String): String
     suspend fun perplexitySearch(query: String): String
     suspend fun githubListFiles(repo: String?, path: String?): String
     suspend fun githubGetFile(repo: String?, path: String): String
@@ -97,6 +107,28 @@ class ToolCallingOrchestrator(
                     required = listOf("title", "body")
                 )
             )
+            list += LlmToolDefinition(
+                name = TOOL_DREAM_LOG_READ,
+                description = "Read recent overnight Dream-Log synthesis morning reports or search by keyword/theme.",
+                parametersSchema = objectSchema(
+                    properties = mapOf("query" to stringProp("Optional keyword or theme filter")),
+                    required = emptyList()
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_DREAM_LOG_WRITE,
+                description = "Save an overnight REM synthesis morning report into the local Dream-Log.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "date" to stringProp("Optional YYYY-MM-DD date (defaults to today)"),
+                        "title" to stringProp("Morning report title"),
+                        "summary" to stringProp("Synthesized overnight insights / morning report body"),
+                        "themes" to stringProp("Comma-separated themes or motifs"),
+                        "phi_peak" to mapOf("type" to "number", "description" to "Peak resonance level from 0.0 to 1.0")
+                    ),
+                    required = listOf("title", "summary")
+                )
+            )
         }
 
         // In-App Phone Sensors (Camera Snapshot is NEVER offered as a model tool!)
@@ -121,6 +153,16 @@ class ToolCallingOrchestrator(
                 parametersSchema = objectSchema(
                     properties = mapOf("text" to stringProp("Text to speak (1-400 chars)")),
                     required = listOf("text")
+                )
+            )
+        }
+        if (settings.sensorHapticsEnabled) {
+            list += LlmToolDefinition(
+                name = TOOL_HAPTIC_PULSE,
+                description = "Send a subtle on-device haptic pulse (heartbeat, nudge, or spark).",
+                parametersSchema = objectSchema(
+                    properties = mapOf("pattern" to stringProp("One of: heartbeat, nudge, spark")),
+                    required = listOf("pattern")
                 )
             )
         }
@@ -185,10 +227,11 @@ class ToolCallingOrchestrator(
     suspend fun buildSystemPrompt(settings: AppSettingsSnapshot): String = buildString {
         appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
         if (settings.allowAiAvatarControl) {
+            val hapticHint = if (settings.sensorHapticsEnabled) ", haptic=heartbeat|nudge|spark" else ""
             appendLine(
                 "You may optionally include an avatar directive tag such as " +
-                    "[[avatar: mood=curious, palette=neon_cyan, aura=halo_ring, energy=0.7]] " +
-                    "which will be applied to the avatar and hidden from the user."
+                    "[[avatar: mood=focused, palette=neon_cyan, aura=halo_ring, energy=0.7, phi=0.72$hapticHint]] " +
+                    "which updates the resonance glow & avatar and is hidden from the user."
             )
         }
         if (settings.includeMemoryContext) {
@@ -203,6 +246,11 @@ class ToolCallingOrchestrator(
             if (journals.isNotBlank()) {
                 appendLine("\n[Recent Journal Context]")
                 appendLine(journals)
+            }
+            val dreamLogs = backend.getRecentDreamLogs()
+            if (dreamLogs.isNotBlank()) {
+                appendLine("\n[Recent Dream-Log Context]")
+                appendLine(dreamLogs)
             }
         }
     }
@@ -319,6 +367,24 @@ class ToolCallingOrchestrator(
                         body = args["body"]?.toString().orEmpty()
                     )
                 }
+                TOOL_DREAM_LOG_READ -> {
+                    if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
+                    diagnosticLog.record(DiagnosticAction.TOOL_DREAM_LOG_READ, true)
+                    backend.dreamLogRead(args["query"]?.toString())
+                }
+                TOOL_DREAM_LOG_WRITE -> {
+                    if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
+                    diagnosticLog.record(DiagnosticAction.TOOL_DREAM_LOG_WRITE, true)
+                    val phiPeak = (args["phi_peak"] as? Number)?.toFloat()
+                        ?: args["phi_peak"]?.toString()?.toFloatOrNull()
+                    backend.dreamLogWrite(
+                        date = args["date"]?.toString(),
+                        title = args["title"]?.toString().orEmpty(),
+                        summary = args["summary"]?.toString().orEmpty(),
+                        themes = args["themes"]?.toString().orEmpty(),
+                        phiPeak = phiPeak
+                    )
+                }
                 TOOL_DEVICE_STATUS -> {
                     if (!settings.sensorDeviceStatusEnabled) return blocked("Device Status sensor is OFF.")
                     backend.readDeviceStatus()
@@ -330,6 +396,10 @@ class ToolCallingOrchestrator(
                 TOOL_SPEAK_TTS -> {
                     if (!settings.sensorSpeechTtsEnabled) return blocked("Speech/TTS sensor is OFF.")
                     backend.speakTts(args["text"]?.toString().orEmpty())
+                }
+                TOOL_HAPTIC_PULSE -> {
+                    if (!settings.sensorHapticsEnabled) return blocked("Sensory Haptics is OFF.")
+                    backend.triggerHapticPulse(args["pattern"]?.toString().orEmpty())
                 }
                 TOOL_PERPLEXITY_SEARCH -> {
                     if (!settings.perplexityEnabled) return blocked("Perplexity search is OFF.")
@@ -394,9 +464,12 @@ class ToolCallingOrchestrator(
         const val TOOL_MEMORY_SAVE = "memory_save"
         const val TOOL_JOURNAL_READ = "journal_read"
         const val TOOL_JOURNAL_WRITE = "journal_write"
+        const val TOOL_DREAM_LOG_READ = "dream_log_read"
+        const val TOOL_DREAM_LOG_WRITE = "dream_log_write"
         const val TOOL_DEVICE_STATUS = "device_status"
         const val TOOL_COARSE_LOCATION = "coarse_location"
         const val TOOL_SPEAK_TTS = "speak_tts"
+        const val TOOL_HAPTIC_PULSE = "haptic_pulse"
         const val TOOL_PERPLEXITY_SEARCH = "perplexity_search"
         const val TOOL_GITHUB_LIST_FILES = "github_list_files"
         const val TOOL_GITHUB_GET_FILE = "github_get_file"

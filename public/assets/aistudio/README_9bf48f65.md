@@ -1,0 +1,90 @@
+# Seven — Local-First Android Companion
+
+Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack Compose (`minSdk 29`, `targetSdk 36`, Gradle Kotlin DSL) with an obsidian deep-space aesthetic (`#000008` background, cyan/violet/amber holographic accents, Orbitron/Rajdhani/JetBrains Mono typography).
+
+## Features
+
+1. **Chat Screen**: Local Room/SQLite conversation history, status indicator, Clear Chat confirmation dialog (preserves saved memories), collapsible `148.dp` Live Portrait Stage (collapsed by default), `100%` pure Jetpack Compose Canvas Avatar (`ChatAvatarCanvas.kt` with 4 portrait styles, 5 hairstyles, 4 attires, 5 3D-feel geometric forms, 6 moods, 6 palettes, 5 auras, energy slider, blinking, and LOD scaling), `AvatarCustomizerDialog` (`156.dp` preview), and optional `[[avatar: ...]]` reply directive parser.
+2. **Memory Vault & Memory Mesh Visualization**: Local Room/SQLite store with search, pinned filter, create/edit/delete, an interactive **Memory Mesh** visualization screen (`MemoryVisualizationRoute`, pan/pinch-to-zoom shared-tag constellation graph, node inspector, and tag cluster distribution chart), and Storage Access Framework (SAF) Export/Import writing **both** a lossless JSON bundle (`seven-backup-YYYYMMDD-HHmmss.json`, `schemaVersion = 1`) and in-place Obsidian Markdown files (`Obsidian/Journals/Seven YYYY-MM-DD.md`, `Obsidian/Memories/Memories Index.md`, `Obsidian/Memories/<safe-title>-<shortId>.md`), with a hard 10 MB streaming import cap (`readStreamBounded`).
+3. **Journal Screen**: Daily `YYYY-MM-DD` journal entries stored locally in Room and automatically included in SAF JSON + Obsidian Markdown backups.
+4. **Settings & Status Screen**:
+   - **Appearance**: Material 3 dynamic color (Android 12+ Material You) with System / Dark / Light theme switching and custom dark/light fallback palettes across all screens.
+   - HTTPS-only (or `http://127.0.0.1` loopback) OpenAI-compatible LLM endpoint, Model ID, and Android Keystore `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`) secret storage with one-tap **Clear Secrets**.
+   - Strict OFF enforcement for Memory Vault & Journal context toggles (blocking both system-prompt injection and local tools when OFF).
+   - 4 OFF-by-default phone sensors: Device Status, Coarse Location (`ACCESS_COARSE_LOCATION` only, 2-decimal ~1 km rounding, 10 s timeout), Speech/TTS (1–400 chars), and user-button-only in-memory Camera Snapshot (`<= 1024 px` long side, zero disk writes, never exposed as a model tool) with an interactive CameraX preview & capture screen (`CameraCaptureRoute`) offering live viewfinder, tap-to-focus, flash/lens controls, and in-memory Retake/Attach review.
+   - 3 OFF-by-default external tools: Perplexity Search, Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only), with a hard 4-round tool-calling cap (5th round omits `tools`).
+   - Optional OFF-by-default Discord Bridge (`DiscordBridgeService`, non-exported `dataSync`, `START_NOT_STICKY`, one-tap Stop notification, allowlist + 6-turn bot circuit breaker, reply sanitizer/chunker).
+   - Closed-action-code Diagnostic Log (last 100 entries of `timestamp | action_code | OK/FAIL`, zero content or secrets).
+
+## Build & Test Steps
+
+```bash
+# Build installable debug APK
+./gradlew assembleDebug
+# Output: app/build/outputs/apk/debug/app-debug.apk
+
+# Run all JVM unit tests
+./gradlew :app:testDebugUnitTest
+```
+
+## Permissions Table
+
+| Permission | Type | When Requested | Purpose |
+|---|---|---|---|
+| `android.permission.INTERNET` | Install-time | On install | User-initiated LLM chat and switch-gated external tools / Discord bridge |
+| `android.permission.CAMERA` | Runtime | ONLY when **Camera Snapshot** toggle is turned ON | User-button-triggered in-memory CameraX capture (`<= 1024 px`), never written to disk |
+| `android.permission.ACCESS_COARSE_LOCATION` | Runtime | ONLY when **Coarse Location** toggle is turned ON | One-shot coarse fix rounded to 2 decimal places (~1 km), 10 s timeout |
+| `android.permission.POST_NOTIFICATIONS` | Runtime (API 33+) | ONLY when **Discord Bridge** toggle is turned ON | Ongoing foreground service status notification with one-tap Stop action |
+| `android.permission.FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Install-time | On install | Non-exported `DiscordBridgeService` (`dataSync`, `START_NOT_STICKY`) |
+
+## Dependencies
+
+| Dependency | Version | Purpose |
+|---|---|---|
+| `androidx.core:core-ktx` | `1.15.0` | Core Android Kotlin extensions |
+| `androidx.lifecycle:lifecycle-runtime-ktx`, `runtime-compose`, `viewmodel-compose` | `2.8.7` | Lifecycle-aware Compose state & ViewModel |
+| `androidx.activity:activity-compose` | `1.10.0` | Edge-to-edge Activity & Compose host |
+| `androidx.compose:compose-bom` (`ui`, `ui-graphics`, `ui-tooling`, `material3`, `material-icons-extended`) | `2025.02.00` | Jetpack Compose UI & Material 3 |
+| `androidx.room:room-runtime`, `room-ktx`, `room-compiler` (KSP) | `2.7.1` | On-device SQLite storage for Chat, Memory Vault, and Journals |
+| `androidx.security:security-crypto` | `1.1.0-alpha06` | `EncryptedSharedPreferences` backed by Android Keystore |
+| `androidx.documentfile:documentfile` | `1.0.1` | Android Storage Access Framework (SAF) folder/file backup & restore |
+| `com.squareup.okhttp3:okhttp` | `4.12.0` | Redirect-disabled HTTPS/loopback HTTP client & Discord WebSocket |
+| `com.squareup.moshi:moshi`, `moshi-kotlin` | `1.15.2` | JSON serialization for LLM, MCP, Discord, and SAF backups |
+| `androidx.camera:camera-core`, `camera2`, `lifecycle`, `view` | `1.4.1` | CameraX `PreviewView` live viewfinder & in-memory `ImageProxy` capture |
+| `androidx.navigation:navigation-compose` | `2.8.9` | Jetpack Compose navigation graph & backstack management |
+| `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.8.0` | Type-safe `@Serializable` Compose navigation route keys |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.10.1` | Structured asynchronous execution |
+| `junit:junit` (test) | `4.13.2` | JVM unit testing |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-test` (test) | `1.10.1` | Coroutine unit testing |
+
+Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP logging interceptors, Discord SDKs, ads, analytics, and WebView.
+
+## What This App Cannot Do
+
+- Cannot read SMS, call logs, contacts, email, calendar, clipboard, or other apps' content.
+- Cannot use Accessibility services, screen capture, background audio/video recording, `RECORD_AUDIO`, or `ACCESS_FINE_LOCATION` / background location.
+- Cannot scan Bluetooth or Wi-Fi, install packages, or start automatically at boot (`BOOT_COMPLETED` is absent).
+- Cannot follow HTTP/SSL redirects (`followRedirects(false)`, `followSslRedirects(false)`) or connect over cleartext HTTP to any host other than `127.0.0.1`.
+- Cannot sync memories to any cloud service, upload memories to GitHub, or expose the camera as an LLM tool.
+- Cannot log user chat messages, memories, journals, Discord messages/usernames, sensor readings, coordinates, images, or API keys.
+- Cannot fall back to plaintext `SharedPreferences` or allow Android Auto Backup (`android:allowBackup="false"`).
+
+## Recent Changes
+
+### 2026-12-11 — Cosmetic Pigeon ("Iridescent Rock Dove / Moonlit Roost") UI Redesign
+- **Files changed (cosmetic only):**
+  - `app/src/main/java/com/seven/companion/ui/theme/Theme.kt`
+  - `app/src/main/java/com/seven/companion/ui/components/PigeonVisuals.kt` *(new)*
+  - `app/src/main/java/com/seven/companion/ui/navigation/SevenMainScaffold.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/ChatScreen.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/MemoryVaultScreen.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/JournalScreen.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/SettingsScreen.kt`
+  - `README.md`
+- **What changed:**
+  - Replaced the cyber-obsidian neon cyan/grid look with a bespoke **Iridescent Rock Dove / Moonlit Roost** visual identity: twilight slate surfaces, iridescent pigeon-neck teal (`#4FD1C5`) + plum (`#C68BFF`) + warm dusk gold (`#F4C57A`), and softer wing-curved rounded shapes.
+  - Added pure Jetpack Compose Canvas visuals in `PigeonVisuals.kt`: `PigeonCrestEmblem` (sculpted rock-dove profile with shimmering teal-to-plum collar, twin dark wing-bars, and amber eye glint), `PigeonRoostBackdrop` (moonlit zenith glow, quiet resting rooftop pigeon silhouettes, and 5 slow drifting translucent feathers), and `FeatherDivider`.
+  - Applied the backdrop, crest emblem, iridescent hairlines, pill composer, and asymmetric wing-curved chat bubbles across Chat, Memory Vault, Journal, Settings, and the bottom navigation bar.
+- **Permissions added/removed:** none.
+- **Dependencies added/removed:** none.
+- **Security, network, storage, or logging changes:** none (strictly cosmetic UI).

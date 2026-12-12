@@ -36,6 +36,7 @@ class EncryptedSettingsManagerTest {
         assertFalse(snap.sensorCoarseLocationEnabled)
         assertFalse(snap.sensorSpeechTtsEnabled)
         assertFalse(snap.sensorCameraSnapshotEnabled)
+        assertFalse(snap.sensorHapticsEnabled)
         assertFalse(snap.perplexityEnabled)
         assertFalse(snap.githubEnabled)
         assertFalse(snap.mcpEnabled)

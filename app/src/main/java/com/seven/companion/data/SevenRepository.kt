@@ -7,15 +7,18 @@ import java.util.UUID
 class SevenRepository(
     private val chatDao: ChatDao,
     private val memoryDao: MemoryDao,
-    private val journalDao: JournalDao
+    private val journalDao: JournalDao,
+    private val dreamLogDao: DreamLogDao
 ) {
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
     val journals: Flow<List<JournalEntity>> = journalDao.observeAll()
+    val dreamLogs: Flow<List<DreamLogEntity>> = dreamLogDao.observeAll()
 
     val memoryCount: Flow<Int> = memoryDao.observeCount()
     val pinnedMemoryCount: Flow<Int> = memoryDao.observePinnedCount()
     val journalCount: Flow<Int> = journalDao.observeCount()
+    val dreamLogCount: Flow<Int> = dreamLogDao.observeCount()
 
     suspend fun appendChatMessage(
         role: String,
@@ -105,9 +108,50 @@ class SevenRepository(
         }
     }
 
+    suspend fun saveDreamLog(
+        id: String? = null,
+        date: String = LocalDate.now().toString(),
+        title: String,
+        summary: String,
+        themes: String,
+        phiPeak: Float = 0.75f,
+        createdAt: Long? = null
+    ): DreamLogEntity {
+        val now = System.currentTimeMillis()
+        val entity = DreamLogEntity(
+            id = id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+            date = date.trim().ifEmpty { LocalDate.now().toString() },
+            title = title.trim().ifEmpty { "Morning Report ${date.trim()}" },
+            summary = summary.trim(),
+            themes = themes.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", "),
+            phiPeak = phiPeak.coerceIn(0f, 1f),
+            createdAt = createdAt ?: now,
+            updatedAt = now
+        )
+        dreamLogDao.upsert(entity)
+        return entity
+    }
+
+    suspend fun deleteDreamLog(id: String) = dreamLogDao.deleteById(id)
+
+    suspend fun getAllDreamLogsSnapshot(): List<DreamLogEntity> = dreamLogDao.getAllSnapshot()
+
+    suspend fun getRecentDreamLogsSnapshot(limit: Int = 7): List<DreamLogEntity> =
+        dreamLogDao.getRecentSnapshot(limit)
+
+    suspend fun searchDreamLogs(query: String, limit: Int = 20): List<DreamLogEntity> {
+        val trimmed = query.trim()
+        return if (trimmed.isEmpty()) {
+            dreamLogDao.getRecentSnapshot(limit)
+        } else {
+            dreamLogDao.search(trimmed, limit)
+        }
+    }
+
     suspend fun importBundleNonDestructive(bundle: SevenBackupBundle): ImportReport {
         val memBefore = memoryDao.count()
         val jrnBefore = journalDao.count()
+        val drmBefore = dreamLogDao.count()
 
         val memories = bundle.memories.map {
             MemoryEntity(
@@ -128,14 +172,29 @@ class SevenRepository(
                 updatedAt = it.updatedAt
             )
         }
+        val dreams = bundle.dreamLogs.map {
+            DreamLogEntity(
+                id = it.id,
+                date = it.date,
+                title = it.title,
+                summary = it.summary,
+                themes = it.themes,
+                phiPeak = it.phiPeak.coerceIn(0f, 1f),
+                createdAt = it.createdAt,
+                updatedAt = it.updatedAt
+            )
+        }
         if (memories.isNotEmpty()) memoryDao.upsertAll(memories)
         if (journals.isNotEmpty()) journalDao.upsertAll(journals)
+        if (dreams.isNotEmpty()) dreamLogDao.upsertAll(dreams)
 
         return ImportReport(
             memoriesBefore = memBefore,
             memoriesAfter = memoryDao.count(),
             journalsBefore = jrnBefore,
-            journalsAfter = journalDao.count()
+            journalsAfter = journalDao.count(),
+            dreamLogsBefore = drmBefore,
+            dreamLogsAfter = dreamLogDao.count()
         )
     }
 }

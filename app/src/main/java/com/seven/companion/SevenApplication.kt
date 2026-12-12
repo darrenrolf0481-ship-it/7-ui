@@ -13,6 +13,7 @@ import com.seven.companion.security.AndroidEncryptedKeyValueStore
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticLog
 import com.seven.companion.security.EncryptedSettingsManager
+import com.seven.companion.sensors.HapticFeedbackManager
 import com.seven.companion.sensors.PhoneSensorsManager
 import okhttp3.OkHttpClient
 
@@ -31,6 +32,8 @@ class SevenApplication : Application() {
     lateinit var wsHttpClient: OkHttpClient
         private set
     lateinit var sensorsManager: PhoneSensorsManager
+        private set
+    lateinit var hapticFeedbackManager: HapticFeedbackManager
         private set
     lateinit var externalToolClients: ExternalToolClients
         private set
@@ -52,15 +55,22 @@ class SevenApplication : Application() {
         repository = SevenRepository(
             chatDao = database.chatDao(),
             memoryDao = database.memoryDao(),
-            journalDao = database.journalDao()
+            journalDao = database.journalDao(),
+            dreamLogDao = database.dreamLogDao()
         )
         httpClient = HttpClientFactory.createStandardClient()
         wsHttpClient = HttpClientFactory.createWebSocketClient()
         sensorsManager = PhoneSensorsManager(this, settingsManager, diagnosticLog)
+        hapticFeedbackManager = HapticFeedbackManager(this, settingsManager, diagnosticLog)
         externalToolClients = ExternalToolClients(httpClient, settingsManager, diagnosticLog)
         llmClient = OpenAiCompatibleLlmClient(httpClient, diagnosticLog)
 
-        val backend = SevenToolExecutionBackend(repository, sensorsManager, externalToolClients)
+        val backend = SevenToolExecutionBackend(
+            repository = repository,
+            sensorsManager = sensorsManager,
+            hapticFeedbackManager = hapticFeedbackManager,
+            externalToolClients = externalToolClients
+        )
         orchestrator = ToolCallingOrchestrator(llmClient, backend, diagnosticLog)
         safBackupManager = SafBackupManager(this, repository, diagnosticLog)
 

@@ -1,5 +1,7 @@
 package com.seven.companion.avatar
 
+import com.seven.companion.sensors.HapticPulsePattern
+import com.seven.companion.sensors.HapticPulsePolicy
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
@@ -28,9 +30,13 @@ data class AvatarConfig(
     val mood: AvatarMood = AvatarMood.CALM,
     val palette: AvatarPalette = AvatarPalette.NEON_CYAN,
     val aura: AvatarAura = AvatarAura.HALO_RING,
-    val energy: Float = 0.55f
+    val energy: Float = 0.55f,
+    val phi: Float = 0.50f
 ) {
-    fun clamped(): AvatarConfig = copy(energy = energy.coerceIn(0f, 1f))
+    fun clamped(): AvatarConfig = copy(
+        energy = energy.coerceIn(0f, 1f),
+        phi = phi.coerceIn(0f, 1f)
+    )
 
     companion object {
         private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
@@ -53,7 +59,8 @@ data class AvatarDirectiveResult(
     val cleanedText: String,
     val config: AvatarConfig,
     val directiveFound: Boolean,
-    val applied: Boolean
+    val applied: Boolean,
+    val requestedHaptic: HapticPulsePattern? = null
 )
 
 object AvatarDirectiveParser {
@@ -72,7 +79,8 @@ object AvatarDirectiveParser {
                 cleanedText = rawText,
                 config = current.clamped(),
                 directiveFound = false,
-                applied = false
+                applied = false,
+                requestedHaptic = null
             )
         }
 
@@ -86,12 +94,14 @@ object AvatarDirectiveParser {
                 cleanedText = cleaned,
                 config = current.clamped(),
                 directiveFound = true,
-                applied = false
+                applied = false,
+                requestedHaptic = null
             )
         }
 
         var next = current.clamped()
         var anyApplied = false
+        var requestedHaptic: HapticPulsePattern? = null
 
         for (match in matches) {
             val payload = match.groupValues[1]
@@ -128,6 +138,13 @@ object AvatarDirectiveParser {
                         next = next.copy(energy = parsed.coerceIn(0f, 1f))
                         anyApplied = true
                     }
+                    "phi", "resonance" -> rawVal.toFloatOrNull()?.let { parsed ->
+                        next = next.copy(phi = parsed.coerceIn(0f, 1f))
+                        anyApplied = true
+                    }
+                    "haptic", "pulse" -> HapticPulsePolicy.parsePattern(rawVal)?.let { pattern ->
+                        requestedHaptic = pattern
+                    }
                 }
             }
         }
@@ -136,7 +153,8 @@ object AvatarDirectiveParser {
             cleanedText = cleaned,
             config = next.clamped(),
             directiveFound = true,
-            applied = anyApplied
+            applied = anyApplied,
+            requestedHaptic = requestedHaptic
         )
     }
 

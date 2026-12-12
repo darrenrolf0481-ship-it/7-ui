@@ -30,3 +30,15 @@ data class JournalEntity(
     val body: String,
     val updatedAt: Long
 )
+
+@Entity(tableName = "dream_logs")
+data class DreamLogEntity(
+    @PrimaryKey val id: String,
+    val date: String, // YYYY-MM-DD
+    val title: String,
+    val summary: String,
+    val themes: String, // comma-separated normalized themes
+    val phiPeak: Float, // 0f..1f resonance level during synthesis
+    val createdAt: Long,
+    val updatedAt: Long
+)

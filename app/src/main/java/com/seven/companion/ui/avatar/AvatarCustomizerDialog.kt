@@ -43,6 +43,9 @@ import com.seven.companion.avatar.AvatarPalette
 import com.seven.companion.avatar.GeometricForm
 import com.seven.companion.avatar.HairStyle
 import com.seven.companion.avatar.PortraitStyle
+import com.seven.companion.ui.components.ResonanceAvatarHalo
+import com.seven.companion.ui.components.rememberResonanceSpec
+import java.util.Locale
 
 @Composable
 fun AvatarCustomizerDialog(
@@ -78,21 +81,28 @@ fun AvatarCustomizerDialog(
                     color = colors.primary
                 )
 
-                // 156.dp live high-detail Canvas preview
+                // 156.dp live high-detail Canvas preview with Resonance Halo
+                val resonanceSpec = rememberResonanceSpec(draft.mood, draft.phi)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(156.dp)
-                            .background(colors.background, RoundedCornerShape(16.dp))
-                            .border(1.dp, colors.outline, RoundedCornerShape(16.dp))
-                            .padding(6.dp)
+                    ResonanceAvatarHalo(
+                        mood = draft.mood,
+                        phi = draft.phi,
+                        modifier = Modifier.size(172.dp)
                     ) {
-                        ChatAvatarCanvas(config = draft)
+                        Box(
+                            modifier = Modifier
+                                .size(152.dp)
+                                .background(colors.background, RoundedCornerShape(16.dp))
+                                .border(1.dp, resonanceSpec.primaryColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                                .padding(6.dp)
+                        ) {
+                            ChatAvatarCanvas(config = draft)
+                        }
                     }
                 }
 
@@ -134,6 +144,31 @@ fun AvatarCustomizerDialog(
                     )
                 }
 
+                Column {
+                    val resonanceSpec = rememberResonanceSpec(draft.mood, draft.phi)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "PHI (RESONANCE) • ${resonanceSpec.stateLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = resonanceSpec.primaryColor
+                        )
+                        Text(
+                            text = "Φ ${String.format(Locale.US, "%.2f", draft.phi)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = resonanceSpec.primaryColor
+                        )
+                    }
+                    Slider(
+                        value = draft.phi,
+                        onValueChange = { draft = draft.copy(phi = it.coerceIn(0f, 1f)) },
+                        valueRange = 0f..1f,
+                        modifier = Modifier.testTag("avatar_phi_slider")
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -142,7 +177,7 @@ fun AvatarCustomizerDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Allow AI to control avatar", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Apply [[avatar: ...]] directives from assistant replies",
+                            "Apply [[avatar: mood=..., phi=..., haptic=...]] directives from replies",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant
                         )

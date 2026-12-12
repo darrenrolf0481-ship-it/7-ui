@@ -26,11 +26,23 @@ data class BackupJournalRecord(
     val updatedAt: Long
 )
 
+data class BackupDreamLogRecord(
+    val id: String,
+    val date: String,
+    val title: String,
+    val summary: String,
+    val themes: String,
+    val phiPeak: Float,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
 data class SevenBackupBundle(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val exportedAtIso: String,
     val memories: List<BackupMemoryRecord>,
-    val journals: List<BackupJournalRecord>
+    val journals: List<BackupJournalRecord>,
+    val dreamLogs: List<BackupDreamLogRecord> = emptyList()
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -41,7 +53,9 @@ data class ImportReport(
     val memoriesBefore: Int,
     val memoriesAfter: Int,
     val journalsBefore: Int,
-    val journalsAfter: Int
+    val journalsAfter: Int,
+    val dreamLogsBefore: Int = 0,
+    val dreamLogsAfter: Int = 0
 )
 
 data class ObsidianExportTree(
@@ -49,7 +63,8 @@ data class ObsidianExportTree(
     val jsonContent: String,
     val journalMarkdownFiles: Map<String, String>, // filename -> markdown
     val memoryIndexMarkdown: String,
-    val memoryMarkdownFiles: Map<String, String> // filename -> markdown
+    val memoryMarkdownFiles: Map<String, String>, // filename -> markdown
+    val dreamLogMarkdownFiles: Map<String, String> = emptyMap() // filename -> markdown
 )
 
 object BackupSerializer {
@@ -70,7 +85,8 @@ object BackupSerializer {
     fun createBundle(
         memories: List<MemoryEntity>,
         journals: List<JournalEntity>,
-        now: Instant = Instant.now()
+        now: Instant = Instant.now(),
+        dreamLogs: List<DreamLogEntity> = emptyList()
     ): SevenBackupBundle = SevenBackupBundle(
         schemaVersion = SevenBackupBundle.CURRENT_SCHEMA_VERSION,
         exportedAtIso = now.toString(),
@@ -90,6 +106,18 @@ object BackupSerializer {
                 date = it.date,
                 title = it.title,
                 body = it.body,
+                updatedAt = it.updatedAt
+            )
+        },
+        dreamLogs = dreamLogs.map {
+            BackupDreamLogRecord(
+                id = it.id,
+                date = it.date,
+                title = it.title,
+                summary = it.summary,
+                themes = it.themes,
+                phiPeak = it.phiPeak.coerceIn(0f, 1f),
+                createdAt = it.createdAt,
                 updatedAt = it.updatedAt
             )
         }
@@ -145,9 +173,10 @@ object BackupSerializer {
     fun buildObsidianExport(
         memories: List<MemoryEntity>,
         journals: List<JournalEntity>,
-        now: Instant = Instant.now()
+        now: Instant = Instant.now(),
+        dreamLogs: List<DreamLogEntity> = emptyList()
     ): ObsidianExportTree {
-        val bundle = createBundle(memories, journals, now)
+        val bundle = createBundle(memories, journals, now, dreamLogs)
         val jsonName = "seven-backup-${fileTimestampFormatter.format(now)}.json"
         val jsonContent = toJson(bundle)
 
@@ -166,6 +195,12 @@ object BackupSerializer {
             memoryLinks += m to filename.removeSuffix(".md")
         }
 
+        val dreamFiles = linkedMapOf<String, String>()
+        for (d in dreamLogs.sortedWith(compareByDescending<DreamLogEntity> { it.date }.thenByDescending { it.updatedAt })) {
+            val filename = dreamLogMarkdownFilename(d)
+            dreamFiles[filename] = renderDreamLogMarkdown(d)
+        }
+
         val indexMd = renderMemoriesIndexMarkdown(memoryLinks, now)
 
         return ObsidianExportTree(
@@ -173,8 +208,15 @@ object BackupSerializer {
             jsonContent = jsonContent,
             journalMarkdownFiles = journalFiles,
             memoryIndexMarkdown = indexMd,
-            memoryMarkdownFiles = memoryFiles
+            memoryMarkdownFiles = memoryFiles,
+            dreamLogMarkdownFiles = dreamFiles
         )
+    }
+
+    fun dreamLogMarkdownFilename(entry: DreamLogEntity): String {
+        val safeDate = sanitizeFilenamePart(entry.date).ifEmpty { "undated" }
+        val shortId = sanitizeFilenamePart(entry.id).ifEmpty { "000000" }.take(8)
+        return "Dream $safeDate-$shortId.md"
     }
 
     fun memoryMarkdownFilename(memory: MemoryEntity): String {
@@ -276,6 +318,35 @@ object BackupSerializer {
                     appendLine("- [[$linkTarget|${m.title.ifBlank { linkTarget }}]]$tagSuffix")
                 }
             }
+        }
+    }
+
+    private fun renderDreamLogMarkdown(entry: DreamLogEntity): String {
+        val createdIso = Instant.ofEpochMilli(entry.createdAt).toString()
+        val updatedIso = Instant.ofEpochMilli(entry.updatedAt).toString()
+        val themeList = entry.themes.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val heading = entry.title.ifBlank { "Morning Report ${entry.date}" }
+        val phiFormatted = String.format(java.util.Locale.US, "%.2f", entry.phiPeak.coerceIn(0f, 1f))
+        return buildString {
+            appendLine("---")
+            appendLine("type: seven-dream-log")
+            appendLine("id: ${yamlQuote(entry.id)}")
+            appendLine("date: ${yamlQuote(entry.date)}")
+            appendLine("title: ${yamlQuote(heading)}")
+            appendLine("phi_peak: $phiFormatted")
+            if (themeList.isEmpty()) {
+                appendLine("themes: []")
+            } else {
+                appendLine("themes:")
+                themeList.forEach { appendLine("  - ${yamlQuote(it)}") }
+            }
+            appendLine("created_at: ${yamlQuote(createdIso)}")
+            appendLine("updated_at: ${yamlQuote(updatedIso)}")
+            appendLine("---")
+            appendLine()
+            appendLine("# $heading")
+            appendLine()
+            appendLine(entry.summary)
         }
     }
 }

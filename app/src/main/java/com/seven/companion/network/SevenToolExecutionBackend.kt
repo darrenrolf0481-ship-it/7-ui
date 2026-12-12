@@ -1,12 +1,15 @@
 package com.seven.companion.network
 
 import com.seven.companion.data.SevenRepository
+import com.seven.companion.sensors.HapticFeedbackManager
 import com.seven.companion.sensors.PhoneSensorsManager
 import java.time.LocalDate
+import java.util.Locale
 
 class SevenToolExecutionBackend(
     private val repository: SevenRepository,
     private val sensorsManager: PhoneSensorsManager,
+    private val hapticFeedbackManager: HapticFeedbackManager,
     private val externalToolClients: ExternalToolClients
 ) : ToolExecutionBackend {
 
@@ -28,6 +31,16 @@ class SevenToolExecutionBackend(
         if (recent.isEmpty()) return ""
         return recent.joinToString("\n") { j ->
             "- ${j.date} (${j.title.ifBlank { "Journal" }}): ${j.body.take(450)}"
+        }
+    }
+
+    override suspend fun getRecentDreamLogs(): String {
+        val recent = repository.getRecentDreamLogsSnapshot(5)
+        if (recent.isEmpty()) return ""
+        return recent.joinToString("\n") { d ->
+            val phiText = String.format(Locale.US, "%.2f", d.phiPeak)
+            val themeInfo = if (d.themes.isNotBlank()) " [${d.themes}]" else ""
+            "- ${d.date} (Phi $phiText | ${d.title.ifBlank { "Morning Report" }})$themeInfo: ${d.summary.take(400)}"
         }
     }
 
@@ -63,6 +76,43 @@ class SevenToolExecutionBackend(
         return "Saved journal entry for ${saved.date} ('${saved.title}')."
     }
 
+    override suspend fun dreamLogRead(query: String?): String {
+        val cleaned = query?.trim().orEmpty()
+        val matches = if (cleaned.isNotEmpty()) {
+            repository.searchDreamLogs(cleaned, limit = 8)
+        } else {
+            repository.getRecentDreamLogsSnapshot(5)
+        }
+        if (matches.isEmpty()) {
+            return if (cleaned.isNotEmpty()) "No Dream-Log reports matched '$cleaned'."
+            else "No Dream-Log morning reports yet."
+        }
+        return matches.joinToString("\n---\n") { d ->
+            val phiText = String.format(Locale.US, "%.2f", d.phiPeak)
+            val themes = if (d.themes.isNotBlank()) " | Themes: ${d.themes}" else ""
+            "${d.date} — ${d.title} (Phi $phiText$themes)\n${d.summary}"
+        }
+    }
+
+    override suspend fun dreamLogWrite(
+        date: String?,
+        title: String,
+        summary: String,
+        themes: String,
+        phiPeak: Float?
+    ): String {
+        val targetDate = date?.trim()?.takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
+            ?: LocalDate.now().toString()
+        val saved = repository.saveDreamLog(
+            date = targetDate,
+            title = title,
+            summary = summary,
+            themes = themes,
+            phiPeak = phiPeak ?: 0.72f
+        )
+        return "Saved Dream-Log report for ${saved.date} ('${saved.title}', Phi ${String.format(Locale.US, "%.2f", saved.phiPeak)})."
+    }
+
     override suspend fun readDeviceStatus(): String =
         sensorsManager.readDeviceStatusOnce().fold(
             onSuccess = { it.toSummaryText() },
@@ -79,6 +129,12 @@ class SevenToolExecutionBackend(
         sensorsManager.speakOnce(text).fold(
             onSuccess = { "Spoke message via TTS." },
             onFailure = { "ERROR: ${it.message ?: "TTS failed."}" }
+        )
+
+    override suspend fun triggerHapticPulse(pattern: String): String =
+        hapticFeedbackManager.pulseByName(pattern).fold(
+            onSuccess = { it },
+            onFailure = { "ERROR: ${it.message ?: "Haptic pulse unavailable."}" }
         )
 
     override suspend fun perplexitySearch(query: String): String =
