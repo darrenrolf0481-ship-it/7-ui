@@ -54,6 +54,9 @@ class SevenToolExecutionBackend(
     }
 
     override suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String {
+        if (title.isBlank() && body.isBlank()) {
+            return "ERROR: memory_save requires a non-empty title or body."
+        }
         val saved = repository.saveMemory(title = title, body = body, tags = tags, pinned = pinned)
         return "Saved memory '${saved.title}' (id=${saved.id.take(8)})."
     }
@@ -107,7 +110,7 @@ class SevenToolExecutionBackend(
             title = title,
             summary = summary,
             themes = themes,
-            phiPeak = phiPeak ?: 0.72f
+            phiPeak = phiPeak ?: 0.75f
         )
         return "Saved Dream-Log report for ${saved.date} ('${saved.title}', Phi ${String.format(Locale.US, "%.2f", saved.phiPeak)})."
     }

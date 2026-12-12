@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -121,12 +122,11 @@ fun ChatScreen(
     var currentBreadcrumb by remember { mutableStateOf<MemoryEntity?>(null) }
     var showHeaderMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(pendingDraft) {
-        val draft = pendingDraft
-        if (draft != null) {
-            if (inputText.isBlank()) inputText = draft
-            viewModel.consumeChatDraft()
-        }
+    LaunchedEffect(pendingDraft, inputText.isBlank()) {
+        val draft = pendingDraft ?: return@LaunchedEffect
+        if (!inputText.isBlank()) return@LaunchedEffect
+        inputText = draft
+        viewModel.consumeChatDraft()
     }
 
     LaunchedEffect(messages.size, isSending) {
@@ -142,7 +142,12 @@ fun ChatScreen(
         }
     }
 
-    val isLoopback = settings.llmEndpoint.startsWith("http://127.0.0.1")
+    val isLoopback = try {
+        val uri = java.net.URI(settings.llmEndpoint.trim())
+        uri.scheme?.equals("http", ignoreCase = true) == true && uri.host == "127.0.0.1"
+    } catch (_: Exception) {
+        false
+    }
     val endpointReady = settings.hasLlmApiKey || isLoopback
     val statusBadgeText = when {
         isSending -> "IN FLIGHT"
@@ -719,6 +724,8 @@ private fun ChatBubble(
     val isUser = message.role == "user"
     val colors = MaterialTheme.colorScheme
     val pigeon = LocalSevenColors.current
+    val configuration = LocalConfiguration.current
+    val maxBubbleWidth = (configuration.screenWidthDp * 0.78f).dp.coerceAtMost(460.dp)
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val timestampText = remember(message.timestamp) { timeFormatter.format(Date(message.timestamp)) }
     val bubbleShape = if (isUser) {
@@ -733,7 +740,7 @@ private fun ChatBubble(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = maxBubbleWidth)
                 .background(
                     brush = if (isUser) {
                         Brush.linearGradient(

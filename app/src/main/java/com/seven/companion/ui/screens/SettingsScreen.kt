@@ -337,6 +337,14 @@ fun SettingsScreen(
                         Text("Clear Secrets")
                     }
                 }
+                if (settings.hasLlmApiKey) {
+                    TextButton(
+                        onClick = viewModel::clearLlmApiKey,
+                        modifier = Modifier.testTag("clear_llm_key_button")
+                    ) {
+                        Text("Remove saved LLM API key", color = colors.error)
+                    }
+                }
             }
         }
 
@@ -474,6 +482,14 @@ fun SettingsScreen(
                         perplexityKeyInput = ""
                     }
                 ) { Text("Save Perplexity") }
+                if (settings.hasPerplexityKey) {
+                    TextButton(
+                        onClick = viewModel::clearPerplexityApiKey,
+                        modifier = Modifier.testTag("clear_perplexity_key_button")
+                    ) {
+                        Text("Remove saved Perplexity key", color = colors.error)
+                    }
+                }
 
                 Spacer(Modifier.height(6.dp))
 
@@ -513,6 +529,14 @@ fun SettingsScreen(
                         githubPatInput = ""
                     }
                 ) { Text("Save GitHub") }
+                if (settings.hasGithubPat) {
+                    TextButton(
+                        onClick = viewModel::clearGithubPat,
+                        modifier = Modifier.testTag("clear_github_pat_button")
+                    ) {
+                        Text("Remove saved GitHub PAT", color = colors.error)
+                    }
+                }
 
                 Spacer(Modifier.height(6.dp))
 
@@ -552,6 +576,14 @@ fun SettingsScreen(
                         mcpTokenInput = ""
                     }
                 ) { Text("Save MCP") }
+                if (settings.hasMcpToken) {
+                    TextButton(
+                        onClick = viewModel::clearMcpAuthToken,
+                        modifier = Modifier.testTag("clear_mcp_token_button")
+                    ) {
+                        Text("Remove saved MCP token", color = colors.error)
+                    }
+                }
             }
         }
 
@@ -624,6 +656,14 @@ fun SettingsScreen(
                         discordTokenInput = ""
                     }
                 ) { Text("Save Discord Config") }
+                if (settings.hasDiscordBotToken) {
+                    TextButton(
+                        onClick = viewModel::clearDiscordBotToken,
+                        modifier = Modifier.testTag("clear_discord_token_button")
+                    ) {
+                        Text("Remove saved Discord bot token", color = colors.error)
+                    }
+                }
             }
         }
 

@@ -258,7 +258,7 @@ fun DreamLogEditorDialog(
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var summary by remember(existing) { mutableStateOf(existing?.summary ?: "") }
     var themes by remember(existing) { mutableStateOf(existing?.themes ?: "") }
-    var phiPeak by remember(existing) { mutableFloatStateOf(existing?.phiPeak ?: 0.72f) }
+    var phiPeak by remember(existing) { mutableFloatStateOf(existing?.phiPeak ?: 0.75f) }
     val dateValid = remember(date) { IsoDates.isRealIsoDate(date) }
     val phiColor = if (phiPeak >= 0.78f) pigeon.sparkGold else pigeon.deepIndigo
 

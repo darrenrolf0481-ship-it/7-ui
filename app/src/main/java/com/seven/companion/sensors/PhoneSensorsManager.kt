@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -270,18 +273,17 @@ class PhoneSensorsManager(
             return Result.failure(it)
         }
 
-        var ttsInstance: TextToSpeech? = null
+        var tts: TextToSpeech? = null
         return try {
             withTimeout(25_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     val utteranceId = UUID.randomUUID().toString()
-                    var localTts: TextToSpeech? = null
-                    localTts = TextToSpeech(context.applicationContext) { status ->
-                        if (status != TextToSpeech.SUCCESS) {
+                    tts = TextToSpeech(context.applicationContext) { status ->
+                        val engine = tts
+                        if (status != TextToSpeech.SUCCESS || engine == null) {
                             if (cont.isActive) cont.resumeWithException(IllegalStateException("TTS init failed."))
                             return@TextToSpeech
                         }
-                        val engine = localTts ?: return@TextToSpeech
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(id: String?) = Unit
                             override fun onDone(id: String?) {
@@ -300,7 +302,10 @@ class PhoneSensorsManager(
                             cont.resumeWithException(IllegalStateException("TTS speak call failed."))
                         }
                     }
-                    ttsInstance = localTts
+                    cont.invokeOnCancellation {
+                        try { tts?.stop() } catch (_: Exception) {}
+                        try { tts?.shutdown() } catch (_: Exception) {}
+                    }
                 }
             }
             diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
@@ -309,8 +314,8 @@ class PhoneSensorsManager(
             diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
             Result.failure(e)
         } finally {
-            ttsInstance?.stop()
-            ttsInstance?.shutdown()
+            try { tts?.stop() } catch (_: Exception) {}
+            try { tts?.shutdown() } catch (_: Exception) {}
         }
     }
 
@@ -339,6 +344,7 @@ class PhoneSensorsManager(
         }
 
         var cameraProvider: ProcessCameraProvider? = null
+        var boundCapture: ImageCapture? = null
         val executor = Executors.newSingleThreadExecutor()
         return try {
             val provider = suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
@@ -358,13 +364,13 @@ class PhoneSensorsManager(
                 .build()
 
             withContext(Dispatchers.Main) {
-                provider.unbindAll()
                 val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 } else {
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 }
                 provider.bindToLifecycle(lifecycleOwner, selector, imageCapture)
+                boundCapture = imageCapture
             }
 
             val proxy = suspendCancellableCoroutine<ImageProxy> { cont ->
@@ -392,13 +398,15 @@ class PhoneSensorsManager(
 
             diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, true)
             Result.success(result)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
             Result.failure(e)
         } finally {
             withContext(Dispatchers.Main.immediate) {
                 try {
-                    cameraProvider?.unbindAll()
+                    boundCapture?.let { cameraProvider?.unbind(it) }
                 } catch (_: Exception) {
                 }
             }
@@ -458,6 +466,8 @@ class PhoneSensorsManager(
 
             diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, true)
             Result.success(result)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
             Result.failure(e)
@@ -467,11 +477,8 @@ class PhoneSensorsManager(
     }
 
     private fun encodeImageProxyInMemory(proxy: ImageProxy): InMemoryCameraSnapshot {
-        val buffer = proxy.planes[0].buffer
-        val bytes = ByteArray(buffer.remaining())
-        buffer.get(bytes)
-
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val jpegBytes = jpegBytesFromProxy(proxy)
+        val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
             ?: throw IllegalStateException("Could not decode camera frame in memory.")
 
         val rotation = proxy.imageInfo.rotationDegrees
@@ -505,5 +512,58 @@ class PhoneSensorsManager(
         } finally {
             scaled.recycle()
         }
+    }
+
+    /**
+     * Extracts JPEG bytes from the ImageProxy. ImageCapture normally delivers
+     * [ImageFormat.JPEG] in plane 0; [ImageFormat.YUV_420_888] is converted via
+     * NV21 + [YuvImage] so the pipeline never silently encodes a wrong plane.
+     */
+    private fun jpegBytesFromProxy(proxy: ImageProxy): ByteArray {
+        return when (proxy.format) {
+            ImageFormat.JPEG -> {
+                val buffer = proxy.planes[0].buffer
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                bytes
+            }
+            ImageFormat.YUV_420_888 -> yuv420ToJpegBytes(proxy)
+            else -> throw IllegalStateException("Unsupported camera image format: ${proxy.format}")
+        }
+    }
+
+    private fun yuv420ToJpegBytes(proxy: ImageProxy): ByteArray {
+        val width = proxy.width
+        val height = proxy.height
+        val yPlane = proxy.planes[0]
+        val uPlane = proxy.planes[1]
+        val vPlane = proxy.planes[2]
+
+        val chromaWidth = (width + 1) / 2
+        val chromaHeight = (height + 1) / 2
+        val nv21 = ByteArray(width * height + 2 * chromaWidth * chromaHeight)
+        var pos = 0
+
+        val yBuffer = yPlane.buffer
+        for (row in 0 until height) {
+            val rowStart = row * yPlane.rowStride
+            for (col in 0 until width) {
+                nv21[pos++] = yBuffer.get(rowStart + col * yPlane.pixelStride)
+            }
+        }
+
+        val uBuffer = uPlane.buffer
+        val vBuffer = vPlane.buffer
+        for (row in 0 until chromaHeight) {
+            for (col in 0 until chromaWidth) {
+                nv21[pos++] = vBuffer.get(row * vPlane.rowStride + col * vPlane.pixelStride)
+                nv21[pos++] = uBuffer.get(row * uPlane.rowStride + col * uPlane.pixelStride)
+            }
+        }
+
+        val yuvImage = YuvImage(nv21, ImageFormat.NV21, width, height, null)
+        val out = ByteArrayOutputStream()
+        yuvImage.compressToJpeg(Rect(0, 0, width, height), 90, out)
+        return out.toByteArray()
     }
 }

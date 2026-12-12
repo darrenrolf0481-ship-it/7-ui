@@ -226,7 +226,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
         val snap = app.settingsManager.state.value
         val apiKey = app.settingsManager.getLlmApiKey()
-        val isLoopback = snap.llmEndpoint.startsWith("http://127.0.0.1")
+        val isLoopback = isLoopbackHttpEndpoint(snap.llmEndpoint)
         if (apiKey.isBlank() && !isLoopback) {
             _chatStatusMessage.value = "Configure an API key in Settings before sending to an HTTPS endpoint."
             return false
@@ -308,6 +308,13 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             }
         }
         return true
+    }
+
+    private fun isLoopbackHttpEndpoint(endpoint: String): Boolean = try {
+        val uri = java.net.URI(endpoint.trim())
+        uri.scheme?.equals("http", ignoreCase = true) == true && uri.host == "127.0.0.1"
+    } catch (_: Exception) {
+        false
     }
 
     fun clearChatOnly() {
@@ -448,6 +455,34 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             is ValidationResult.Valid -> _settingsBanner.value = "LLM configuration saved securely."
             is ValidationResult.Invalid -> _settingsBanner.value = res.reason
         }
+    }
+
+    fun clearLlmApiKey() {
+        app.settingsManager.clearLlmApiKey()
+        _settingsBanner.value = "LLM API key removed."
+    }
+
+    fun clearPerplexityApiKey() {
+        app.settingsManager.clearPerplexityApiKey()
+        _settingsBanner.value = "Perplexity API key removed."
+    }
+
+    fun clearGithubPat() {
+        app.settingsManager.clearGithubPat()
+        _settingsBanner.value = "GitHub PAT removed."
+    }
+
+    fun clearMcpAuthToken() {
+        app.settingsManager.clearMcpAuthToken()
+        _settingsBanner.value = "MCP auth token removed."
+    }
+
+    fun clearDiscordBotToken() {
+        app.settingsManager.clearDiscordBotToken()
+        if (DiscordBridgeService.isRunning.value) {
+            DiscordBridgeService.stop(app)
+        }
+        _settingsBanner.value = "Discord bot token removed; bridge stopped."
     }
 
     fun clearAllSecrets() {

@@ -90,6 +90,8 @@ class OpenAiCompatibleLlmClient(
                     put("content", parts)
                 } else if (msg.content != null) {
                     put("content", msg.content)
+                } else if (msg.role == "assistant" && msg.toolCalls.isNotEmpty()) {
+                    put("content", "")
                 }
                 if (msg.toolCallId != null) {
                     put("tool_call_id", msg.toolCallId)

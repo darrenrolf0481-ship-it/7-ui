@@ -6,6 +6,7 @@ import com.seven.companion.security.DiagnosticLog
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 
 interface ToolExecutionBackend {
     suspend fun getPinnedAndRecentMemories(): String
@@ -375,18 +376,23 @@ class ToolCallingOrchestrator(
                 }
                 TOOL_DREAM_LOG_WRITE -> {
                     if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
-                    val phiPeak = (args["phi_peak"] as? Number)?.toFloat()
-                        ?: args["phi_peak"]?.toString()?.toFloatOrNull()
-                    finish(
-                        DiagnosticAction.TOOL_DREAM_LOG_WRITE,
-                        backend.dreamLogWrite(
-                            date = args["date"]?.toString(),
-                            title = args["title"]?.toString().orEmpty(),
-                            summary = args["summary"]?.toString().orEmpty(),
-                            themes = args["themes"]?.toString().orEmpty(),
-                            phiPeak = phiPeak
-                        )
-                    )
+                                        val phiPeak = try {
+                                val asNumber = (args["phi_peak"] as? Number)?.toFloat()
+                                    ?: args["phi_peak"]?.toString()?.toFloatOrNull()
+                                asNumber?.coerceIn(0f, 1f)
+                            } catch (_: NumberFormatException) {
+                                null
+                            }
+                                finish(
+                                    DiagnosticAction.TOOL_DREAM_LOG_WRITE,
+                                    backend.dreamLogWrite(
+                                        date = args["date"]?.toString(),
+                                        title = args["title"]?.toString().orEmpty(),
+                                        summary = args["summary"]?.toString().orEmpty(),
+                                        themes = args["themes"]?.toString().orEmpty(),
+                                        phiPeak = phiPeak
+                                    )
+                                )
                 }
                 TOOL_DEVICE_STATUS -> {
                     if (!settings.sensorDeviceStatusEnabled) return blocked("Device Status sensor is OFF.")
@@ -422,10 +428,17 @@ class ToolCallingOrchestrator(
                 }
                 TOOL_MCP_CALL_TOOL -> {
                     if (!settings.mcpEnabled) return blocked("MCP client is OFF.")
-                    backend.mcpCallTool(args["name"]?.toString().orEmpty(), parseMcpArguments(args["arguments"]))
+                    val mcpArgs = try {
+                                parseMcpArguments(args["arguments"])
+                            } catch (_: NumberFormatException) {
+                                emptyMap()
+                            }
+                                backend.mcpCallTool(args["name"]?.toString().orEmpty(), mcpArgs)
                 }
                 else -> blocked("Unknown or unauthorized tool '${call.name}'.")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.TOOL_BLOCKED, false)
             "ERROR: Tool execution failed."

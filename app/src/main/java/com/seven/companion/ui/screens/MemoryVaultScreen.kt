@@ -65,6 +65,58 @@ import com.seven.companion.ui.components.PigeonRoostBackdrop
 import com.seven.companion.ui.theme.LocalSevenColors
 
 @Composable
+private fun MemoryVaultStateFoot(
+    totalCount: Int,
+    pinnedCount: Int,
+    hasActiveSearch: Boolean,
+    isPinnedOnly: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val pigeon = LocalSevenColors.current
+    Surface(
+        color = colors.surface.copy(alpha = 0.50f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .border(0.8.dp, pigeon.iridescentPlum.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .testTag("memory_vault_state_foot")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "${totalCount} ITEMS",
+                style = MaterialTheme.typography.labelSmall,
+                color = pigeon.iridescentPlum,
+                maxLines = 1
+            )
+            Text(
+                "${pinnedCount} PINNED",
+                style = MaterialTheme.typography.labelSmall,
+                color = pigeon.roostGold,
+                maxLines = 1
+            )
+            Text(
+                text = when {
+                    isPinnedOnly -> "Pinned only"
+                    hasActiveSearch -> "Search active"
+                    else -> "Tap + to add"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 fun MemoryVaultScreen(
     viewModel: SevenViewModel,
     onOpenVisualization: () -> Unit = {},
@@ -276,6 +328,14 @@ fun MemoryVaultScreen(
                             onTogglePin = { viewModel.toggleMemoryPin(mem) },
                             onEdit = { editingMemory = mem },
                             onDelete = { deletingMemory = mem }
+                        )
+                    }
+                    item {
+                        MemoryVaultStateFoot(
+                            totalCount = allMemories.size,
+                            pinnedCount = allMemories.count { it.pinned },
+                            hasActiveSearch = searchQuery.isNotBlank(),
+                            isPinnedOnly = pinnedOnly
                         )
                     }
                 }

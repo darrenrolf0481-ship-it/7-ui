@@ -346,6 +346,31 @@ class EncryptedSettingsManager(
         refresh()
     }
 
+    fun clearLlmApiKey() {
+        store.remove(KEY_LLM_API_KEY)
+        refresh()
+    }
+
+    fun clearPerplexityApiKey() {
+        store.remove(KEY_PERPLEXITY_API_KEY)
+        refresh()
+    }
+
+    fun clearGithubPat() {
+        store.remove(KEY_GITHUB_PAT)
+        refresh()
+    }
+
+    fun clearMcpAuthToken() {
+        store.remove(KEY_MCP_AUTH_TOKEN)
+        refresh()
+    }
+
+    fun clearDiscordBotToken() {
+        store.remove(KEY_DISCORD_BOT_TOKEN)
+        refresh()
+    }
+
     fun clearSecrets() {
         store.remove(KEY_LLM_API_KEY)
         store.remove(KEY_PERPLEXITY_API_KEY)
