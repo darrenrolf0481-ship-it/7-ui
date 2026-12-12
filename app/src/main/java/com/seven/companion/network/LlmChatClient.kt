@@ -7,6 +7,7 @@ import com.seven.companion.security.ValidationResult
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -138,22 +139,39 @@ class OpenAiCompatibleLlmClient(
             reqBuilder.header("Authorization", "Bearer $apiKey")
         }
 
-        diagnosticLog.record(DiagnosticAction.LLM_REQUEST, true)
-
+        var requestLogged = false
         try {
             httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                diagnosticLog.record(DiagnosticAction.LLM_REQUEST, true)
+                requestLogged = true
                 if (!response.isSuccessful) {
                     diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, false)
+                    val retryToolOrVision = response.code == 400 &&
+                        (tools.isNotEmpty() || messages.any { !it.imageBase64Jpeg.isNullOrBlank() })
                     return@withContext Result.failure(
-                        LlmHttpException(response.code, "LLM endpoint returned HTTP ${response.code}.")
+                        LlmHttpException(
+                            statusCode = response.code,
+                            message = "LLM endpoint returned HTTP ${response.code}.",
+                            forceRetryable = retryToolOrVision
+                        )
                     )
                 }
                 val raw = response.body?.string().orEmpty()
                 val parsed = parseResponse(raw)
+                if (parsed.content.isBlank() && parsed.toolCalls.isEmpty()) {
+                    diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, false)
+                    return@withContext Result.failure(
+                        IllegalStateException("Empty response from LLM endpoint.")
+                    )
+                }
                 diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, true)
                 Result.success(parsed)
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (!requestLogged) {
+                diagnosticLog.record(DiagnosticAction.LLM_REQUEST, false)
+            }
             diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, false)
             Result.failure(e)
         }

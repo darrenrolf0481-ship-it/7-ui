@@ -289,10 +289,12 @@ fun MemoryVisualizationScreen(
                     zoomScale = zoomScale,
                     panOffset = panOffset,
                     onTransform = { zoomDelta, panDelta ->
-                        zoomScale = (zoomScale * zoomDelta).coerceIn(0.65f, 2.6f)
+                        val nextZoom = (zoomScale * zoomDelta).coerceIn(0.65f, 2.6f)
+                        val panLimit = 1400f * nextZoom
+                        zoomScale = nextZoom
                         panOffset = Offset(
-                            x = (panOffset.x + panDelta.x).coerceIn(-600f, 600f),
-                            y = (panOffset.y + panDelta.y).coerceIn(-600f, 600f)
+                            x = (panOffset.x + panDelta.x).coerceIn(-panLimit, panLimit),
+                            y = (panOffset.y + panDelta.y).coerceIn(-panLimit, panLimit)
                         )
                     },
                     onSelectNode = { nodeId ->
@@ -458,38 +460,36 @@ private fun MemoryMeshCanvas(
         val center = Offset(w / 2f, h / 2f)
         val minDim = min(w, h)
 
-        // Subtle orbital radar rings & axes
-        val radarColor = colors.primary.copy(alpha = 0.08f)
-        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
-        listOf(0.18f, 0.34f, 0.48f).forEach { factor ->
-            drawCircle(
-                color = radarColor,
-                radius = minDim * factor * zoomScale.coerceIn(0.8f, 1.4f),
-                center = center + panOffset * 0.25f,
-                style = Stroke(width = 1.dp.toPx(), pathEffect = dashEffect)
-            )
-        }
-        drawLine(
-            color = radarColor,
-            start = Offset(0f, center.y + panOffset.y * 0.25f),
-            end = Offset(w, center.y + panOffset.y * 0.25f),
-            strokeWidth = 1f
-        )
-        drawLine(
-            color = radarColor,
-            start = Offset(center.x + panOffset.x * 0.25f, 0f),
-            end = Offset(center.x + panOffset.x * 0.25f, h),
-            strokeWidth = 1f
-        )
-
-        fun project(node: MemoryGraphNode): Offset {
-            val bx = node.normalizedX * w
-            val by = node.normalizedY * h
+        fun projectNormalized(nx: Float, ny: Float): Offset {
+            val bx = nx * w
+            val by = ny * h
             return Offset(
                 x = center.x + (bx - center.x) * zoomScale + panOffset.x,
                 y = center.y + (by - center.y) * zoomScale + panOffset.y
             )
         }
+
+        fun project(node: MemoryGraphNode): Offset =
+            projectNormalized(node.normalizedX, node.normalizedY)
+
+        // Radar rings and axes use the same pan/zoom as the nodes.
+        val radarColor = colors.primary.copy(alpha = 0.08f)
+        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
+        val radarCenter = projectNormalized(0.5f, 0.5f)
+        listOf(0.18f, 0.34f, 0.48f).forEach { factor ->
+            drawCircle(
+                color = radarColor,
+                radius = minDim * factor * zoomScale,
+                center = radarCenter,
+                style = Stroke(width = 1.dp.toPx(), pathEffect = dashEffect)
+            )
+        }
+        val axisLeft = projectNormalized(0f, 0.5f)
+        val axisRight = projectNormalized(1f, 0.5f)
+        val axisTop = projectNormalized(0.5f, 0f)
+        val axisBottom = projectNormalized(0.5f, 1f)
+        drawLine(color = radarColor, start = axisLeft, end = axisRight, strokeWidth = 1f)
+        drawLine(color = radarColor, start = axisTop, end = axisBottom, strokeWidth = 1f)
 
         val projected = graphData.nodes.associate { it.memory.id to project(it) }
 

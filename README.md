@@ -8,7 +8,7 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
 2. **Memory Vault & Memory Mesh Visualization**: Local Room/SQLite store with search, pinned filter, create/edit/delete, an interactive **Memory Mesh** visualization screen (`MemoryVisualizationRoute`, pan/pinch-to-zoom shared-tag constellation graph, node inspector, and tag cluster distribution chart), and Storage Access Framework (SAF) Export/Import writing **both** a lossless JSON bundle (`seven-backup-YYYYMMDD-HHmmss.json`, `schemaVersion = 1`) and in-place Obsidian Markdown files (`Obsidian/Journals/Seven YYYY-MM-DD.md`, `Obsidian/Memories/Memories Index.md`, `Obsidian/Memories/<safe-title>-<shortId>.md`), with a hard 10 MB streaming import cap (`readStreamBounded`).
 3. **Journal Screen**: Daily `YYYY-MM-DD` journal entries stored locally in Room and automatically included in SAF JSON + Obsidian Markdown backups.
 4. **Settings & Status Screen**:
-   - **Appearance**: Material 3 dynamic color (Android 12+ Material You) with System / Dark / Light theme switching and custom dark/light fallback palettes across all screens.
+   - **Appearance**: System / Dark / Light theme switching with the Iridescent Rock Dove palette by default. Material 3 dynamic color (Android 12+ Material You) is available in Settings and off until turned on, so the roost palette is what you see on first launch.
    - HTTPS-only (or `http://127.0.0.1` loopback) OpenAI-compatible LLM endpoint, Model ID, and Android Keystore `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`) secret storage with one-tap **Clear Secrets**.
    - Strict OFF enforcement for Memory Vault & Journal context toggles (blocking both system-prompt injection and local tools when OFF).
    - 4 OFF-by-default phone sensors: Device Status, Coarse Location (`ACCESS_COARSE_LOCATION` only, 2-decimal ~1 km rounding, 10 s timeout), Speech/TTS (1–400 chars), and user-button-only in-memory Camera Snapshot (`<= 1024 px` long side, zero disk writes, never exposed as a model tool) with an interactive CameraX preview & capture screen (`CameraCaptureRoute`) offering live viewfinder, tap-to-focus, flash/lens controls, and in-memory Retake/Attach review.
@@ -70,6 +70,15 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
 - Cannot fall back to plaintext `SharedPreferences` or allow Android Auto Backup (`android:allowBackup="false"`).
 
 ## Recent Changes
+
+### 2026-12-12 — Chat, Discord, fallback, and roost UI fixes
+- Failed chat sends keep the draft, drop the unanswered user row, and no longer start until an API key is present. The message list stays put while you are reading older history, and scrolls the in-flight indicator into view when you are already at the bottom.
+- The Discord bridge reconnects after socket loss, gateway reconnect (opcode 7), and invalid session (opcode 9), resumes when Discord allows it, and does not start when notification permission is denied or the owner id is blank.
+- Empty model replies walk the fallback chain. HTTP 400 walks the chain only when the request included tools or an image, so a text model can give way to the vision fallback. Tool diagnostics are recorded after the tool returns.
+- Memory and journal tool search treats `%` and `_` as literals. Journal and dream-log dates must be real calendar days. Dynamic color defaults to off. Chat actions sit in one menu, cards clamp long text, and the memory mesh radar follows pan and zoom.
+- **Permissions added/removed:** none.
+- **Dependencies added/removed:** none.
+- **Security, network, storage, or logging changes:** Discord reconnect stays on the existing gateway hosts; diagnostic success for local memory and journal tools is recorded after execution; the keyboard inset is owned by Compose (`adjustNothing`) so the composer is padded once.
 
 ### 2026-12-11 — Built-In Google Gemma Automatic Model Fallback Chain
 - **Files changed:**

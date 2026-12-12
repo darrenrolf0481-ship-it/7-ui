@@ -45,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.style.TextOverflow
 import com.seven.companion.data.DreamLogEntity
+import com.seven.companion.data.IsoDates
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.ui.JournalSection
 import com.seven.companion.ui.SevenViewModel
@@ -151,9 +153,9 @@ fun JournalScreen(
                             }
                             Text(
                                 text = if (activeSection == JournalSection.DAILY_JOURNAL) {
-                                    "${journals.size} ENTRIES • SAF SYNCED"
+                                    "${journals.size} ENTRIES • ON DEVICE"
                                 } else {
-                                    "${dreamLogs.size} REPORTS • SAF SYNCED"
+                                    "${dreamLogs.size} REPORTS • ON DEVICE"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = pigeon.iridescentTeal
@@ -425,17 +427,19 @@ private fun JournalCard(
                         color = colors.primary
                     )
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Edit, contentDescription = "Edit journal entry", tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete journal entry", tint = colors.error, modifier = Modifier.size(18.dp))
                 }
             }
             Text(
                 text = entry.body,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurface
+                color = colors.onSurface,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -452,7 +456,7 @@ private fun JournalEditorDialog(
     var date by remember(existing) { mutableStateOf(existing?.date ?: defaultDate) }
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var body by remember(existing) { mutableStateOf(existing?.body ?: "") }
-    val dateValid = remember(date) { date.trim().matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
+    val dateValid = remember(date) { IsoDates.isRealIsoDate(date) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

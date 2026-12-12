@@ -1,5 +1,6 @@
 package com.seven.companion.network
 
+import com.seven.companion.data.IsoDates
 import com.seven.companion.data.SevenRepository
 import com.seven.companion.sensors.HapticFeedbackManager
 import com.seven.companion.sensors.PhoneSensorsManager
@@ -70,8 +71,7 @@ class SevenToolExecutionBackend(
     }
 
     override suspend fun journalWrite(date: String?, title: String, body: String): String {
-        val targetDate = date?.trim()?.takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
-            ?: LocalDate.now().toString()
+        val targetDate = resolveEntryDate(date) ?: return "ERROR: date must be a real calendar date in YYYY-MM-DD form."
         val saved = repository.saveJournal(date = targetDate, title = title, body = body)
         return "Saved journal entry for ${saved.date} ('${saved.title}')."
     }
@@ -101,8 +101,7 @@ class SevenToolExecutionBackend(
         themes: String,
         phiPeak: Float?
     ): String {
-        val targetDate = date?.trim()?.takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
-            ?: LocalDate.now().toString()
+        val targetDate = resolveEntryDate(date) ?: return "ERROR: date must be a real calendar date in YYYY-MM-DD form."
         val saved = repository.saveDreamLog(
             date = targetDate,
             title = title,
@@ -111,6 +110,12 @@ class SevenToolExecutionBackend(
             phiPeak = phiPeak ?: 0.72f
         )
         return "Saved Dream-Log report for ${saved.date} ('${saved.title}', Phi ${String.format(Locale.US, "%.2f", saved.phiPeak)})."
+    }
+
+    private fun resolveEntryDate(date: String?): String? {
+        val cleaned = date?.trim().orEmpty()
+        if (cleaned.isEmpty()) return LocalDate.now().toString()
+        return cleaned.takeIf { IsoDates.isRealIsoDate(it) }
     }
 
     override suspend fun readDeviceStatus(): String =

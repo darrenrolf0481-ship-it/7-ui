@@ -101,7 +101,7 @@ data class AppSettingsSnapshot(
     val discordAllowedChannelId: String = "",
 
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val dynamicColorEnabled: Boolean = true
+    val dynamicColorEnabled: Boolean = false
 ) {
     companion object {
         const val DEFAULT_LLM_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -170,7 +170,7 @@ class EncryptedSettingsManager(
             themeMode = runCatching {
                 AppThemeMode.valueOf(store.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name))
             }.getOrDefault(AppThemeMode.SYSTEM),
-            dynamicColorEnabled = store.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, true)
+            dynamicColorEnabled = store.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, false)
         )
     }
 
@@ -305,6 +305,9 @@ class EncryptedSettingsManager(
     ): ValidationResult {
         val owner = ownerId.trim()
         val channel = allowedChannelId.trim()
+        if (enabled && owner.isEmpty()) {
+            return ValidationResult.Invalid("Enter an Owner User ID before starting the Discord bridge.")
+        }
         if (owner.isNotEmpty() && !EndpointValidator.isValidSnowflake(owner)) {
             return ValidationResult.Invalid("Owner User ID must be a valid Discord snowflake (17–20 digits).")
         }

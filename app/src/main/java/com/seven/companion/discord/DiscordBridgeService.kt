@@ -53,10 +53,18 @@ class DiscordBridgeService : Service() {
 
         ensureNotificationChannel()
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        } catch (_: Exception) {
+            app.diagnosticLog.record(DiagnosticAction.DISCORD_START, false)
+            _isRunning.value = false
+            _bridgeStatus.value = "OFF"
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         gatewayClient?.disconnect()

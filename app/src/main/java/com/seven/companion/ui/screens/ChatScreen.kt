@@ -34,8 +34,11 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -116,18 +119,26 @@ fun ChatScreen(
     var showMerlinDialog by remember { mutableStateOf(false) }
     var showBreadcrumbDialog by remember { mutableStateOf(false) }
     var currentBreadcrumb by remember { mutableStateOf<MemoryEntity?>(null) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingDraft) {
         val draft = pendingDraft
         if (draft != null) {
-            inputText = draft
+            if (inputText.isBlank()) inputText = draft
             viewModel.consumeChatDraft()
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, isSending) {
+        if (messages.isEmpty() && !isSending) return@LaunchedEffect
+        val layout = listState.layoutInfo
+        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val total = layout.totalItemsCount
+        val nearBottom = lastVisible < 0 || total == 0 || lastVisible >= total - 2
+        if (!nearBottom) return@LaunchedEffect
+        val target = messages.lastIndex + if (isSending) 1 else 0
+        if (target >= 0) {
+            listState.animateScrollToItem(target)
         }
     }
 
@@ -150,11 +161,13 @@ fun ChatScreen(
             .background(colors.background)
     ) {
         // Moonlit roost & drifting iridescent feathers backdrop + ambient Resonance wash
-        PigeonRoostBackdrop()
+        val backdropActive = stageExpanded || isSending
+        PigeonRoostBackdrop(animated = backdropActive)
         ResonanceBackdropWash(
             mood = avatarConfig.mood,
             phi = avatarConfig.phi,
-            isThinking = isSending
+            isThinking = isSending,
+            animated = backdropActive
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -224,37 +237,60 @@ fun ChatScreen(
                     onClick = { showCustomizer = true }
                 )
 
-                IconButton(
-                    onClick = { stageExpanded = !stageExpanded },
-                    modifier = Modifier.testTag("toggle_portrait_stage_button")
-                ) {
-                    Icon(
-                        imageVector = if (stageExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (stageExpanded) "Collapse Live Portrait Stage" else "Expand Live Portrait Stage",
-                        tint = pigeon.iridescentTeal
-                    )
-                }
-
-                IconButton(
-                    onClick = { showCustomizer = true },
-                    modifier = Modifier.testTag("open_avatar_customizer_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = "Customize Avatar",
-                        tint = pigeon.iridescentPlum
-                    )
-                }
-
-                IconButton(
-                    onClick = { showClearDialog = true },
-                    modifier = Modifier.testTag("clear_chat_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Clear Chat History",
-                        tint = colors.onSurfaceVariant
-                    )
+                Box {
+                    IconButton(
+                        onClick = { showHeaderMenu = true },
+                        modifier = Modifier.testTag("chat_header_menu")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Chat actions",
+                            tint = pigeon.iridescentTeal
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showHeaderMenu,
+                        onDismissRequest = { showHeaderMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(if (stageExpanded) "Collapse portrait" else "Expand portrait")
+                            },
+                            onClick = {
+                                stageExpanded = !stageExpanded
+                                showHeaderMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (stageExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null
+                                )
+                            },
+                            modifier = Modifier.testTag("toggle_portrait_stage_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Customize avatar") },
+                            onClick = {
+                                showCustomizer = true
+                                showHeaderMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                            },
+                            modifier = Modifier.testTag("open_avatar_customizer_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear chat") },
+                            onClick = {
+                                showClearDialog = true
+                                showHeaderMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                            },
+                            modifier = Modifier.testTag("clear_chat_button")
+                        )
+                    }
                 }
             }
             AnchorsBar(
@@ -372,7 +408,7 @@ fun ChatScreen(
                         color = colors.tertiary,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = viewModel::dismissChatStatus, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = viewModel::dismissChatStatus, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Dismiss status", tint = colors.tertiary)
                     }
                 }
@@ -472,7 +508,7 @@ fun ChatScreen(
                     color = colors.primary,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = viewModel::clearPendingSnapshot, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = viewModel::clearPendingSnapshot, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Discard snapshot", tint = colors.error)
                 }
             }
@@ -531,8 +567,9 @@ fun ChatScreen(
                 IconButton(
                     onClick = {
                         val toSend = inputText
-                        inputText = ""
-                        viewModel.sendUserMessage(toSend)
+                        if (viewModel.sendUserMessage(toSend)) {
+                            inputText = ""
+                        }
                     },
                     enabled = !isSending && (inputText.isNotBlank() || pendingSnapshot != null),
                     modifier = Modifier
@@ -769,7 +806,7 @@ private fun ChatBubble(
                         color = colors.onSurfaceVariant
                     )
                     if (!isUser && ttsEnabled) {
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Default.VolumeUp,
                                 contentDescription = "Speak reply aloud",

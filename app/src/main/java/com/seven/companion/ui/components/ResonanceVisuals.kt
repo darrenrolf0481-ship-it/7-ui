@@ -153,24 +153,29 @@ fun ResonanceBackdropWash(
     mood: AvatarMood,
     phi: Float,
     isThinking: Boolean = false,
+    animated: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val pigeon = LocalSevenColors.current
     val spec = rememberResonanceSpec(mood, phi)
     val clampedPhi = phi.coerceIn(0f, 1f)
-    val transition = rememberInfiniteTransition(label = "resonance_backdrop")
-    val pulse by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (isThinking) (spec.pulseDurationMs / 2).coerceAtLeast(900) else spec.pulseDurationMs,
-                easing = FastOutSlowInEasing
+    val pulse = if (animated) {
+        val transition = rememberInfiniteTransition(label = "resonance_backdrop")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (isThinking) (spec.pulseDurationMs / 2).coerceAtLeast(900) else spec.pulseDurationMs,
+                    easing = FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse
             ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "backdrop_pulse"
-    )
+            label = "backdrop_pulse"
+        ).value
+    } else {
+        0.5f
+    }
 
     val darkScale = if (pigeon.isDark) 1.0f else 0.58f
     val intensity = (0.09f + clampedPhi * 0.10f + pulse * 0.04f) * darkScale

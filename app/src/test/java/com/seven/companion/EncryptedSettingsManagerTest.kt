@@ -89,15 +89,15 @@ class EncryptedSettingsManagerTest {
         val manager = EncryptedSettingsManager(store)
 
         assertEquals(AppThemeMode.SYSTEM, manager.state.value.themeMode)
-        assertTrue(manager.state.value.dynamicColorEnabled)
+        assertFalse(manager.state.value.dynamicColorEnabled)
 
         manager.setThemeMode(AppThemeMode.LIGHT)
-        manager.setDynamicColorEnabled(false)
+        manager.setDynamicColorEnabled(true)
         assertEquals(AppThemeMode.LIGHT, manager.state.value.themeMode)
-        assertFalse(manager.state.value.dynamicColorEnabled)
+        assertTrue(manager.state.value.dynamicColorEnabled)
 
         manager.clearSecrets()
         assertEquals(AppThemeMode.LIGHT, manager.state.value.themeMode)
-        assertFalse(manager.state.value.dynamicColorEnabled)
+        assertTrue(manager.state.value.dynamicColorEnabled)
     }
 }

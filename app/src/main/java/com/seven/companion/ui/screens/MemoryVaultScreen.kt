@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.style.TextOverflow
 import com.seven.companion.R
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.ui.SevenViewModel
@@ -241,7 +242,7 @@ fun MemoryVaultScreen(
                             color = successColor,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = viewModel::dismissBackupBanner, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = viewModel::dismissBackupBanner, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss backup banner", tint = successColor)
                         }
                     }
@@ -370,7 +371,7 @@ private fun MemoryCard(
                     color = if (memory.pinned) colors.tertiary else colors.primary,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onTogglePin, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Default.PushPin,
                         contentDescription = if (memory.pinned) "Unpin memory" else "Pin memory",
@@ -378,10 +379,10 @@ private fun MemoryCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Edit, contentDescription = "Edit memory", tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = colors.error, modifier = Modifier.size(18.dp))
                 }
             }
@@ -390,7 +391,9 @@ private fun MemoryCard(
                 Text(
                     text = memory.body,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurface
+                    color = colors.onSurface,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

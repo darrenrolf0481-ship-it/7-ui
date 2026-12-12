@@ -28,6 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.style.TextOverflow
+import com.seven.companion.data.IsoDates
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -114,7 +116,7 @@ fun DreamLogCard(
                         color = colors.onSurface
                     )
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Edit Dream-Log report",
@@ -122,7 +124,7 @@ fun DreamLogCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete Dream-Log report",
@@ -135,7 +137,9 @@ fun DreamLogCard(
             Text(
                 text = entry.summary,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurface
+                color = colors.onSurface,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis
             )
 
             if (themeList.isNotEmpty()) {
@@ -255,7 +259,7 @@ fun DreamLogEditorDialog(
     var summary by remember(existing) { mutableStateOf(existing?.summary ?: "") }
     var themes by remember(existing) { mutableStateOf(existing?.themes ?: "") }
     var phiPeak by remember(existing) { mutableFloatStateOf(existing?.phiPeak ?: 0.72f) }
-    val dateValid = remember(date) { date.trim().matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
+    val dateValid = remember(date) { IsoDates.isRealIsoDate(date) }
     val phiColor = if (phiPeak >= 0.78f) pigeon.sparkGold else pigeon.deepIndigo
 
     AlertDialog(

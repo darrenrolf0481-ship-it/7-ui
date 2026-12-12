@@ -18,10 +18,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.net.URI
+import kotlin.random.Random
 
 /**
  * Lightweight Discord Gateway v10 WebSocket + REST client reusing OkHttp and Moshi (no Discord SDK).
  * Strictly never logs Discord message contents or usernames.
+ * Reconnects on socket failure, opcode 7, and opcode 9, and resumes when Discord allows it.
  */
 class DiscordGatewayClient(
     private val wsClient: OkHttpClient,
@@ -42,43 +45,86 @@ class DiscordGatewayClient(
 
     private var webSocket: WebSocket? = null
     private var heartbeatJob: Job? = null
+    private var reconnectJob: Job? = null
     private var lastSequence: Long? = null
+    private var sessionId: String? = null
+    private var gatewayUrl: String = GATEWAY_URL
     private var policy: DiscordBridgePolicy? = null
+    private var shouldRun: Boolean = false
+    private var reconnectAttempt: Int = 0
 
     fun connect() {
-        val request = Request.Builder()
-            .url(GATEWAY_URL)
-            .build()
-
-        onStatusChanged("CONNECTING")
-        webSocket = wsClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                diagnosticLog.record(DiagnosticAction.DISCORD_GATEWAY, true)
-                onStatusChanged("HANDSHAKING")
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                handlePayload(webSocket, text)
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                diagnosticLog.record(DiagnosticAction.DISCORD_GATEWAY, false)
-                heartbeatJob?.cancel()
-                onStatusChanged("DISCONNECTED")
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                heartbeatJob?.cancel()
-                onStatusChanged("STOPPED")
-            }
-        })
+        shouldRun = true
+        reconnectAttempt = 0
+        openSocket(gatewayUrl)
     }
 
     fun disconnect() {
+        shouldRun = false
+        reconnectJob?.cancel()
+        reconnectJob = null
         heartbeatJob?.cancel()
-        webSocket?.close(1000, "User stopped")
+        heartbeatJob = null
+        val socket = webSocket
         webSocket = null
+        socket?.close(1000, "User stopped")
         onStatusChanged("STOPPED")
+    }
+
+    private fun openSocket(url: String) {
+        heartbeatJob?.cancel()
+        val previous = webSocket
+        webSocket = null
+        previous?.cancel()
+
+        onStatusChanged(if (sessionId == null) "CONNECTING" else "RECONNECTING")
+        val request = Request.Builder().url(url).build()
+        val socket = wsClient.newWebSocket(request, Listener())
+        webSocket = socket
+    }
+
+    private fun scheduleReconnect() {
+        if (!shouldRun) return
+        if (reconnectJob?.isActive == true) return
+        val waitMs = (1_000L shl reconnectAttempt.coerceAtMost(5)).coerceAtMost(30_000L)
+        reconnectAttempt += 1
+        reconnectJob = scope.launch(Dispatchers.IO) {
+            onStatusChanged("RECONNECTING")
+            delay(waitMs)
+            if (!isActive || !shouldRun) return@launch
+            openSocket(gatewayUrl)
+        }
+    }
+
+    private fun handleSocketEnded(socket: WebSocket, failed: Boolean) {
+        if (socket !== webSocket || !shouldRun) return
+        webSocket = null
+        heartbeatJob?.cancel()
+        if (failed) {
+            diagnosticLog.record(DiagnosticAction.DISCORD_GATEWAY, false)
+        }
+        scheduleReconnect()
+    }
+
+    private inner class Listener : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (webSocket !== this@DiscordGatewayClient.webSocket) return
+            diagnosticLog.record(DiagnosticAction.DISCORD_GATEWAY, true)
+            onStatusChanged("HANDSHAKING")
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket !== this@DiscordGatewayClient.webSocket) return
+            handlePayload(webSocket, text)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            handleSocketEnded(webSocket, failed = true)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            handleSocketEnded(webSocket, failed = false)
+        }
     }
 
     private fun handlePayload(ws: WebSocket, raw: String) {
@@ -96,24 +142,43 @@ class DiscordGatewayClient(
                 val d = root["d"] as? Map<*, *>
                 val intervalMs = (d?.get("heartbeat_interval") as? Number)?.toLong() ?: 41_250L
                 startHeartbeat(ws, intervalMs)
-                sendIdentify(ws)
+                sendIdentifyOrResume(ws)
             }
-            1 -> { // HEARTBEAT REQUEST
-                sendHeartbeat(ws)
+            1 -> sendHeartbeat(ws) // HEARTBEAT REQUEST
+            7 -> { // RECONNECT
+                scheduleReconnect()
+                ws.close(4000, "gateway reconnect")
+            }
+            9 -> { // INVALID SESSION
+                val resumable = root["d"] as? Boolean ?: false
+                if (!resumable) {
+                    sessionId = null
+                    lastSequence = null
+                    gatewayUrl = GATEWAY_URL
+                }
+                scheduleReconnect()
+                ws.close(4000, "invalid session")
             }
             0 -> { // DISPATCH
                 val eventType = root["t"]?.toString()
                 val d = root["d"] as? Map<*, *> ?: return
                 when (eventType) {
                     "READY" -> {
+                        reconnectAttempt = 0
                         val user = d["user"] as? Map<*, *>
                         val selfId = user?.get("id")?.toString().orEmpty()
+                        sessionId = d["session_id"]?.toString()?.takeIf { it.isNotBlank() }
+                        gatewayUrl = sanitizedGatewayUrl(d["resume_gateway_url"]?.toString())
                         policy = DiscordBridgePolicy(
                             selfBotId = selfId,
                             ownerId = ownerId,
                             allowedFamilyBotIds = allowedFamilyBotIds,
                             allowedChannelId = allowedChannelId
                         )
+                        onStatusChanged("CONNECTED")
+                    }
+                    "RESUMED" -> {
+                        reconnectAttempt = 0
                         onStatusChanged("CONNECTED")
                     }
                     "MESSAGE_CREATE" -> handleMessageCreate(d)
@@ -125,9 +190,11 @@ class DiscordGatewayClient(
     private fun startHeartbeat(ws: WebSocket, intervalMs: Long) {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(intervalMs)
+            val firstWait = (intervalMs * Random.nextDouble()).toLong()
+            delay(firstWait)
+            while (isActive && shouldRun && webSocket === ws) {
                 sendHeartbeat(ws)
+                delay(intervalMs)
             }
         }
     }
@@ -135,6 +202,24 @@ class DiscordGatewayClient(
     private fun sendHeartbeat(ws: WebSocket) {
         val payload = mapOf("op" to 1, "d" to lastSequence)
         ws.send(mapAdapter.toJson(payload))
+    }
+
+    private fun sendIdentifyOrResume(ws: WebSocket) {
+        val sid = sessionId
+        val seq = lastSequence
+        if (sid != null && seq != null) {
+            val payload = mapOf(
+                "op" to 6,
+                "d" to mapOf(
+                    "token" to botToken,
+                    "session_id" to sid,
+                    "seq" to seq
+                )
+            )
+            ws.send(mapAdapter.toJson(payload))
+            return
+        }
+        sendIdentify(ws)
     }
 
     private fun sendIdentify(ws: WebSocket) {
@@ -153,6 +238,23 @@ class DiscordGatewayClient(
             )
         )
         ws.send(mapAdapter.toJson(payload))
+    }
+
+    private fun sanitizedGatewayUrl(raw: String?): String {
+        if (raw.isNullOrBlank()) return GATEWAY_URL
+        return try {
+            val uri = URI(raw)
+            val host = uri.host?.lowercase().orEmpty()
+            val trusted = uri.scheme == "wss" &&
+                (host == "gateway.discord.gg" || host.endsWith(".discord.gg"))
+            if (!trusted) return GATEWAY_URL
+            if (raw.contains("v=")) raw else {
+                val separator = if (raw.contains("?")) "&" else "?"
+                "$raw${separator}v=10&encoding=json"
+            }
+        } catch (_: Exception) {
+            GATEWAY_URL
+        }
     }
 
     private fun handleMessageCreate(d: Map<*, *>) {

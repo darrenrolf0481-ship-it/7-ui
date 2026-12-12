@@ -208,27 +208,35 @@ fun PigeonCrestEmblem(
 @Composable
 fun PigeonRoostBackdrop(
     modifier: Modifier = Modifier,
+    animated: Boolean = true,
 ) {
     val pigeon = LocalSevenColors.current
-    val transition = rememberInfiniteTransition(label = "roost_backdrop")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "feather_drift",
-    )
-    val breathe by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "moon_breathe",
-    )
+    val drift: Float
+    val breathe: Float
+    if (animated) {
+        val transition = rememberInfiniteTransition(label = "roost_backdrop")
+        drift = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 16000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "feather_drift",
+        ).value
+        breathe = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "moon_breathe",
+        ).value
+    } else {
+        drift = 0f
+        breathe = 0.5f
+    }
 
     val teal = pigeon.iridescentTeal
     val plum = pigeon.iridescentPlum

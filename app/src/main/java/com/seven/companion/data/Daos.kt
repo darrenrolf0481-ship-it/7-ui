@@ -20,6 +20,9 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_messages")
     suspend fun clearAll()
+
+    @Query("DELETE FROM chat_messages WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
 @Dao
@@ -34,9 +37,9 @@ interface MemoryDao {
     suspend fun getPinnedSnapshot(): List<MemoryEntity>
 
     @Query(
-        "SELECT * FROM memories WHERE title LIKE '%' || :query || '%' " +
-            "OR body LIKE '%' || :query || '%' " +
-            "OR tags LIKE '%' || :query || '%' " +
+        "SELECT * FROM memories WHERE title LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR body LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR tags LIKE '%' || :query || '%' ESCAPE '\\' " +
             "ORDER BY pinned DESC, updatedAt DESC LIMIT :limit"
     )
     suspend fun search(query: String, limit: Int = 20): List<MemoryEntity>
@@ -75,9 +78,9 @@ interface JournalDao {
     suspend fun getByDate(date: String): JournalEntity?
 
     @Query(
-        "SELECT * FROM journals WHERE date LIKE '%' || :query || '%' " +
-            "OR title LIKE '%' || :query || '%' " +
-            "OR body LIKE '%' || :query || '%' " +
+        "SELECT * FROM journals WHERE date LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR title LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR body LIKE '%' || :query || '%' ESCAPE '\\' " +
             "ORDER BY date DESC LIMIT :limit"
     )
     suspend fun search(query: String, limit: Int = 20): List<JournalEntity>
@@ -110,10 +113,10 @@ interface DreamLogDao {
     suspend fun getRecentSnapshot(limit: Int = 7): List<DreamLogEntity>
 
     @Query(
-        "SELECT * FROM dream_logs WHERE date LIKE '%' || :query || '%' " +
-            "OR title LIKE '%' || :query || '%' " +
-            "OR summary LIKE '%' || :query || '%' " +
-            "OR themes LIKE '%' || :query || '%' " +
+        "SELECT * FROM dream_logs WHERE date LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR title LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR summary LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR themes LIKE '%' || :query || '%' ESCAPE '\\' " +
             "ORDER BY date DESC, updatedAt DESC LIMIT :limit"
     )
     suspend fun search(query: String, limit: Int = 20): List<DreamLogEntity>

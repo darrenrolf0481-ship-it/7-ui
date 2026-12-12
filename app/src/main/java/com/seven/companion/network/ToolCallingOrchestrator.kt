@@ -340,49 +340,52 @@ class ToolCallingOrchestrator(
             when (call.name) {
                 TOOL_MEMORY_SEARCH -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
-                    diagnosticLog.record(DiagnosticAction.TOOL_MEMORY_SEARCH, true)
-                    backend.memorySearch(args["query"]?.toString().orEmpty())
+                    finish(DiagnosticAction.TOOL_MEMORY_SEARCH, backend.memorySearch(args["query"]?.toString().orEmpty()))
                 }
                 TOOL_MEMORY_SAVE -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
-                    diagnosticLog.record(DiagnosticAction.TOOL_MEMORY_SAVE, true)
-                    backend.memorySave(
-                        title = args["title"]?.toString().orEmpty(),
-                        body = args["body"]?.toString().orEmpty(),
-                        tags = args["tags"]?.toString().orEmpty(),
-                        pinned = (args["pinned"] as? Boolean) ?: false
+                    finish(
+                        DiagnosticAction.TOOL_MEMORY_SAVE,
+                        backend.memorySave(
+                            title = args["title"]?.toString().orEmpty(),
+                            body = args["body"]?.toString().orEmpty(),
+                            tags = args["tags"]?.toString().orEmpty(),
+                            pinned = (args["pinned"] as? Boolean) ?: args["pinned"]?.toString()?.equals("true", true) == true
+                        )
                     )
                 }
                 TOOL_JOURNAL_READ -> {
                     if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
-                    diagnosticLog.record(DiagnosticAction.TOOL_JOURNAL_READ, true)
-                    backend.journalRead(args["date"]?.toString())
+                    finish(DiagnosticAction.TOOL_JOURNAL_READ, backend.journalRead(args["date"]?.toString()))
                 }
                 TOOL_JOURNAL_WRITE -> {
                     if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
-                    diagnosticLog.record(DiagnosticAction.TOOL_JOURNAL_WRITE, true)
-                    backend.journalWrite(
-                        date = args["date"]?.toString(),
-                        title = args["title"]?.toString().orEmpty(),
-                        body = args["body"]?.toString().orEmpty()
+                    finish(
+                        DiagnosticAction.TOOL_JOURNAL_WRITE,
+                        backend.journalWrite(
+                            date = args["date"]?.toString(),
+                            title = args["title"]?.toString().orEmpty(),
+                            body = args["body"]?.toString().orEmpty()
+                        )
                     )
                 }
                 TOOL_DREAM_LOG_READ -> {
                     if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
-                    diagnosticLog.record(DiagnosticAction.TOOL_DREAM_LOG_READ, true)
-                    backend.dreamLogRead(args["query"]?.toString())
+                    finish(DiagnosticAction.TOOL_DREAM_LOG_READ, backend.dreamLogRead(args["query"]?.toString()))
                 }
                 TOOL_DREAM_LOG_WRITE -> {
                     if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
-                    diagnosticLog.record(DiagnosticAction.TOOL_DREAM_LOG_WRITE, true)
                     val phiPeak = (args["phi_peak"] as? Number)?.toFloat()
                         ?: args["phi_peak"]?.toString()?.toFloatOrNull()
-                    backend.dreamLogWrite(
-                        date = args["date"]?.toString(),
-                        title = args["title"]?.toString().orEmpty(),
-                        summary = args["summary"]?.toString().orEmpty(),
-                        themes = args["themes"]?.toString().orEmpty(),
-                        phiPeak = phiPeak
+                    finish(
+                        DiagnosticAction.TOOL_DREAM_LOG_WRITE,
+                        backend.dreamLogWrite(
+                            date = args["date"]?.toString(),
+                            title = args["title"]?.toString().orEmpty(),
+                            summary = args["summary"]?.toString().orEmpty(),
+                            themes = args["themes"]?.toString().orEmpty(),
+                            phiPeak = phiPeak
+                        )
                     )
                 }
                 TOOL_DEVICE_STATUS -> {
@@ -419,9 +422,7 @@ class ToolCallingOrchestrator(
                 }
                 TOOL_MCP_CALL_TOOL -> {
                     if (!settings.mcpEnabled) return blocked("MCP client is OFF.")
-                    @Suppress("UNCHECKED_CAST")
-                    val nestedArgs = (args["arguments"] as? Map<String, Any?>) ?: emptyMap()
-                    backend.mcpCallTool(args["name"]?.toString().orEmpty(), nestedArgs)
+                    backend.mcpCallTool(args["name"]?.toString().orEmpty(), parseMcpArguments(args["arguments"]))
                 }
                 else -> blocked("Unknown or unauthorized tool '${call.name}'.")
             }
@@ -434,6 +435,19 @@ class ToolCallingOrchestrator(
     private fun blocked(reason: String): String {
         diagnosticLog.record(DiagnosticAction.TOOL_BLOCKED, false)
         return "ERROR: $reason"
+    }
+
+    private fun finish(action: DiagnosticAction, output: String): String {
+        diagnosticLog.record(action, !output.startsWith("ERROR:"))
+        return output
+    }
+
+    private fun parseMcpArguments(raw: Any?): Map<String, Any?> {
+        return when (raw) {
+            is Map<*, *> -> raw.entries.associate { it.key.toString() to it.value }
+            is String -> parseArgs(raw)
+            else -> emptyMap()
+        }
     }
 
     private fun parseArgs(json: String): Map<String, Any?> {

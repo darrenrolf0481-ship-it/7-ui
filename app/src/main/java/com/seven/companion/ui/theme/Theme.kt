@@ -236,7 +236,7 @@ fun isDarkThemeResolved(themeMode: AppThemeMode): Boolean = when (themeMode) {
 @Composable
 fun SevenTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = isDarkThemeResolved(themeMode)

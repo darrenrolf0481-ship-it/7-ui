@@ -155,6 +155,10 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         _settingsBanner.value = null
     }
 
+    fun showSettingsBanner(message: String) {
+        _settingsBanner.value = message
+    }
+
     fun updateAvatarConfig(config: AvatarConfig) {
         val clamped = config.clamped()
         _avatarConfig.value = clamped
@@ -210,24 +214,26 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     }
 
     /**
-     * Sends user message ONLY when the user taps Send.
+     * Sends a user message only when the user taps Send.
+     * Returns false when the send is rejected immediately so the composer can keep the draft.
+     * A failed request removes the optimistic user row and restores the draft.
      */
-    fun sendUserMessage(rawText: String) {
+    fun sendUserMessage(rawText: String): Boolean {
         val text = rawText.trim()
         val snapshot = _pendingSnapshot.value
-        if (text.isEmpty() && snapshot == null) return
-        if (_isSending.value) return
+        if (text.isEmpty() && snapshot == null) return false
+        if (_isSending.value) return false
 
         val snap = app.settingsManager.state.value
         val apiKey = app.settingsManager.getLlmApiKey()
         val isLoopback = snap.llmEndpoint.startsWith("http://127.0.0.1")
         if (apiKey.isBlank() && !isLoopback) {
             _chatStatusMessage.value = "Configure an API key in Settings before sending to an HTTPS endpoint."
-            return
+            return false
         }
 
+        _isSending.value = true
         viewModelScope.launch {
-            _isSending.value = true
             _chatStatusMessage.value = null
             _pendingSnapshot.value = null
 
@@ -236,54 +242,72 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 .takeLast(24)
                 .map { LlmTurnMessage(role = it.role, content = it.content) }
 
-            app.repository.appendChatMessage(
+            val userMessageId = app.repository.appendChatMessage(
                 role = "user",
                 content = promptText,
                 hasSnapshotAttachment = snapshot != null
             )
 
-            val result = app.orchestrator.runConversationTurn(
-                settings = snap,
-                apiKey = apiKey,
-                historyMessages = priorMessages,
-                userMessage = promptText,
-                snapshotBase64Jpeg = snapshot?.base64Jpeg
-            )
+            try {
+                val result = app.orchestrator.runConversationTurn(
+                    settings = snap,
+                    apiKey = apiKey,
+                    historyMessages = priorMessages,
+                    userMessage = promptText,
+                    snapshotBase64Jpeg = snapshot?.base64Jpeg
+                )
 
-            result.fold(
-                onSuccess = { outcome ->
-                    val parsed = AvatarDirectiveParser.parseAndStrip(
-                        rawText = outcome.finalText,
-                        current = _avatarConfig.value,
-                        allowAiControl = snap.allowAiAvatarControl
-                    )
-                    if (parsed.directiveFound) {
-                        app.diagnosticLog.record(DiagnosticAction.AVATAR_DIRECTIVE, parsed.applied)
-                    }
-                    if (parsed.applied) {
-                        updateAvatarConfig(parsed.config)
-                    }
-                    if (snap.sensorHapticsEnabled) {
-                        when {
-                            parsed.requestedHaptic != null -> {
-                                app.hapticFeedbackManager.pulse(parsed.requestedHaptic)
-                            }
-                            parsed.applied && HapticPulsePolicy.shouldAutoPulseForResonance(parsed.config.phi) -> {
-                                app.hapticFeedbackManager.pulse(HapticPulsePattern.RESONANCE_SPARK)
+                result.fold(
+                    onSuccess = { outcome ->
+                        val parsed = AvatarDirectiveParser.parseAndStrip(
+                            rawText = outcome.finalText,
+                            current = _avatarConfig.value,
+                            allowAiControl = snap.allowAiAvatarControl
+                        )
+                        if (parsed.directiveFound) {
+                            app.diagnosticLog.record(DiagnosticAction.AVATAR_DIRECTIVE, parsed.applied)
+                        }
+                        if (parsed.applied) {
+                            updateAvatarConfig(parsed.config)
+                        }
+                        if (snap.sensorHapticsEnabled) {
+                            when {
+                                parsed.requestedHaptic != null -> {
+                                    app.hapticFeedbackManager.pulse(parsed.requestedHaptic)
+                                }
+                                parsed.applied && HapticPulsePolicy.shouldAutoPulseForResonance(parsed.config.phi) -> {
+                                    app.hapticFeedbackManager.pulse(HapticPulsePattern.RESONANCE_SPARK)
+                                }
                             }
                         }
+                        app.repository.appendChatMessage(
+                            role = "assistant",
+                            content = parsed.cleanedText.ifBlank { "Done." }
+                        )
+                    },
+                    onFailure = { err ->
+                        app.repository.deleteChatMessage(userMessageId)
+                        _pendingSnapshot.value = snapshot
+                        if (text.isNotEmpty()) {
+                            _pendingChatDraft.value = text
+                        }
+                        _chatStatusMessage.value = err.message ?: "Request failed."
                     }
-                    app.repository.appendChatMessage(
-                        role = "assistant",
-                        content = parsed.cleanedText.ifBlank { "Done." }
-                    )
-                },
-                onFailure = { err ->
-                    _chatStatusMessage.value = err.message ?: "Request failed."
+                )
+            } catch (err: kotlinx.coroutines.CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                app.repository.deleteChatMessage(userMessageId)
+                _pendingSnapshot.value = snapshot
+                if (text.isNotEmpty()) {
+                    _pendingChatDraft.value = text
                 }
-            )
-            _isSending.value = false
+                _chatStatusMessage.value = err.message ?: "Request failed."
+            } finally {
+                _isSending.value = false
+            }
         }
+        return true
     }
 
     fun clearChatOnly() {

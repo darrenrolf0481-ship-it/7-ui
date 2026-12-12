@@ -91,6 +91,24 @@ class ModelFallbackRouterTest {
     }
 
     @Test
+    fun retriesToolOrVisionRejectionAndEmptyReplies() = runTest {
+        assertTrue(ModelFallbackRouter.isRetryableFailure(LlmHttpException(400, "tools rejected", forceRetryable = true)))
+        assertFalse(ModelFallbackRouter.isRetryableFailure(LlmHttpException(400, "bad payload")))
+
+        val attempted = mutableListOf<String>()
+        val result = ModelFallbackRouter.executeWithFallback(listOf("text-model", "vision-model")) { model ->
+            attempted += model
+            if (model == "text-model") {
+                Result.failure(IllegalStateException("Empty response from LLM endpoint."))
+            } else {
+                Result.success("seen")
+            }
+        }
+        assertTrue(result.isSuccess)
+        assertEquals(listOf("text-model", "vision-model"), attempted)
+    }
+
+    @Test
     fun stopsImmediatelyOnInvalidArgumentError() = runTest {
         val attempted = mutableListOf<String>()
         val res = ModelFallbackRouter.executeWithFallback(listOf("m1", "m2")) { model ->

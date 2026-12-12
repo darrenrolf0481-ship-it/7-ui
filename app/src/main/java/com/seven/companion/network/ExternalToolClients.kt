@@ -94,7 +94,10 @@ class ExternalToolClients(
             diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
             return@withContext Result.failure(IllegalArgumentException("Valid owner/repo is required."))
         }
-        val cleanPath = (pathArg ?: "").trim().trimStart('/').replace("..", "")
+        val cleanPath = normalizeRepoPath(pathArg ?: "")
+            ?: return@withContext Result.failure(IllegalArgumentException("Repository path cannot contain . or .. segments.")).also {
+                diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
+            }
         val encodedPath = cleanPath.split('/').filter { it.isNotEmpty() }
             .joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8.name()) }
         val url = if (encodedPath.isEmpty()) {
@@ -150,7 +153,10 @@ class ExternalToolClients(
             diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
             return@withContext Result.failure(IllegalArgumentException("Valid owner/repo is required."))
         }
-        val cleanPath = pathArg.trim().trimStart('/').replace("..", "")
+        val cleanPath = normalizeRepoPath(pathArg)
+            ?: return@withContext Result.failure(IllegalArgumentException("Repository path cannot contain . or .. segments.")).also {
+                diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
+            }
         if (cleanPath.isBlank()) {
             diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
             return@withContext Result.failure(IllegalArgumentException("File path is required."))
@@ -255,5 +261,11 @@ class ExternalToolClients(
             diagnosticLog.record(action, false)
             Result.failure(e)
         }
+    }
+
+    private fun normalizeRepoPath(raw: String): String? {
+        val parts = raw.trim().trim('/').split('/').filter { it.isNotEmpty() }
+        if (parts.any { it == "." || it == ".." }) return null
+        return parts.joinToString("/")
     }
 }

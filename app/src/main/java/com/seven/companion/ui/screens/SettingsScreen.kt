@@ -111,7 +111,13 @@ fun SettingsScreen(
 
     val notificationsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
+        if (!granted) {
+            viewModel.showSettingsBanner(
+                "Notification permission is required so the Discord bridge can show its Stop action."
+            )
+            return@rememberLauncherForActivityResult
+        }
         viewModel.saveDiscordConfig(
             enabled = true,
             botToken = discordTokenInput.takeIf { it.isNotBlank() },
@@ -191,7 +197,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(banner, style = MaterialTheme.typography.bodySmall, color = colors.primary, modifier = Modifier.weight(1f))
-                        IconButton(onClick = viewModel::dismissSettingsBanner, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = viewModel::dismissSettingsBanner, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss settings banner", tint = colors.primary)
                         }
                     }

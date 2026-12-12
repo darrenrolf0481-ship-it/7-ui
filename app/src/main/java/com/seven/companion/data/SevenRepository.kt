@@ -38,6 +38,8 @@ class SevenRepository(
 
     suspend fun clearChatHistory() = chatDao.clearAll()
 
+    suspend fun deleteChatMessage(id: Long) = chatDao.deleteById(id)
+
     suspend fun saveMemory(
         id: String? = null,
         title: String,
@@ -71,7 +73,7 @@ class SevenRepository(
         return if (trimmed.isEmpty()) {
             memoryDao.getAllSnapshot().take(limit)
         } else {
-            memoryDao.search(trimmed, limit)
+            memoryDao.search(SqlLike.escape(trimmed), limit)
         }
     }
 
@@ -104,7 +106,7 @@ class SevenRepository(
         return if (trimmed.isEmpty()) {
             journalDao.getRecentSnapshot(limit)
         } else {
-            journalDao.search(trimmed, limit)
+            journalDao.search(SqlLike.escape(trimmed), limit)
         }
     }
 
@@ -144,7 +146,7 @@ class SevenRepository(
         return if (trimmed.isEmpty()) {
             dreamLogDao.getRecentSnapshot(limit)
         } else {
-            dreamLogDao.search(trimmed, limit)
+            dreamLogDao.search(SqlLike.escape(trimmed), limit)
         }
     }
 
