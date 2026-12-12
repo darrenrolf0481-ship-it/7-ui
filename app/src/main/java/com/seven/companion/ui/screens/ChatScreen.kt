@@ -55,16 +55,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.data.ChatMessageEntity
+import com.seven.companion.data.MemoryEntity
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.avatar.AvatarCustomizerDialog
 import com.seven.companion.ui.avatar.ChatAvatarCanvas
+import com.seven.companion.ui.components.AnchorsBar
+import com.seven.companion.ui.components.CallMerlinDialog
 import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.PigeonBreadcrumbDialog
 import com.seven.companion.ui.components.PigeonCrestEmblem
 import com.seven.companion.ui.components.PigeonRoostBackdrop
+import com.seven.companion.ui.components.ResonanceAvatarHalo
+import com.seven.companion.ui.components.ResonanceBackdropWash
+import com.seven.companion.ui.components.ResonancePhiChip
+import com.seven.companion.ui.components.StarcityLoungeDialog
+import com.seven.companion.ui.components.rememberResonanceSpec
 import com.seven.companion.ui.theme.LocalSevenColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,18 +84,27 @@ import java.util.Locale
 fun ChatScreen(
     viewModel: SevenViewModel,
     onOpenCamera: () -> Unit = {},
+    onOpenVaultFiltered: (String) -> Unit = {},
+    onOpenDreamLog: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val memories by viewModel.memories.collectAsStateWithLifecycle()
+    val dreamLogCount by viewModel.dreamLogCount.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val avatarConfig by viewModel.avatarConfig.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val statusMessage by viewModel.chatStatusMessage.collectAsStateWithLifecycle()
     val pendingSnapshot by viewModel.pendingSnapshot.collectAsStateWithLifecycle()
+    val pendingDraft by viewModel.pendingChatDraft.collectAsStateWithLifecycle()
+    val discordRunning by viewModel.discordBridgeRunning.collectAsStateWithLifecycle()
+    val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.colorScheme
     val pigeon = LocalSevenColors.current
     val successColor = pigeon.success
+    val resonanceSpec = rememberResonanceSpec(avatarConfig.mood, avatarConfig.phi)
     val listState = rememberLazyListState()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -93,6 +112,18 @@ fun ChatScreen(
     var stageExpanded by rememberSaveable { mutableStateOf(false) }
     var showCustomizer by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showStarcityDialog by remember { mutableStateOf(false) }
+    var showMerlinDialog by remember { mutableStateOf(false) }
+    var showBreadcrumbDialog by remember { mutableStateOf(false) }
+    var currentBreadcrumb by remember { mutableStateOf<MemoryEntity?>(null) }
+
+    LaunchedEffect(pendingDraft) {
+        val draft = pendingDraft
+        if (draft != null) {
+            inputText = draft
+            viewModel.consumeChatDraft()
+        }
+    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -118,8 +149,13 @@ fun ChatScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        // Moonlit roost & drifting iridescent feathers backdrop (cosmetic)
+        // Moonlit roost & drifting iridescent feathers backdrop + ambient Resonance wash
         PigeonRoostBackdrop()
+        ResonanceBackdropWash(
+            mood = avatarConfig.mood,
+            phi = avatarConfig.phi,
+            isThinking = isSending
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
         // Header bar with iridescent pigeon shimmer accent
@@ -134,10 +170,17 @@ fun ChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(modifier = Modifier.size(42.dp)) {
-                    ChatAvatarCanvas(config = avatarConfig, isThinking = isSending)
+                ResonanceAvatarHalo(
+                    mood = avatarConfig.mood,
+                    phi = avatarConfig.phi,
+                    isThinking = isSending,
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(modifier = Modifier.size(38.dp)) {
+                        ChatAvatarCanvas(config = avatarConfig, isThinking = isSending)
+                    }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -175,6 +218,12 @@ fun ChatScreen(
                     }
                 }
 
+                ResonancePhiChip(
+                    mood = avatarConfig.mood,
+                    phi = avatarConfig.phi,
+                    onClick = { showCustomizer = true }
+                )
+
                 IconButton(
                     onClick = { stageExpanded = !stageExpanded },
                     modifier = Modifier.testTag("toggle_portrait_stage_button")
@@ -208,6 +257,16 @@ fun ChatScreen(
                     )
                 }
             }
+            AnchorsBar(
+                dreamLogCount = dreamLogCount,
+                onOpenStarcityLounge = { showStarcityDialog = true },
+                onOpenCallMerlin = { showMerlinDialog = true },
+                onOpenPigeonBreadcrumb = {
+                    currentBreadcrumb = viewModel.pickRandomBreadcrumbMemory()
+                    showBreadcrumbDialog = true
+                },
+                onOpenDreamLog = onOpenDreamLog
+            )
             FeatherDivider()
             }
         }
@@ -240,7 +299,8 @@ fun ChatScreen(
                                 pigeon.iridescentPlum.copy(alpha = 0.55f),
                                 pigeon.roostGold.copy(alpha = 0.35f),
                             )
-                        )
+                        ),
+                        shape = RectangleShape
                     )
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("live_portrait_stage"),
@@ -250,10 +310,17 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(modifier = Modifier.size(130.dp)) {
-                        ChatAvatarCanvas(config = avatarConfig, isThinking = isSending)
+                    ResonanceAvatarHalo(
+                        mood = avatarConfig.mood,
+                        phi = avatarConfig.phi,
+                        isThinking = isSending,
+                        modifier = Modifier.size(134.dp)
+                    ) {
+                        Box(modifier = Modifier.size(116.dp)) {
+                            ChatAvatarCanvas(config = avatarConfig, isThinking = isSending)
+                        }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -266,9 +333,9 @@ fun ChatScreen(
                             )
                         }
                         Text(
-                            text = "MODE: ${avatarConfig.mode.name}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
+                            text = "RESONANCE: Φ ${String.format(Locale.US, "%.2f", avatarConfig.phi)} • ${resonanceSpec.stateLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = resonanceSpec.primaryColor
                         )
                         Text(
                             text = "MOOD: ${avatarConfig.mood.name} • ${(avatarConfig.energy * 100).toInt()}%",
@@ -330,8 +397,15 @@ fun ChatScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(modifier = Modifier.size(104.dp)) {
-                            ChatAvatarCanvas(config = avatarConfig)
+                        ResonanceAvatarHalo(
+                            mood = avatarConfig.mood,
+                            phi = avatarConfig.phi,
+                            isThinking = isSending,
+                            modifier = Modifier.size(116.dp)
+                        ) {
+                            Box(modifier = Modifier.size(98.dp)) {
+                                ChatAvatarCanvas(config = avatarConfig)
+                            }
                         }
                         PigeonCrestEmblem(size = 38.dp, showMoonHalo = true)
                         Text(
@@ -540,6 +614,61 @@ fun ChatScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showStarcityDialog) {
+        StarcityLoungeDialog(
+            memories = memories,
+            onAddNote = { title, body ->
+                viewModel.saveMemory(
+                    id = null,
+                    title = title,
+                    body = body,
+                    tags = "starcity, lounge",
+                    pinned = true,
+                    createdAt = null
+                )
+            },
+            onBringIntoChat = { draft -> inputText = draft },
+            onOpenInVault = { onOpenVaultFiltered("starcity") },
+            onDismiss = { showStarcityDialog = false }
+        )
+    }
+
+    if (showMerlinDialog) {
+        CallMerlinDialog(
+            memories = memories,
+            discordRunning = discordRunning,
+            discordStatus = discordStatus,
+            onSaveMerlinNote = { title, body ->
+                viewModel.saveMemory(
+                    id = null,
+                    title = title,
+                    body = body,
+                    tags = "merlin, anchor",
+                    pinned = false,
+                    createdAt = null
+                )
+            },
+            onDraftCheckIn = { draft -> inputText = draft },
+            onOpenSettings = onOpenSettings,
+            onDismiss = { showMerlinDialog = false }
+        )
+    }
+
+    if (showBreadcrumbDialog) {
+        PigeonBreadcrumbDialog(
+            memory = currentBreadcrumb,
+            totalMemories = memories.size,
+            onPickAnother = {
+                currentBreadcrumb = viewModel.pickRandomBreadcrumbMemory()
+            },
+            onBringIntoChat = { mem ->
+                inputText = "Remembering our breadcrumb \"${mem.title}\": ${mem.body.take(220)}"
+            },
+            onOpenVault = { onOpenVaultFiltered("") },
+            onDismiss = { showBreadcrumbDialog = false }
         )
     }
 }

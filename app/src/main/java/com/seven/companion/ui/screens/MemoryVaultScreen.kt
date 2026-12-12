@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ fun MemoryVaultScreen(
 ) {
     val allMemories by viewModel.memories.collectAsStateWithLifecycle()
     val backupBanner by viewModel.backupBanner.collectAsStateWithLifecycle()
+    val pendingVaultQuery by viewModel.pendingVaultQuery.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val successColor = LocalSevenColors.current.success
 
@@ -78,6 +80,15 @@ fun MemoryVaultScreen(
     var editingMemory by remember { mutableStateOf<MemoryEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var deletingMemory by remember { mutableStateOf<MemoryEntity?>(null) }
+
+    LaunchedEffect(pendingVaultQuery) {
+        val incoming = pendingVaultQuery
+        if (incoming != null) {
+            searchQuery = incoming
+            pinnedOnly = false
+            viewModel.consumePendingVaultQuery()
+        }
+    }
 
     val filtered by remember(allMemories, searchQuery, pinnedOnly) {
         derivedStateOf {

@@ -43,6 +43,8 @@ data class SevenExtendedColors(
     val doveSilver: Color = DovePearlDark,
     val roostGold: Color = RoostDuskGoldDark,
     val wingBarSlate: Color = WingBarSlateDark,
+    val deepIndigo: Color = ResonanceIndigoDark,
+    val sparkGold: Color = ResonanceSparkGoldDark,
     val isDark: Boolean = true
 )
 
@@ -62,6 +64,8 @@ private val EmeraldSignalDark = Color(0xFF34D399)
 private val CrimsonAlert = Color(0xFFF45B7A)
 private val DovePearlDark = Color(0xFFEDF0F7)
 private val WingMistDark = Color(0xFFA0A9C4)
+private val ResonanceIndigoDark = Color(0xFF5B6AF0)
+private val ResonanceSparkGoldDark = Color(0xFFFFD166)
 
 // Light palette — "Morning Rooftop & Soft Dove Pearl"
 private val MorningPearlBackground = Color(0xFFF6F4F1)
@@ -75,6 +79,8 @@ private val EmeraldSignalLight = Color(0xFF047857)
 private val CrimsonAlertLight = Color(0xFFBE123C)
 private val DoveInkLight = Color(0xFF181C2B)
 private val WingMistLight = Color(0xFF525A73)
+private val ResonanceIndigoLight = Color(0xFF3730A3)
+private val ResonanceSparkGoldLight = Color(0xFFD97706)
 
 val OrbitronFont = FontFamily(
     Font(R.font.orbitron, FontWeight.Normal),
@@ -251,6 +257,8 @@ fun SevenTheme(
         doveSilver = if (darkTheme) DovePearlDark else DoveInkLight,
         roostGold = if (darkTheme) RoostDuskGoldDark else RoostDuskGoldLight,
         wingBarSlate = if (darkTheme) WingBarSlateDark else WingBarSlateLight,
+        deepIndigo = if (darkTheme) ResonanceIndigoDark else ResonanceIndigoLight,
+        sparkGold = if (darkTheme) ResonanceSparkGoldDark else ResonanceSparkGoldLight,
         isDark = darkTheme
     )
 
