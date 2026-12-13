@@ -3,286 +3,665 @@ package com.seven.companion.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import android.util.Base64
+import androidx.documentfile.provider.DocumentFile
+import com.seven.companion.network.LlmAttachment
+import com.seven.companion.network.LlmAttachmentType
 import com.seven.companion.sensors.InMemoryCameraSnapshot
-import com.seven.companion.sensors.PhoneSensorsPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.charset.StandardCharsets
+import java.io.IOException
+import java.io.InputStream
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.ZipInputStream
+
+data class PreparedMediaPayload(
+    val displayName: String,
+    val category: String,
+    val mimeType: String,
+    val byteSize: Long,
+    val summaryLabel: String,
+    val textContext: String = "",
+    val llmAttachments: List<LlmAttachment> = emptyList()
+)
 
 /**
- * Stores user-picked SAF documents inside app-private `filesDir/documents/` with:
- * - Hard 5 MB per-document streaming ceiling
- * - Path-traversal-proof storage filenames
- * - Safe text/metadata extraction for Text, PDF, Image, Audio, and Video files
- * - Downscaled (<= 1024 px) in-memory JPEG preparation for Chat image attachments
+ * Manages persistent, SAF-uploaded documents (text, Markdown, PDF, images, audio, video, files)
+ * inside app-private `filesDir/documents/`.
+ *
+ * Clean split invariants:
+ * - Zero storage permissions required (`ACTION_OPEN_DOCUMENT` only).
+ * - Hard 5 MiB streaming cap per file ([MAX_DOCUMENT_BYTES]) so uploads never OOM.
+ * - Exported outside the APK in SAF backups alongside Memories, Journals, and Dream-Logs.
+ * - Camera snapshots remain strictly RAM-only and Location remains strictly transient.
  */
 class DocumentStorageManager(private val context: Context) {
 
     private val documentsDir: File
-        get() = File(context.filesDir, DOCUMENTS_SUBDIR)
+        get() = File(context.filesDir, DOCUMENTS_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
 
-    suspend fun importFromSafUri(uri: Uri): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+    suspend fun importFromSafUri(
+        uri: Uri,
+        notes: String = "",
+        tags: String = ""
+    ): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         try {
-            val (rawName, declaredSize) = queryOpenableMetadata(uri)
-            if (declaredSize > MAX_DOCUMENT_BYTES) {
-                return@withContext Result.failure(IllegalArgumentException(OVERSIZE_ERROR_MESSAGE))
+            val docFile = DocumentFile.fromSingleUri(context, uri)
+            val rawName = resolveDisplayName(uri, docFile)
+            val safeDisplayName = sanitizeDisplayName(rawName)
+            val declaredLength = docFile?.length() ?: 0L
+            if (declaredLength > MAX_DOCUMENT_BYTES) {
+                return@withContext Result.failure(IOException(OVERSIZE_MESSAGE))
             }
 
-            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                readBoundedBytes(input, declaredSize)
-            } ?: return@withContext Result.failure(IllegalStateException("Unable to open selected document."))
+            val detectedMime = (context.contentResolver.getType(uri) ?: docFile?.type)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "*/*" }
+                ?: inferMimeFromFileName(safeDisplayName)
+
+            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                readBytesBounded(stream, MAX_DOCUMENT_BYTES)
+            } ?: return@withContext Result.failure(IOException("Could not open selected document."))
 
             if (bytes.isEmpty()) {
-                return@withContext Result.failure(IllegalArgumentException("Selected document is empty."))
+                return@withContext Result.failure(IOException("Selected document is empty."))
             }
-
-            val displayName = sanitizeDisplayName(rawName ?: uri.lastPathSegment.orEmpty())
-            val resolvedMime = context.contentResolver.getType(uri)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() && !it.equals("application/octet-stream", ignoreCase = true) }
-                ?: inferMimeFromFileName(displayName)
-            val category = classifyCategory(resolvedMime, displayName)
 
             val id = UUID.randomUUID().toString()
             val storageFileName = safeStorageFileName(id)
-            if (!writeBytes(storageFileName, bytes)) {
-                return@withContext Result.failure(IllegalStateException("Could not write document to local storage."))
-            }
+            val targetFile = resolveSafeFile(storageFileName)
+            targetFile.writeBytes(bytes)
 
-            val savedFile = resolveSafeFile(storageFileName)
-            val extractedText = extractTextOrSummary(category, bytes, savedFile)
+            val category = classifyCategory(detectedMime, safeDisplayName)
+            val extracted = extractPreviewSummary(
+                category = category,
+                mimeType = detectedMime,
+                fileName = safeDisplayName,
+                bytes = bytes,
+                storedFile = targetFile
+            )
+
             val now = System.currentTimeMillis()
+            val normalizedTags = tags
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
 
             Result.success(
                 DocumentEntity(
                     id = id,
-                    fileName = displayName,
-                    mimeType = resolvedMime,
+                    fileName = safeDisplayName,
+                    mimeType = detectedMime,
                     category = category,
                     byteSize = bytes.size.toLong(),
-                    notes = "",
-                    tags = "",
-                    extractedText = extractedText,
+                    notes = notes.trim(),
+                    tags = normalizedTags,
+                    extractedText = extracted,
                     storageFileName = storageFileName,
                     createdAt = now,
                     updatedAt = now
                 )
             )
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(IOException("Could not import selected document."))
         }
     }
 
-    fun readBytes(storageFileName: String): ByteArray? {
-        val file = resolveSafeFile(storageFileName) ?: return null
-        return runCatching {
-            if (!file.isFile || file.length() > MAX_DOCUMENT_BYTES) return null
-            file.readBytes()
-        }.getOrNull()
+    suspend fun readBytes(storageFileName: String): ByteArray? = withContext(Dispatchers.IO) {
+        val file = runCatching { resolveSafeFile(storageFileName) }.getOrNull() ?: return@withContext null
+        if (!file.exists() || !file.isFile) return@withContext null
+        if (file.length() > MAX_DOCUMENT_BYTES) return@withContext null
+        runCatching { file.readBytes() }.getOrNull()
     }
 
-    fun writeBytes(storageFileName: String, bytes: ByteArray): Boolean {
-        if (bytes.size.toLong() > MAX_DOCUMENT_BYTES) return false
-        val file = resolveSafeFile(storageFileName) ?: return false
-        return runCatching {
-            val dir = documentsDir
-            if (!dir.exists()) dir.mkdirs()
+    suspend fun writeBytes(storageFileName: String, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        if (bytes.size > MAX_DOCUMENT_BYTES) return@withContext false
+        runCatching {
+            val file = resolveSafeFile(storageFileName)
             file.writeBytes(bytes)
             true
         }.getOrDefault(false)
     }
 
-    fun deleteFile(storageFileName: String): Boolean {
-        val file = resolveSafeFile(storageFileName) ?: return false
-        return runCatching {
-            if (file.exists()) file.delete() else true
-        }.getOrDefault(false)
+    suspend fun deleteFile(storageFileName: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = resolveSafeFile(storageFileName)
+            if (file.exists()) file.delete()
+        }
     }
 
     suspend fun decodeImageForChat(document: DocumentEntity): Result<InMemoryCameraSnapshot> =
         withContext(Dispatchers.IO) {
+            if (document.category != CATEGORY_IMAGE) {
+                return@withContext Result.failure(IllegalArgumentException("Document is not an image."))
+            }
+            val file = runCatching { resolveSafeFile(document.storageFileName) }.getOrNull()
+            if (file == null || !file.exists()) {
+                return@withContext Result.failure(IOException("Image file is missing from local storage."))
+            }
             try {
-                val file = resolveSafeFile(document.storageFileName)
-                    ?: return@withContext Result.failure(IllegalArgumentException("Invalid document storage reference."))
-                if (!file.isFile) {
-                    return@withContext Result.failure(IllegalStateException("Image file is missing from local storage."))
-                }
-
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                    return@withContext Result.failure(IllegalStateException("Could not decode saved image."))
+                    return@withContext Result.failure(IOException("Unsupported image format."))
                 }
-
-                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-                var sampleSize = 1
-                while (maxSide / (sampleSize * 2) >= PhoneSensorsPolicy.MAX_CAMERA_LONG_SIDE_PX) {
-                    sampleSize *= 2
-                }
-
+                val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, MAX_CHAT_IMAGE_PX)
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
-                    ?: return@withContext Result.failure(IllegalStateException("Could not decode saved image."))
-
-                val (targetW, targetH) = PhoneSensorsPolicy.computeDownscaleDimensions(
-                    decoded.width,
-                    decoded.height,
-                    PhoneSensorsPolicy.MAX_CAMERA_LONG_SIDE_PX
-                )
-                val scaled = if (targetW != decoded.width || targetH != decoded.height) {
-                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
-                        if (it !== decoded) decoded.recycle()
-                    }
-                } else {
-                    decoded
-                }
+                val rawBitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+                    ?: return@withContext Result.failure(IOException("Could not decode image."))
+                val scaled = scaleBitmapIfNeeded(rawBitmap, MAX_CHAT_IMAGE_PX)
+                if (scaled !== rawBitmap) rawBitmap.recycle()
 
                 val out = ByteArrayOutputStream()
-                try {
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                    val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                val w = scaled.width
+                val h = scaled.height
+                scaled.recycle()
+                Result.success(
+                    InMemoryCameraSnapshot(
+                        base64Jpeg = Base64.getEncoder().encodeToString(out.toByteArray()),
+                        width = w,
+                        height = h
+                    )
+                )
+            } catch (_: Exception) {
+                Result.failure(IOException("Failed to prepare image attachment."))
+            }
+        }
+
+    suspend fun prepareFromSafUri(uri: Uri): Result<PreparedMediaPayload> = withContext(Dispatchers.IO) {
+        try {
+            val docFile = DocumentFile.fromSingleUri(context, uri)
+            val safeDisplayName = sanitizeDisplayName(resolveDisplayName(uri, docFile))
+            val declaredLength = docFile?.length() ?: 0L
+            if (declaredLength > MAX_MEDIA_INPUT_BYTES) {
+                return@withContext Result.failure(IOException(MEDIA_OVERSIZE_MESSAGE))
+            }
+            val detectedMime = (context.contentResolver.getType(uri) ?: docFile?.type)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "*/*" }
+                ?: inferMimeFromFileName(safeDisplayName)
+
+            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                readBytesBounded(stream, MAX_MEDIA_INPUT_BYTES, MEDIA_OVERSIZE_MESSAGE)
+            } ?: return@withContext Result.failure(IOException("Could not open selected file."))
+
+            if (bytes.isEmpty()) {
+                return@withContext Result.failure(IOException("Selected file is empty."))
+            }
+            prepareForLlm(bytes = bytes, fileName = safeDisplayName, mimeType = detectedMime)
+        } catch (e: IOException) {
+            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(IOException("Could not prepare selected file for chat."))
+        }
+    }
+
+    suspend fun prepareDocumentForLlm(document: DocumentEntity): Result<PreparedMediaPayload> =
+        withContext(Dispatchers.IO) {
+            val bytes = readBytes(document.storageFileName)
+                ?: return@withContext Result.failure(IOException("Document file is missing from local storage."))
+            prepareForLlm(
+                bytes = bytes,
+                fileName = document.fileName,
+                mimeType = document.mimeType,
+                notes = document.notes
+            )
+        }
+
+    suspend fun prepareForLlm(
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        notes: String = ""
+    ): Result<PreparedMediaPayload> = withContext(Dispatchers.IO) {
+        if (bytes.isEmpty()) {
+            return@withContext Result.failure(IOException("Attachment is empty."))
+        }
+        val safeName = sanitizeDisplayName(fileName)
+        val effectiveMime = mimeType.trim()
+            .takeIf { it.isNotEmpty() && it != "*/*" && it != "application/octet-stream" }
+            ?: inferMimeFromFileName(safeName)
+        val category = classifyCategory(effectiveMime, safeName)
+        val sizeLabel = formatByteSize(bytes.size.toLong())
+        val notesLine = notes.trim().takeIf { it.isNotEmpty() }?.let { "\nNotes: $it" }.orEmpty()
+
+        try {
+            when {
+                category == CATEGORY_IMAGE -> {
+                    val encoded = decodeAndCompressImageBytes(bytes, MAX_CHAT_IMAGE_PX, 85)
+                        ?: return@withContext Result.failure(IOException("Could not decode image '$safeName'."))
                     Result.success(
-                        InMemoryCameraSnapshot(
-                            base64Jpeg = b64,
-                            width = scaled.width,
-                            height = scaled.height
+                        PreparedMediaPayload(
+                            displayName = safeName,
+                            category = CATEGORY_IMAGE,
+                            mimeType = "image/jpeg",
+                            byteSize = bytes.size.toLong(),
+                            summaryLabel = "Image • ${encoded.width}×${encoded.height}",
+                            textContext = "[Attached Image: $safeName (${encoded.width}×${encoded.height}, $sizeLabel)]$notesLine",
+                            llmAttachments = listOf(
+                                LlmAttachment(
+                                    type = LlmAttachmentType.IMAGE,
+                                    fileName = safeName,
+                                    mimeType = "image/jpeg",
+                                    base64Data = encoded.base64Jpeg
+                                )
+                            )
                         )
+                    )
+                }
+
+                category == CATEGORY_AUDIO -> {
+                    val tempFile = createTempMediaFile(safeName, bytes)
+                    val meta = try {
+                        extractMediaMetadata(tempFile)
+                    } finally {
+                        tempFile.delete()
+                    }
+                    val format = inferAudioFormat(effectiveMime, safeName)
+                    val metaPart = if (meta.isNotEmpty()) "$meta, " else ""
+                    if (bytes.size > MAX_INLINE_AUDIO_BYTES) {
+                        Result.success(
+                            PreparedMediaPayload(
+                                displayName = safeName,
+                                category = CATEGORY_AUDIO,
+                                mimeType = effectiveMime,
+                                byteSize = bytes.size.toLong(),
+                                summaryLabel = "Audio • ${meta.ifEmpty { sizeLabel }}",
+                                textContext = "[Attached Audio: $safeName ($effectiveMime, $metaPart$sizeLabel — exceeds 8 MB inline audio limit)]$notesLine"
+                            )
+                        )
+                    } else {
+                        val b64 = Base64.getEncoder().encodeToString(bytes)
+                        Result.success(
+                            PreparedMediaPayload(
+                                displayName = safeName,
+                                category = CATEGORY_AUDIO,
+                                mimeType = effectiveMime,
+                                byteSize = bytes.size.toLong(),
+                                summaryLabel = if (meta.isNotEmpty()) "Audio • $meta" else "Audio • $sizeLabel",
+                                textContext = "[Attached Audio: $safeName ($effectiveMime, $metaPart$sizeLabel)]$notesLine",
+                                llmAttachments = listOf(
+                                    LlmAttachment(
+                                        type = LlmAttachmentType.AUDIO,
+                                        fileName = safeName,
+                                        mimeType = effectiveMime,
+                                        base64Data = b64,
+                                        audioFormat = format
+                                    )
+                                )
+                            )
+                        )
+                    }
+                }
+
+                category == CATEGORY_VIDEO -> {
+                    val tempFile = createTempMediaFile(safeName, bytes)
+                    val (meta, frames) = try {
+                        extractMediaMetadata(tempFile) to extractVideoKeyframes(tempFile, safeName)
+                    } finally {
+                        tempFile.delete()
+                    }
+                    val metaPart = if (meta.isNotEmpty()) "$meta, " else ""
+                    val frameNote = if (frames.isNotEmpty()) {
+                        "${frames.size} visual keyframe${if (frames.size == 1) "" else "s"} attached"
+                    } else {
+                        "could not decode video frames"
+                    }
+                    Result.success(
+                        PreparedMediaPayload(
+                            displayName = safeName,
+                            category = CATEGORY_VIDEO,
+                            mimeType = effectiveMime,
+                            byteSize = bytes.size.toLong(),
+                            summaryLabel = if (frames.isNotEmpty()) "Video • ${frames.size} frames" else "Video • $sizeLabel",
+                            textContext = "[Attached Video: $safeName ($effectiveMime, $metaPart$sizeLabel — $frameNote)]$notesLine",
+                            llmAttachments = frames
+                        )
+                    )
+                }
+
+                category == CATEGORY_PDF -> {
+                    val tempFile = createTempMediaFile(safeName, bytes)
+                    val (totalPages, renderedPages) = try {
+                        renderPdfPagesForLlm(tempFile, safeName)
+                    } finally {
+                        tempFile.delete()
+                    }
+                    val attachments = if (renderedPages.isNotEmpty()) {
+                        renderedPages
+                    } else if (bytes.size <= MAX_INLINE_FILE_BYTES) {
+                        listOf(
+                            LlmAttachment(
+                                type = LlmAttachmentType.FILE,
+                                fileName = safeName,
+                                mimeType = "application/pdf",
+                                base64Data = Base64.getEncoder().encodeToString(bytes)
+                            )
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    val pageSummary = if (totalPages > 0) {
+                        "$totalPages page${if (totalPages == 1) "" else "s"}"
+                    } else {
+                        sizeLabel
+                    }
+                    val renderedNote = when {
+                        renderedPages.isNotEmpty() && totalPages > renderedPages.size ->
+                            "first ${renderedPages.size} of $totalPages pages rendered as images"
+                        renderedPages.isNotEmpty() ->
+                            "${renderedPages.size} page${if (renderedPages.size == 1) "" else "s"} rendered as images"
+                        attachments.isNotEmpty() ->
+                            "raw PDF attached"
+                        else ->
+                            "PDF could not be rendered and exceeds 4 MB raw limit"
+                    }
+                    Result.success(
+                        PreparedMediaPayload(
+                            displayName = safeName,
+                            category = CATEGORY_PDF,
+                            mimeType = "application/pdf",
+                            byteSize = bytes.size.toLong(),
+                            summaryLabel = "PDF • $pageSummary",
+                            textContext = "[Attached PDF: $safeName ($pageSummary, $sizeLabel — $renderedNote)]$notesLine",
+                            llmAttachments = attachments
+                        )
+                    )
+                }
+
+                isDocxFile(effectiveMime, safeName) -> {
+                    val docxText = extractDocxText(bytes).take(MAX_CHAT_TEXT_CHARS)
+                    val body = if (docxText.isNotEmpty()) {
+                        "[Attached Document: $safeName (DOCX, $sizeLabel)]$notesLine\n\n$docxText"
+                    } else {
+                        "[Attached Document: $safeName (DOCX, $sizeLabel — no readable text found)]$notesLine"
+                    }
+                    Result.success(
+                        PreparedMediaPayload(
+                            displayName = safeName,
+                            category = CATEGORY_TEXT,
+                            mimeType = effectiveMime,
+                            byteSize = bytes.size.toLong(),
+                            summaryLabel = "DOCX • $sizeLabel",
+                            textContext = body
+                        )
+                    )
+                }
+
+                category == CATEGORY_TEXT || looksLikeUtf8Text(bytes) -> {
+                    val text = bytes.toString(Charsets.UTF_8)
+                        .replace("\u0000", "")
+                        .trim()
+                        .take(MAX_CHAT_TEXT_CHARS)
+                    Result.success(
+                        PreparedMediaPayload(
+                            displayName = safeName,
+                            category = CATEGORY_TEXT,
+                            mimeType = effectiveMime,
+                            byteSize = bytes.size.toLong(),
+                            summaryLabel = "Text • $sizeLabel",
+                            textContext = "[Attached Document: $safeName ($effectiveMime, $sizeLabel)]$notesLine\n\n$text"
+                        )
+                    )
+                }
+
+                else -> {
+                    val fileAttachments = if (bytes.size <= MAX_INLINE_FILE_BYTES) {
+                        listOf(
+                            LlmAttachment(
+                                type = LlmAttachmentType.FILE,
+                                fileName = safeName,
+                                mimeType = effectiveMime,
+                                base64Data = Base64.getEncoder().encodeToString(bytes)
+                            )
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    Result.success(
+                        PreparedMediaPayload(
+                            displayName = safeName,
+                            category = CATEGORY_FILE,
+                            mimeType = effectiveMime,
+                            byteSize = bytes.size.toLong(),
+                            summaryLabel = "File • $sizeLabel",
+                            textContext = "[Attached File: $safeName ($effectiveMime, $sizeLabel)]$notesLine",
+                            llmAttachments = fileAttachments
+                        )
+                    )
+                }
+            }
+        } catch (e: IOException) {
+            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(IOException("Failed to process '$safeName'."))
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri, docFile: DocumentFile?): String {
+        docFile?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val queried = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    cursor.getString(idx)?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+        return queried ?: "document"
+    }
+
+    private fun createTempMediaFile(safeName: String, bytes: ByteArray): File {
+        val ext = safeName.substringAfterLast('.', "")
+            .replace(Regex("[^A-Za-z0-9]"), "")
+            .take(8)
+        val suffix = if (ext.isNotEmpty()) ".$ext" else ".tmp"
+        return File.createTempFile("seven_media_", suffix, context.cacheDir).apply {
+            writeBytes(bytes)
+        }
+    }
+
+    private fun decodeAndCompressImageBytes(
+        bytes: ByteArray,
+        maxDim: Int,
+        quality: Int
+    ): InMemoryCameraSnapshot? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        val scaled = scaleBitmapIfNeeded(rawBitmap, maxDim)
+        if (scaled !== rawBitmap) rawBitmap.recycle()
+        return try {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            InMemoryCameraSnapshot(
+                base64Jpeg = Base64.getEncoder().encodeToString(out.toByteArray()),
+                width = scaled.width,
+                height = scaled.height
+            )
+        } finally {
+            scaled.recycle()
+        }
+    }
+
+    private fun renderPdfPagesForLlm(file: File, baseName: String): Pair<Int, List<LlmAttachment>> {
+        val attachments = mutableListOf<LlmAttachment>()
+        var totalPages = 0
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    totalPages = renderer.pageCount
+                    val pagesToRender = minOf(totalPages, MAX_PDF_RENDER_PAGES)
+                    for (index in 0 until pagesToRender) {
+                        renderer.openPage(index).use { page ->
+                            val rawW = page.width.coerceAtLeast(1)
+                            val rawH = page.height.coerceAtLeast(1)
+                            val scale = minOf(
+                                MAX_CHAT_IMAGE_PX.toFloat() / maxOf(rawW, rawH).toFloat(),
+                                2f
+                            ).coerceAtLeast(0.25f)
+                            val targetW = (rawW * scale).toInt().coerceAtLeast(1)
+                            val targetH = (rawH * scale).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            try {
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val out = ByteArrayOutputStream()
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                attachments += LlmAttachment(
+                                    type = LlmAttachmentType.IMAGE,
+                                    fileName = "${baseName}_page_${index + 1}.jpg",
+                                    mimeType = "image/jpeg",
+                                    base64Data = Base64.getEncoder().encodeToString(out.toByteArray())
+                                )
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return totalPages to attachments
+    }
+
+    private fun extractVideoKeyframes(file: File, baseName: String): List<LlmAttachment> {
+        val retriever = MediaMetadataRetriever()
+        val frames = mutableListOf<LlmAttachment>()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.coerceAtLeast(0L)
+                ?: 0L
+            val timestampsUs = if (durationMs > 1_000L) {
+                List(MAX_VIDEO_KEYFRAMES) { idx ->
+                    val fraction = (idx + 0.5) / MAX_VIDEO_KEYFRAMES.toDouble()
+                    (durationMs * 1000.0 * fraction).toLong()
+                }
+            } else {
+                listOf(0L)
+            }
+            timestampsUs.forEachIndexed { idx, timeUs ->
+                val raw = runCatching {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull() ?: return@forEachIndexed
+                val scaled = scaleBitmapIfNeeded(raw, MAX_VIDEO_FRAME_PX)
+                if (scaled !== raw) raw.recycle()
+                try {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    frames += LlmAttachment(
+                        type = LlmAttachmentType.IMAGE,
+                        fileName = "${baseName}_frame_${idx + 1}.jpg",
+                        mimeType = "image/jpeg",
+                        base64Data = Base64.getEncoder().encodeToString(out.toByteArray())
                     )
                 } finally {
                     scaled.recycle()
                 }
-            } catch (e: Exception) {
-                Result.failure(e)
             }
-        }
-
-    private fun resolveSafeFile(storageFileName: String): File? {
-        val clean = storageFileName.trim()
-        if (clean.isEmpty() || clean.contains('/') || clean.contains('\\') || clean.contains("..")) {
-            return null
-        }
-        val dir = documentsDir
-        val candidate = File(dir, clean)
-        return runCatching {
-            val baseCanonical = dir.canonicalFile
-            val targetCanonical = candidate.canonicalFile
-            if (targetCanonical.parentFile == baseCanonical) targetCanonical else null
-        }.getOrNull()
-    }
-
-    private fun queryOpenableMetadata(uri: Uri): Pair<String?, Long> {
-        return try {
-            context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (!cursor.moveToFirst()) return null to -1L
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx) else null
-                val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
-                name to size
-            } ?: (null to -1L)
+            frames
         } catch (_: Exception) {
-            null to -1L
+            frames
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
-    private fun readBoundedBytes(input: java.io.InputStream, declaredSize: Long): ByteArray {
-        if (declaredSize > MAX_DOCUMENT_BYTES) {
-            throw IllegalArgumentException(OVERSIZE_ERROR_MESSAGE)
+    private fun extractPreviewSummary(
+        category: String,
+        mimeType: String,
+        fileName: String,
+        bytes: ByteArray,
+        storedFile: File
+    ): String {
+        val sizeLabel = formatByteSize(bytes.size.toLong())
+        if (isDocxFile(mimeType, fileName)) {
+            val docxText = extractDocxText(bytes)
+            if (docxText.isNotEmpty()) return docxText
         }
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8 * 1024)
-        var total = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > MAX_DOCUMENT_BYTES) {
-                throw IllegalArgumentException(OVERSIZE_ERROR_MESSAGE)
-            }
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
-    }
-
-    private fun extractTextOrSummary(category: String, bytes: ByteArray, savedFile: File?): String {
         return when (category) {
             CATEGORY_TEXT -> {
-                String(bytes, StandardCharsets.UTF_8)
+                bytes.toString(Charsets.UTF_8)
                     .replace("\u0000", "")
                     .trim()
                     .take(MAX_EXTRACTED_TEXT_CHARS)
             }
-            CATEGORY_PDF -> extractPdfSummary(savedFile)
-            CATEGORY_IMAGE -> extractImageSummary(bytes)
-            CATEGORY_AUDIO, CATEGORY_VIDEO -> extractMediaSummary(category, savedFile)
-            else -> ""
+            CATEGORY_IMAGE -> {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                val dims = if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    "${opts.outWidth}×${opts.outHeight} px, "
+                } else {
+                    ""
+                }
+                "Image ($mimeType, $dims$sizeLabel)"
+            }
+            CATEGORY_PDF -> {
+                val pages = runCatching {
+                    ParcelFileDescriptor.open(storedFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                    }
+                }.getOrNull()
+                val pageInfo = pages?.let { "$it page${if (it == 1) "" else "s"}, " }.orEmpty()
+                "PDF document ($pageInfo$sizeLabel)"
+            }
+            CATEGORY_AUDIO, CATEGORY_VIDEO -> {
+                val meta = extractMediaMetadata(storedFile)
+                val kind = if (category == CATEGORY_AUDIO) "Audio" else "Video"
+                val extra = if (meta.isNotEmpty()) "$meta, " else ""
+                "$kind ($mimeType, $extra$sizeLabel)"
+            }
+            else -> {
+                if (looksLikeUtf8Text(bytes)) {
+                    bytes.toString(Charsets.UTF_8)
+                        .replace("\u0000", "")
+                        .trim()
+                        .take(MAX_EXTRACTED_TEXT_CHARS)
+                } else {
+                    "File ($mimeType, $sizeLabel)"
+                }
+            }
         }
     }
 
-    private fun extractPdfSummary(savedFile: File?): String {
-        if (savedFile == null || !savedFile.isFile) return ""
-        return runCatching {
-            ParcelFileDescriptor.open(savedFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    val pages = renderer.pageCount
-                    if (pages <= 0) return@use "PDF document (0 pages)."
-                    val firstSize = renderer.openPage(0).use { p -> "${p.width}x${p.height} pt" }
-                    "PDF document: $pages page${if (pages == 1) "" else "s"} (first page $firstSize)."
-                }
-            }
-        }.getOrDefault("")
-    }
-
-    private fun extractImageSummary(bytes: ByteArray): String {
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                "Image dimensions: ${bounds.outWidth}x${bounds.outHeight} px."
-            } else {
-                ""
-            }
-        }.getOrDefault("")
-    }
-
-    private fun extractMediaSummary(category: String, savedFile: File?): String {
-        if (savedFile == null || !savedFile.isFile) return ""
+    private fun extractMediaMetadata(file: File): String {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(savedFile.absolutePath)
-            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-            val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim().orEmpty()
-            val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim().orEmpty()
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-
-            val parts = mutableListOf<String>()
-            if (durationMs != null && durationMs > 0L) {
-                val secs = durationMs / 1000L
-                parts += String.format(Locale.US, "Duration %d:%02d", secs / 60L, secs % 60L)
-            }
-            if (width != null && height != null && width > 0 && height > 0) {
-                parts += "${width}x${height} px"
-            }
-            if (title.isNotEmpty()) parts += "Title: $title"
-            if (artist.isNotEmpty()) parts += "Artist: $artist"
-            if (parts.isEmpty()) "" else "$category metadata: ${parts.joinToString(" | ")}"
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+            val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            buildList {
+                durationMs?.takeIf { it > 0 }?.let { add(formatDuration(it)) }
+                title?.let { add(it.take(60)) }
+            }.joinToString(" • ")
         } catch (_: Exception) {
             ""
         } finally {
@@ -290,11 +669,28 @@ class DocumentStorageManager(private val context: Context) {
         }
     }
 
+    private fun resolveSafeFile(storageFileName: String): File {
+        val clean = storageFileName.trim()
+        require(SAFE_STORAGE_NAME_REGEX.matches(clean)) { "Unsafe document storage name." }
+        return File(documentsDir, clean)
+    }
+
     companion object {
-        const val DOCUMENTS_SUBDIR = "documents"
-        const val MAX_DOCUMENT_BYTES: Long = 5L * 1024L * 1024L // 5 MB hard cap
-        const val OVERSIZE_ERROR_MESSAGE = "Document exceeds maximum allowed size (5 MB)."
-        private const val MAX_EXTRACTED_TEXT_CHARS = 12_000
+        const val DOCUMENTS_DIR_NAME = "documents"
+        const val MAX_DOCUMENT_BYTES = 5 * 1024 * 1024 // 5 MiB per file in local Vault
+        const val MAX_MEDIA_INPUT_BYTES = 15 * 1024 * 1024 // 15 MiB for direct chat/Discord processing
+        const val MAX_INLINE_AUDIO_BYTES = 8 * 1024 * 1024 // 8 MiB max inline base64 audio
+        const val MAX_INLINE_FILE_BYTES = 4 * 1024 * 1024 // 4 MiB max raw inline file fallback
+        const val MAX_EXTRACTED_TEXT_CHARS = 32_000
+        const val MAX_CHAT_TEXT_CHARS = 12_000
+        private const val CHUNK_SIZE = 8 * 1024
+        private const val MAX_CHAT_IMAGE_PX = 1024
+        private const val MAX_VIDEO_FRAME_PX = 768
+        private const val MAX_PDF_RENDER_PAGES = 4
+        private const val MAX_VIDEO_KEYFRAMES = 4
+        private const val MAX_DOCX_XML_BYTES = 2 * 1024 * 1024
+        const val OVERSIZE_MESSAGE = "Document exceeds the 5 MB limit per file."
+        const val MEDIA_OVERSIZE_MESSAGE = "Attachment exceeds the 15 MB processing limit."
 
         const val CATEGORY_TEXT = "TEXT"
         const val CATEGORY_PDF = "PDF"
@@ -303,93 +699,197 @@ class DocumentStorageManager(private val context: Context) {
         const val CATEGORY_VIDEO = "VIDEO"
         const val CATEGORY_FILE = "FILE"
 
-        private val TEXT_EXTENSIONS = setOf(
-            "txt", "md", "markdown", "json", "csv", "tsv", "xml", "yaml", "yml",
-            "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "html", "htm",
-            "css", "sh", "sql", "ini", "toml", "properties", "log", "gradle"
-        )
-
-        fun sanitizeDisplayName(raw: String): String {
-            val base = raw.substringAfterLast('/').substringAfterLast('\\')
-            val cleaned = base
-                .replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .trimStart('.')
-                .take(120)
-            return cleaned.ifEmpty { "document" }
-        }
+        private const val DOCX_MIME =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        private val SAFE_STORAGE_NAME_REGEX = Regex("^[A-Za-z0-9._-]{1,96}$")
 
         fun safeStorageFileName(id: String): String {
-            val safeId = id.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "").take(64)
-            return "doc_${safeId.ifEmpty { "item" }}.bin"
+            val cleaned = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifEmpty { "doc" }
+            return "$cleaned.bin"
         }
 
-        fun inferMimeFromFileName(fileName: String): String {
+        fun sanitizeDisplayName(raw: String): String =
+            raw.trim()
+                .replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), "_")
+                .trim('.', ' ')
+                .take(120)
+                .ifEmpty { "document" }
+
+        fun isDocxFile(mimeType: String, fileName: String): Boolean {
+            val mime = mimeType.trim().lowercase(Locale.US)
             val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
-            return when (ext) {
-                "txt", "log", "properties", "ini", "toml" -> "text/plain"
-                "md", "markdown" -> "text/markdown"
-                "json" -> "application/json"
-                "csv" -> "text/csv"
-                "xml" -> "application/xml"
-                "yaml", "yml" -> "application/x-yaml"
-                "html", "htm" -> "text/html"
-                "css" -> "text/css"
-                "js" -> "text/javascript"
-                "kt", "kts", "java", "py", "ts", "sh", "sql", "gradle" -> "text/plain"
-                "pdf" -> "application/pdf"
-                "jpg", "jpeg" -> "image/jpeg"
-                "png" -> "image/png"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                "heic", "heif" -> "image/heic"
-                "mp3" -> "audio/mpeg"
-                "wav" -> "audio/wav"
-                "m4a" -> "audio/mp4"
-                "ogg" -> "audio/ogg"
-                "flac" -> "audio/flac"
-                "aac" -> "audio/aac"
-                "mp4" -> "video/mp4"
-                "mkv" -> "video/x-matroska"
-                "webm" -> "video/webm"
-                "mov" -> "video/quicktime"
-                else -> "application/octet-stream"
-            }
+            return mime == DOCX_MIME || ext == "docx"
         }
 
         fun classifyCategory(mimeType: String, fileName: String): String {
-            val effectiveMime = mimeType.trim().lowercase(Locale.US).let { raw ->
-                if (raw.isEmpty() || raw == "application/octet-stream") {
-                    inferMimeFromFileName(fileName).lowercase(Locale.US)
-                } else {
-                    raw
-                }
-            }
+            val mime = mimeType.trim().lowercase(Locale.US)
             val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
             return when {
-                effectiveMime == "application/pdf" || ext == "pdf" -> CATEGORY_PDF
-                effectiveMime.startsWith("image/") -> CATEGORY_IMAGE
-                effectiveMime.startsWith("audio/") -> CATEGORY_AUDIO
-                effectiveMime.startsWith("video/") -> CATEGORY_VIDEO
-                effectiveMime.startsWith("text/") ||
-                    effectiveMime == "application/json" ||
-                    effectiveMime == "application/xml" ||
-                    effectiveMime == "application/x-yaml" ||
-                    effectiveMime == "application/yaml" ||
-                    effectiveMime == "application/javascript" ||
-                    ext in TEXT_EXTENSIONS -> CATEGORY_TEXT
+                mime == "application/pdf" || ext == "pdf" -> CATEGORY_PDF
+                mime.startsWith("image/") ||
+                    ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif") -> CATEGORY_IMAGE
+                mime.startsWith("audio/") ||
+                    ext in setOf("mp3", "wav", "m4a", "ogg", "opus", "flac", "aac", "amr", "3ga", "weba", "wma") -> CATEGORY_AUDIO
+                mime.startsWith("video/") ||
+                    ext in setOf("mp4", "webm", "mkv", "mov", "3gp", "m4v", "avi") -> CATEGORY_VIDEO
+                isDocxFile(mime, fileName) -> CATEGORY_TEXT
+                mime.startsWith("text/") ||
+                    mime in setOf("application/json", "application/xml", "application/javascript") ||
+                    ext in setOf(
+                        "txt", "md", "markdown", "json", "csv", "tsv", "xml", "yaml", "yml",
+                        "kt", "java", "py", "js", "ts", "tsx", "jsx", "html", "htm", "css",
+                        "log", "ini", "toml", "sh", "sql", "c", "cpp", "h", "rs", "go", "rb",
+                        "php", "srt", "vtt", "properties", "gradle", "cfg", "conf"
+                    ) -> CATEGORY_TEXT
                 else -> CATEGORY_FILE
             }
         }
 
-        fun formatByteSize(bytes: Long): String {
-            val safe = bytes.coerceAtLeast(0L)
-            return when {
-                safe < 1024L -> "$safe B"
-                safe < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024.0)
-                else -> String.format(Locale.US, "%.2f MB", safe / (1024.0 * 1024.0))
+        fun inferMimeFromFileName(fileName: String): String {
+            return when (fileName.substringAfterLast('.', "").lowercase(Locale.US)) {
+                "txt", "log", "cfg", "conf", "ini", "properties" -> "text/plain"
+                "md", "markdown" -> "text/markdown"
+                "json" -> "application/json"
+                "csv" -> "text/csv"
+                "xml" -> "application/xml"
+                "html", "htm" -> "text/html"
+                "pdf" -> "application/pdf"
+                "docx" -> DOCX_MIME
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "bmp" -> "image/bmp"
+                "heic" -> "image/heic"
+                "heif" -> "image/heif"
+                "mp3" -> "audio/mpeg"
+                "wav" -> "audio/wav"
+                "m4a" -> "audio/mp4"
+                "ogg", "opus" -> "audio/ogg"
+                "flac" -> "audio/flac"
+                "aac" -> "audio/aac"
+                "weba" -> "audio/webm"
+                "mp4", "m4v" -> "video/mp4"
+                "webm" -> "video/webm"
+                "mov" -> "video/quicktime"
+                "mkv" -> "video/x-matroska"
+                else -> "application/octet-stream"
             }
+        }
+
+        fun inferAudioFormat(mimeType: String, fileName: String): String {
+            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+            if (ext in setOf("mp3", "wav", "ogg", "m4a", "flac", "aac", "webm", "opus")) {
+                return if (ext == "opus") "ogg" else ext
+            }
+            val mime = mimeType.trim().lowercase(Locale.US)
+            return when {
+                "wav" in mime -> "wav"
+                "ogg" in mime || "opus" in mime -> "ogg"
+                "mp4" in mime || "m4a" in mime -> "m4a"
+                "flac" in mime -> "flac"
+                "aac" in mime -> "aac"
+                "webm" in mime -> "webm"
+                else -> "mp3"
+            }
+        }
+
+        fun extractDocxText(bytes: ByteArray): String {
+            return runCatching {
+                ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (entry.name.equals("word/document.xml", ignoreCase = true)) {
+                            val xmlBytes = readBytesBounded(zis, MAX_DOCX_XML_BYTES)
+                            val xml = xmlBytes.toString(Charsets.UTF_8)
+                            return@runCatching xml
+                                .replace(Regex("</w:p>"), "\n")
+                                .replace(Regex("<w:tab[^>]*/>"), "\t")
+                                .replace(Regex("<w:br[^>]*/>"), "\n")
+                                .replace(Regex("<[^>]+>"), "")
+                                .replace("&amp;", "&")
+                                .replace("&lt;", "<")
+                                .replace("&gt;", ">")
+                                .replace("&quot;", "\"")
+                                .replace("&apos;", "'")
+                                .replace(Regex("[ \\t]+\\n"), "\n")
+                                .replace(Regex("\\n{3,}"), "\n\n")
+                                .trim()
+                                .take(MAX_EXTRACTED_TEXT_CHARS)
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                    ""
+                }
+            }.getOrDefault("")
+        }
+
+        fun looksLikeUtf8Text(bytes: ByteArray): Boolean {
+            if (bytes.isEmpty()) return false
+            val sampleLen = minOf(bytes.size, 2048)
+            var controlBytes = 0
+            for (i in 0 until sampleLen) {
+                val b = bytes[i].toInt() and 0xFF
+                if (b == 0) return false
+                if (b < 0x09 || (b in 0x0E..0x1F)) {
+                    controlBytes++
+                }
+            }
+            return controlBytes * 20 < sampleLen
+        }
+
+        fun readBytesBounded(
+            stream: InputStream,
+            maxBytes: Int = MAX_DOCUMENT_BYTES,
+            oversizeMessage: String = OVERSIZE_MESSAGE
+        ): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(CHUNK_SIZE)
+            var total = 0L
+            while (true) {
+                val remainingPlusOne = (maxBytes.toLong() - total) + 1L
+                val toRead = minOf(buf.size.toLong(), remainingPlusOne).toInt()
+                val read = stream.read(buf, 0, toRead)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes.toLong()) {
+                    throw IOException(oversizeMessage)
+                }
+                out.write(buf, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        fun formatByteSize(bytes: Long): String {
+            if (bytes < 1024L) return "$bytes B"
+            val kb = bytes / 1024.0
+            if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+            return String.format(Locale.US, "%.2f MB", kb / 1024.0)
+        }
+
+        fun formatDuration(durationMs: Long): String {
+            val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+            val mins = totalSec / 60L
+            val secs = totalSec % 60L
+            return String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+
+        private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+            var inSample = 1
+            while (width / (inSample * 2) >= maxDim || height / (inSample * 2) >= maxDim) {
+                inSample *= 2
+            }
+            return inSample
+        }
+
+        private fun scaleBitmapIfNeeded(src: Bitmap, maxDim: Int): Bitmap {
+            val longest = maxOf(src.width, src.height)
+            if (longest <= maxDim) return src
+            val ratio = maxDim.toFloat() / longest.toFloat()
+            val targetW = (src.width * ratio).toInt().coerceAtLeast(1)
+            val targetH = (src.height * ratio).toInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(src, targetW, targetH, true)
         }
     }
 }

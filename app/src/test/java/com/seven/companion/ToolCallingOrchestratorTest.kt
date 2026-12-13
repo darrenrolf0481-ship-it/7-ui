@@ -1,5 +1,7 @@
 package com.seven.companion
 
+import com.seven.companion.network.LlmAttachment
+import com.seven.companion.network.LlmAttachmentType
 import com.seven.companion.network.LlmCompletionResponse
 import com.seven.companion.network.LlmGateway
 import com.seven.companion.network.LlmToolCall
@@ -264,5 +266,51 @@ class ToolCallingOrchestratorTest {
         assertEquals("Forced final reply on round 5.", result.finalText)
         assertEquals(listOf(1, 1, 1, 1, 0), observedToolCounts)
         assertEquals(4, result.toolsExecuted.size)
+    }
+
+    @Test
+    fun forwardsMultimodalAttachmentsOnUserMessage() = runTest {
+        val backend = StubBackend()
+        val log = DiagnosticLog()
+        var capturedAttachments: List<LlmAttachment> = emptyList()
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> {
+                capturedAttachments = messages.last { it.role == "user" }.attachments
+                return Result.success(LlmCompletionResponse("Processed audio and image."))
+            }
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val audio = LlmAttachment(
+            type = LlmAttachmentType.AUDIO,
+            fileName = "voice.ogg",
+            mimeType = "audio/ogg",
+            base64Data = "T2dnUw==",
+            audioFormat = "ogg"
+        )
+        val image = LlmAttachment(
+            type = LlmAttachmentType.IMAGE,
+            fileName = "slide.jpg",
+            mimeType = "image/jpeg",
+            base64Data = "/9j/4AAQ"
+        )
+        val outcome = orchestrator.runConversationTurn(
+            settings = AppSettingsSnapshot(),
+            apiKey = "test-key",
+            historyMessages = emptyList(),
+            userMessage = "Analyze these",
+            attachments = listOf(audio, image)
+        ).getOrThrow()
+
+        assertEquals("Processed audio and image.", outcome.finalText)
+        assertEquals(2, capturedAttachments.size)
+        assertEquals(LlmAttachmentType.AUDIO, capturedAttachments[0].type)
+        assertEquals("ogg", capturedAttachments[0].audioFormat)
+        assertEquals(LlmAttachmentType.IMAGE, capturedAttachments[1].type)
     }
 }

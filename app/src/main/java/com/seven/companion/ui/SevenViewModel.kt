@@ -15,6 +15,7 @@ import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.DreamLogEntity
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryEntity
+import com.seven.companion.data.PreparedMediaPayload
 import com.seven.companion.discord.DiscordBridgeService
 import com.seven.companion.network.LlmTurnMessage
 import com.seven.companion.security.AppSettingsSnapshot
@@ -84,6 +85,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     private val _pendingSnapshot = MutableStateFlow<InMemoryCameraSnapshot?>(null)
     val pendingSnapshot: StateFlow<InMemoryCameraSnapshot?> = _pendingSnapshot.asStateFlow()
+
+    private val _pendingAttachments = MutableStateFlow<List<PreparedMediaPayload>>(emptyList())
+    val pendingAttachments: StateFlow<List<PreparedMediaPayload>> = _pendingAttachments.asStateFlow()
 
     private val _backupBanner = MutableStateFlow<String?>(null)
     val backupBanner: StateFlow<String?> = _backupBanner.asStateFlow()
@@ -181,6 +185,36 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         _pendingSnapshot.value = null
     }
 
+    fun attachUriToChat(uri: Uri) {
+        viewModelScope.launch {
+            if (_pendingAttachments.value.size >= MAX_PENDING_ATTACHMENTS) {
+                _chatStatusMessage.value = "You can attach up to $MAX_PENDING_ATTACHMENTS files per message."
+                return@launch
+            }
+            _chatStatusMessage.value = "Processing attachment..."
+            app.documentStorageManager.prepareFromSafUri(uri).fold(
+                onSuccess = { payload ->
+                    _pendingAttachments.value = (_pendingAttachments.value + payload).take(MAX_PENDING_ATTACHMENTS)
+                    _chatStatusMessage.value = "Attached ${payload.displayName} (${payload.summaryLabel})."
+                },
+                onFailure = { err ->
+                    _chatStatusMessage.value = err.message ?: "Could not process selected file."
+                }
+            )
+        }
+    }
+
+    fun removePendingAttachment(index: Int) {
+        val current = _pendingAttachments.value
+        if (index in current.indices) {
+            _pendingAttachments.value = current.filterIndexed { i, _ -> i != index }
+        }
+    }
+
+    fun clearPendingAttachments() {
+        _pendingAttachments.value = emptyList()
+    }
+
     /**
      * Strictly user-button-triggered in-memory CameraX capture (never exposed as a model tool).
      */
@@ -229,7 +263,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     fun sendUserMessage(rawText: String): Boolean {
         val text = rawText.trim()
         val snapshot = _pendingSnapshot.value
-        if (text.isEmpty() && snapshot == null) return false
+        val attachments = _pendingAttachments.value
+        if (text.isEmpty() && snapshot == null && attachments.isEmpty()) return false
         if (_isSending.value) return false
 
         val snap = app.settingsManager.state.value
@@ -244,16 +279,41 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         viewModelScope.launch {
             _chatStatusMessage.value = null
             _pendingSnapshot.value = null
+            _pendingAttachments.value = emptyList()
 
-            val promptText = text.ifEmpty { "Describe the attached in-memory snapshot." }
+            val basePrompt = when {
+                text.isNotEmpty() -> text
+                snapshot != null && attachments.isEmpty() -> "Describe the attached in-memory snapshot."
+                else -> "Please analyze the attached file(s)."
+            }
+            val attachmentSummary = attachments.joinToString(", ") {
+                "${it.displayName} (${it.summaryLabel})"
+            }
+            val displayContent = when {
+                attachments.isEmpty() -> basePrompt
+                text.isNotEmpty() -> "$text\n\n[Attached: $attachmentSummary]"
+                else -> "[Attached: $attachmentSummary]"
+            }
+            val contextBlocks = attachments.mapNotNull { it.textContext.takeIf { ctx -> ctx.isNotBlank() } }
+            val llmPrompt = if (contextBlocks.isEmpty()) {
+                basePrompt
+            } else {
+                buildString {
+                    appendLine(basePrompt)
+                    appendLine()
+                    append(contextBlocks.joinToString("\n\n"))
+                }.trim()
+            }
+            val llmAttachments = attachments.flatMap { it.llmAttachments }
+
             val priorMessages = app.repository.getChatSnapshot()
                 .takeLast(24)
                 .map { LlmTurnMessage(role = it.role, content = it.content) }
 
             val userMessageId = app.repository.appendChatMessage(
                 role = "user",
-                content = promptText,
-                hasSnapshotAttachment = snapshot != null
+                content = displayContent,
+                hasSnapshotAttachment = snapshot != null || attachments.isNotEmpty()
             )
 
             try {
@@ -261,8 +321,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     settings = snap,
                     apiKey = apiKey,
                     historyMessages = priorMessages,
-                    userMessage = promptText,
-                    snapshotBase64Jpeg = snapshot?.base64Jpeg
+                    userMessage = llmPrompt,
+                    snapshotBase64Jpeg = snapshot?.base64Jpeg,
+                    attachments = llmAttachments
                 )
 
                 result.fold(
@@ -296,6 +357,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     onFailure = { err ->
                         app.repository.deleteChatMessage(userMessageId)
                         _pendingSnapshot.value = snapshot
+                        _pendingAttachments.value = attachments
                         if (text.isNotEmpty()) {
                             _pendingChatDraft.value = text
                         }
@@ -307,6 +369,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             } catch (err: Exception) {
                 app.repository.deleteChatMessage(userMessageId)
                 _pendingSnapshot.value = snapshot
+                _pendingAttachments.value = attachments
                 if (text.isNotEmpty()) {
                     _pendingChatDraft.value = text
                 }
@@ -455,30 +518,24 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     fun attachDocumentToChat(document: DocumentEntity) {
         viewModelScope.launch {
-            if (document.category == DocumentStorageManager.CATEGORY_IMAGE) {
-                app.documentStorageManager.decodeImageForChat(document).fold(
-                    onSuccess = { snap ->
-                        _pendingSnapshot.value = snap
-                        _pendingChatDraft.value = "Here is my saved image document: ${document.fileName}"
-                        _backupBanner.value = "Attached ${document.fileName} to Chat composer."
-                    },
-                    onFailure = { err ->
-                        _backupBanner.value = err.message ?: "Could not prepare image attachment."
-                    }
-                )
-            } else {
-                val excerpt = buildString {
-                    append("[Document: ${document.fileName} (${document.category}, ${DocumentStorageManager.formatByteSize(document.byteSize)})]")
-                    if (document.notes.isNotBlank()) {
-                        append("\nNotes: ${document.notes}")
-                    }
-                    if (document.extractedText.isNotBlank()) {
-                        append("\n\n${document.extractedText.take(2500)}")
-                    }
-                }
-                _pendingChatDraft.value = excerpt
-                _backupBanner.value = "Added ${document.fileName} excerpt to Chat composer."
+            if (_pendingAttachments.value.size >= MAX_PENDING_ATTACHMENTS) {
+                _backupBanner.value = "Chat composer already has $MAX_PENDING_ATTACHMENTS attached files."
+                _chatStatusMessage.value = "Chat composer already has $MAX_PENDING_ATTACHMENTS attached files."
+                return@launch
             }
+            _chatStatusMessage.value = "Preparing ${document.fileName}..."
+            app.documentStorageManager.prepareDocumentForLlm(document).fold(
+                onSuccess = { payload ->
+                    _pendingAttachments.value = (_pendingAttachments.value + payload).take(MAX_PENDING_ATTACHMENTS)
+                    _backupBanner.value = "Attached ${payload.displayName} (${payload.summaryLabel}) to Chat."
+                    _chatStatusMessage.value = "Attached ${payload.displayName} (${payload.summaryLabel})."
+                },
+                onFailure = { err ->
+                    val reason = err.message ?: "Could not prepare document attachment."
+                    _backupBanner.value = reason
+                    _chatStatusMessage.value = reason
+                }
+            )
         }
     }
 
@@ -679,5 +736,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     class Factory(private val app: SevenApplication) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SevenViewModel(app) as T
+    }
+
+    companion object {
+        const val MAX_PENDING_ATTACHMENTS = 4
     }
 }

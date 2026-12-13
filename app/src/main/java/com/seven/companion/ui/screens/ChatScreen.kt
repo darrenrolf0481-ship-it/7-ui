@@ -1,5 +1,8 @@
 package com.seven.companion.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -27,14 +30,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -61,10 +69,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.data.ChatMessageEntity
+import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.MemoryEntity
+import com.seven.companion.data.PreparedMediaPayload
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.avatar.AvatarCustomizerDialog
 import com.seven.companion.ui.avatar.ChatAvatarCanvas
@@ -101,7 +112,13 @@ fun ChatScreen(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val statusMessage by viewModel.chatStatusMessage.collectAsStateWithLifecycle()
     val pendingSnapshot by viewModel.pendingSnapshot.collectAsStateWithLifecycle()
+    val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
     val pendingDraft by viewModel.pendingChatDraft.collectAsStateWithLifecycle()
+    val attachMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.attachUriToChat(uri)
+    }
     val discordRunning by viewModel.discordBridgeRunning.collectAsStateWithLifecycle()
     val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
 
@@ -519,6 +536,23 @@ fun ChatScreen(
             }
         }
 
+        // Pending media & document attachments
+        if (pendingAttachments.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                pendingAttachments.forEachIndexed { index, att ->
+                    PendingAttachmentRow(
+                        attachment = att,
+                        onRemove = { viewModel.removePendingAttachment(index) }
+                    )
+                }
+            }
+        }
+
         // Composer bar (soft pill-curved wing style)
         Surface(
             color = colors.surface.copy(alpha = 0.95f),
@@ -529,9 +563,9 @@ fun ChatScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 IconButton(
                     onClick = onOpenCamera,
@@ -542,6 +576,18 @@ fun ChatScreen(
                         imageVector = Icons.Default.CameraAlt,
                         contentDescription = "Open CameraX snapshot preview",
                         tint = if (settings.sensorCameraSnapshotEnabled) pigeon.iridescentTeal else colors.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = { attachMediaLauncher.launch(arrayOf("*/*")) },
+                    enabled = !isSending,
+                    modifier = Modifier.testTag("chat_attach_media_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AttachFile,
+                        contentDescription = "Attach audio, image, video, or document",
+                        tint = if (pendingAttachments.isNotEmpty()) pigeon.roostGold else pigeon.iridescentPlum
                     )
                 }
 
@@ -569,6 +615,9 @@ fun ChatScreen(
                         .testTag("chat_input_field")
                 )
 
+                val canSend = !isSending &&
+                    (inputText.isNotBlank() || pendingSnapshot != null || pendingAttachments.isNotEmpty())
+
                 IconButton(
                     onClick = {
                         val toSend = inputText
@@ -576,12 +625,12 @@ fun ChatScreen(
                             inputText = ""
                         }
                     },
-                    enabled = !isSending && (inputText.isNotBlank() || pendingSnapshot != null),
+                    enabled = canSend,
                     modifier = Modifier
                         .size(48.dp)
                         .background(
                             brush = Brush.linearGradient(
-                                colors = if (!isSending && (inputText.isNotBlank() || pendingSnapshot != null)) {
+                                colors = if (canSend) {
                                     listOf(
                                         pigeon.iridescentTeal.copy(alpha = 0.24f),
                                         pigeon.iridescentPlum.copy(alpha = 0.24f),
@@ -716,6 +765,51 @@ fun ChatScreen(
 }
 
 @Composable
+private fun PendingAttachmentRow(
+    attachment: PreparedMediaPayload,
+    onRemove: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val pigeon = LocalSevenColors.current
+    val icon = when (attachment.category) {
+        DocumentStorageManager.CATEGORY_IMAGE -> Icons.Default.Image
+        DocumentStorageManager.CATEGORY_AUDIO -> Icons.Default.AudioFile
+        DocumentStorageManager.CATEGORY_VIDEO -> Icons.Default.VideoFile
+        else -> Icons.Default.Description
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant, RoundedCornerShape(8.dp))
+            .border(1.dp, pigeon.iridescentPlum.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = pigeon.iridescentPlum, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = attachment.displayName,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = attachment.summaryLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = pigeon.iridescentTeal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onRemove, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Default.Close, contentDescription = "Remove attachment", tint = colors.error)
+        }
+    }
+}
+
+@Composable
 private fun ChatBubble(
     message: ChatMessageEntity,
     ttsEnabled: Boolean,
@@ -802,7 +896,7 @@ private fun ChatBubble(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (message.hasSnapshotAttachment) {
                         Text(
-                            text = "[SNAPSHOT] ",
+                            text = "[MEDIA] ",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.tertiary
                         )

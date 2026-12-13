@@ -27,10 +27,25 @@ data class LlmToolCall(
     val argumentsJson: String
 )
 
+enum class LlmAttachmentType {
+    IMAGE,
+    AUDIO,
+    FILE
+}
+
+data class LlmAttachment(
+    val type: LlmAttachmentType,
+    val fileName: String,
+    val mimeType: String,
+    val base64Data: String,
+    val audioFormat: String? = null
+)
+
 data class LlmTurnMessage(
     val role: String, // "system" | "user" | "assistant" | "tool"
     val content: String? = null,
     val imageBase64Jpeg: String? = null,
+    val attachments: List<LlmAttachment> = emptyList(),
     val toolCallId: String? = null,
     val toolCalls: List<LlmToolCall> = emptyList()
 )
@@ -78,15 +93,50 @@ class OpenAiCompatibleLlmClient(
         val serializedMessages = messages.map { msg ->
             buildMap<String, Any?> {
                 put("role", msg.role)
-                if (msg.imageBase64Jpeg != null && msg.role == "user") {
+                val hasMultimodal = msg.role == "user" &&
+                    (msg.imageBase64Jpeg != null || msg.attachments.isNotEmpty())
+                if (hasMultimodal) {
                     val parts = mutableListOf<Map<String, Any?>>()
                     if (!msg.content.isNullOrBlank()) {
                         parts += mapOf("type" to "text", "text" to msg.content)
                     }
-                    parts += mapOf(
-                        "type" to "image_url",
-                        "image_url" to mapOf("url" to "data:image/jpeg;base64,${msg.imageBase64Jpeg}")
-                    )
+                    if (msg.imageBase64Jpeg != null) {
+                        parts += mapOf(
+                            "type" to "image_url",
+                            "image_url" to mapOf("url" to "data:image/jpeg;base64,${msg.imageBase64Jpeg}")
+                        )
+                    }
+                    msg.attachments.forEach { attachment ->
+                        when (attachment.type) {
+                            LlmAttachmentType.IMAGE -> {
+                                val mime = attachment.mimeType.ifBlank { "image/jpeg" }
+                                parts += mapOf(
+                                    "type" to "image_url",
+                                    "image_url" to mapOf("url" to "data:$mime;base64,${attachment.base64Data}")
+                                )
+                            }
+                            LlmAttachmentType.AUDIO -> {
+                                val format = attachment.audioFormat?.takeIf { it.isNotBlank() } ?: "mp3"
+                                parts += mapOf(
+                                    "type" to "input_audio",
+                                    "input_audio" to mapOf(
+                                        "data" to attachment.base64Data,
+                                        "format" to format
+                                    )
+                                )
+                            }
+                            LlmAttachmentType.FILE -> {
+                                val mime = attachment.mimeType.ifBlank { "application/octet-stream" }
+                                parts += mapOf(
+                                    "type" to "file",
+                                    "file" to mapOf(
+                                        "filename" to attachment.fileName.ifBlank { "document" },
+                                        "file_data" to "data:$mime;base64,${attachment.base64Data}"
+                                    )
+                                )
+                            }
+                        }
+                    }
                     put("content", parts)
                 } else if (msg.content != null) {
                     put("content", msg.content)
@@ -148,13 +198,21 @@ class OpenAiCompatibleLlmClient(
                 requestLogged = true
                 if (!response.isSuccessful) {
                     diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, false)
-                    val retryToolOrVision = response.code == 400 &&
-                        (tools.isNotEmpty() || messages.any { !it.imageBase64Jpeg.isNullOrBlank() })
+                    val hasMedia = messages.any {
+                        !it.imageBase64Jpeg.isNullOrBlank() || it.attachments.isNotEmpty()
+                    }
+                    val retryToolOrMedia = (response.code == 400 || response.code == 415 || response.code == 422) &&
+                        (tools.isNotEmpty() || hasMedia)
+                    val hint = if (hasMedia && (response.code == 400 || response.code == 415 || response.code == 422)) {
+                        " (selected model may not support this media/attachment format)"
+                    } else {
+                        ""
+                    }
                     return@withContext Result.failure(
                         LlmHttpException(
                             statusCode = response.code,
-                            message = "LLM endpoint returned HTTP ${response.code}.",
-                            forceRetryable = retryToolOrVision
+                            message = "LLM endpoint returned HTTP ${response.code}$hint.",
+                            forceRetryable = retryToolOrMedia
                         )
                     )
                 }

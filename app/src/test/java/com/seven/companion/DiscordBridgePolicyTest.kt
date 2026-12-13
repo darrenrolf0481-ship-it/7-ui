@@ -1,9 +1,12 @@
 package com.seven.companion
 
+import com.seven.companion.discord.DiscordAttachment
 import com.seven.companion.discord.DiscordBridgePolicy
+import com.seven.companion.discord.DiscordGatewayClient
 import com.seven.companion.discord.DiscordInboundMessage
 import com.seven.companion.discord.DiscordPolicyDecision
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -86,5 +89,54 @@ class DiscordBridgePolicyTest {
         val chunks = DiscordBridgePolicy.sanitizeAndChunkReply(longText)
         assertTrue(chunks.size >= 2)
         assertTrue(chunks.all { it.length <= DiscordBridgePolicy.MAX_DISCORD_CHUNK_LEN })
+    }
+
+    @Test
+    fun allowsAttachmentOnlyMessagesAndValidatesDiscordCdnUrls() {
+        val policy = newPolicy()
+        val voiceAttachment = DiscordAttachment(
+            url = "https://cdn.discordapp.com/attachments/1/2/voice-message.ogg",
+            filename = "voice-message.ogg",
+            contentType = "audio/ogg",
+            size = 24_000L
+        )
+
+        // Blank text + no attachments is ignored
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("200000000000000000", "999", true, "   "))
+                is DiscordPolicyDecision.Ignore
+        )
+        // Blank text + attachment is allowed for Owner
+        assertEquals(
+            DiscordPolicyDecision.AllowOwner,
+            policy.evaluateInbound(
+                DiscordInboundMessage("200000000000000000", "999", true, "", listOf(voiceAttachment))
+            )
+        )
+
+        assertTrue(DiscordBridgePolicy.isTrustedAttachmentUrl("https://cdn.discordapp.com/attachments/a/b/c.png"))
+        assertTrue(DiscordBridgePolicy.isTrustedAttachmentUrl("https://media.discordapp.net/attachments/a/b/c.pdf"))
+        assertFalse(DiscordBridgePolicy.isTrustedAttachmentUrl("http://cdn.discordapp.com/attachments/a/b/c.png"))
+        assertFalse(DiscordBridgePolicy.isTrustedAttachmentUrl("https://evil.example.com/payload.png"))
+
+        val parsed = DiscordGatewayClient.parseAttachments(
+            listOf(
+                mapOf(
+                    "url" to "https://cdn.discordapp.com/attachments/1/2/photo.jpg",
+                    "filename" to "photo.jpg",
+                    "content_type" to "image/jpeg",
+                    "size" to 4200
+                ),
+                mapOf(
+                    "url" to "https://untrusted.example.com/bad.jpg",
+                    "filename" to "bad.jpg",
+                    "content_type" to "image/jpeg",
+                    "size" to 100
+                )
+            )
+        )
+        assertEquals(1, parsed.size)
+        assertEquals("photo.jpg", parsed.first().filename)
+        assertEquals("image/jpeg", parsed.first().contentType)
     }
 }

@@ -125,6 +125,7 @@ private fun MemoryVaultStateFoot(
 fun MemoryVaultScreen(
     viewModel: SevenViewModel,
     onOpenVisualization: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allMemories by viewModel.memories.collectAsStateWithLifecycle()
@@ -410,7 +411,10 @@ fun MemoryVaultScreen(
                         items(filteredDocuments, key = { it.id }) { doc ->
                             SevenDocumentCard(
                                 document = doc,
-                                onAttachToChat = { viewModel.attachDocumentToChat(doc) },
+                                onAttachToChat = {
+                                    viewModel.attachDocumentToChat(doc)
+                                    onOpenChat()
+                                },
                                 onEdit = { editingDocument = doc },
                                 onDelete = { deletingDocument = doc }
                             )

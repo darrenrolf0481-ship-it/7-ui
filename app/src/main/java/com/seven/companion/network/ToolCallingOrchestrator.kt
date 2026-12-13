@@ -288,6 +288,11 @@ class ToolCallingOrchestrator(
                 appendLine("\n[Memory Vault Context]")
                 appendLine(memories)
             }
+            val documents = backend.documentList(null)
+            if (documents.isNotBlank() && !documents.startsWith("No uploaded documents")) {
+                appendLine("\n[Uploaded Documents Vault]")
+                appendLine(documents)
+            }
             if (settings.supermemoryEnabled && settings.hasSupermemoryKey && userMessage.isNotBlank()) {
                 val cloudMemories = backend.recallSupermemoryForContext(userMessage)
                 if (cloudMemories.isNotBlank()) {
@@ -315,7 +320,8 @@ class ToolCallingOrchestrator(
         apiKey: String,
         historyMessages: List<LlmTurnMessage>,
         userMessage: String,
-        snapshotBase64Jpeg: String? = null
+        snapshotBase64Jpeg: String? = null,
+        attachments: List<LlmAttachment> = emptyList()
     ): Result<OrchestratorResult> {
         val systemPrompt = buildSystemPrompt(settings, userMessage)
         val enabledTools = buildEnabledTools(settings)
@@ -326,7 +332,8 @@ class ToolCallingOrchestrator(
         workingMessages += LlmTurnMessage(
             role = "user",
             content = userMessage,
-            imageBase64Jpeg = snapshotBase64Jpeg
+            imageBase64Jpeg = snapshotBase64Jpeg,
+            attachments = attachments
         )
 
         val executedToolNames = mutableListOf<String>()

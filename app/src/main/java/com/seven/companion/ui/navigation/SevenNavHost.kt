@@ -230,7 +230,8 @@ fun SevenNavHost(
         composable<MemoryVaultRoute> {
             MemoryVaultScreen(
                 viewModel = viewModel,
-                onOpenVisualization = openMemoryVisualization
+                onOpenVisualization = openMemoryVisualization,
+                onOpenChat = { navController.navigateToTopLevel(SevenTopLevelDestination.CHAT) }
             )
         }
         composable<JournalRoute> {

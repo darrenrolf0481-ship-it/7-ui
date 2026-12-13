@@ -264,12 +264,14 @@ class DiscordGatewayClient(
         val channelId = d["channel_id"]?.toString().orEmpty()
         val isDm = d["guild_id"] == null
         val content = d["content"]?.toString().orEmpty()
+        val attachments = parseAttachments(d["attachments"])
 
         val inbound = DiscordInboundMessage(
             authorId = authorId,
             channelId = channelId,
             isDm = isDm,
-            content = content
+            content = content,
+            attachments = attachments
         )
 
         when (activePolicy.evaluateInbound(inbound)) {
@@ -316,5 +318,30 @@ class DiscordGatewayClient(
 
     companion object {
         const val GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json"
+        const val MAX_ATTACHMENTS_PER_MESSAGE = 4
+
+        fun parseAttachments(raw: Any?): List<DiscordAttachment> {
+            val items = raw as? List<*> ?: return emptyList()
+            val parsed = mutableListOf<DiscordAttachment>()
+            for (item in items) {
+                if (parsed.size >= MAX_ATTACHMENTS_PER_MESSAGE) break
+                val map = item as? Map<*, *> ?: continue
+                val url = map["url"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: map["proxy_url"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: continue
+                if (!DiscordBridgePolicy.isTrustedAttachmentUrl(url)) continue
+                val filename = map["filename"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "attachment"
+                val contentType = map["content_type"]?.toString()?.trim().orEmpty()
+                val size = (map["size"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                parsed += DiscordAttachment(
+                    url = url,
+                    filename = filename,
+                    contentType = contentType,
+                    size = size
+                )
+            }
+            return parsed
+        }
     }
 }
