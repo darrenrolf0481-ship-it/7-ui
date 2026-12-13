@@ -187,7 +187,8 @@ class ExternalToolClients(
     }
 
     /**
-     * Switch-gated Perplexity Web Search (`https://api.perplexity.ai/chat/completions`).
+     * Switch-gated Perplexity Web Search via Agent API (`https://api.perplexity.ai/v1/responses`).
+     * Automatically maps legacy Sonar names (`sonar`, `sonar-pro`, etc.) to Agent API effort levels.
      */
     suspend fun perplexitySearch(query: String): Result<String> = withContext(Dispatchers.IO) {
         val snap = settings.state.value
@@ -202,31 +203,26 @@ class ExternalToolClients(
         }
 
         try {
-            val payload = mapOf(
-                "model" to snap.perplexityModel.ifBlank { "sonar" },
-                "messages" to listOf(
-                    mapOf("role" to "system", "content" to "Be concise and factual."),
-                    mapOf("role" to "user", "content" to query.take(2000))
-                )
+            val payload = buildPerplexityPayload(
+                query = query.take(2000),
+                modelOrEffort = snap.perplexityModel.ifBlank { "fast" }
             )
             val req = Request.Builder()
-                .url("https://api.perplexity.ai/chat/completions")
+                .url("https://api.perplexity.ai/v1/responses")
                 .header("Authorization", "Bearer $apiKey")
                 .header("Accept", "application/json")
                 .post(mapAdapter.toJson(payload).toRequestBody(jsonMediaType))
                 .build()
 
             httpClient.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     diagnosticLog.record(DiagnosticAction.TOOL_PERPLEXITY, false)
-                    return@withContext Result.failure(IllegalStateException("Perplexity HTTP ${res.code}"))
+                    val detail = extractPerplexityError(body)
+                    val msg = if (detail.isNullOrBlank()) "Perplexity HTTP ${res.code}" else "Perplexity error: $detail"
+                    return@withContext Result.failure(IllegalStateException(msg))
                 }
-                val body = res.body?.string().orEmpty()
-                val parsed = mapAdapter.fromJson(body)
-                val choices = parsed?.get("choices") as? List<*>
-                val first = choices?.firstOrNull() as? Map<*, *>
-                val message = first?.get("message") as? Map<*, *>
-                val content = message?.get("content")?.toString().orEmpty()
+                val content = parsePerplexityResponse(body)
                 diagnosticLog.record(DiagnosticAction.TOOL_PERPLEXITY, true)
                 Result.success(content.ifBlank { "No result returned." })
             }
@@ -234,6 +230,102 @@ class ExternalToolClients(
             diagnosticLog.record(DiagnosticAction.TOOL_PERPLEXITY, false)
             Result.failure(e)
         }
+    }
+
+    private fun buildPerplexityPayload(query: String, modelOrEffort: String): Map<String, Any?> {
+        val cleaned = modelOrEffort.trim()
+        val normalized = cleaned.lowercase()
+        val effort = when {
+            normalized.isEmpty() -> "fast"
+            normalized in setOf("fast", "low", "medium", "high", "xhigh", "ultra") -> normalized
+            normalized in setOf("sonar", "perplexity/sonar", "fast-search") -> "fast"
+            normalized in setOf("sonar-pro", "perplexity/sonar-pro", "sonar-reasoning", "pro-search") -> "low"
+            normalized in setOf("sonar-reasoning-pro", "advanced-deep-search") -> "medium"
+            normalized in setOf("sonar-deep-research", "deep-research") -> "high"
+            normalized.contains("/") -> null
+            else -> "fast"
+        }
+        return buildMap {
+            if (effort != null) put("effort", effort) else put("model", cleaned)
+            put("input", query)
+            put("tools", listOf(mapOf("type" to "web_search"), mapOf("type" to "fetch_url")))
+        }
+    }
+
+    private fun extractPerplexityError(body: String): String? {
+        if (body.isBlank()) return null
+        val parsed = runCatching { mapAdapter.fromJson(body) }.getOrNull() ?: return null
+        val err = parsed["error"]
+        val fromErr = when (err) {
+            is Map<*, *> -> err["message"]?.toString()?.trim()
+            is String -> err.trim()
+            else -> null
+        }
+        return fromErr?.takeIf { it.isNotEmpty() }
+            ?: parsed["detail"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsed["message"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parsePerplexityResponse(body: String): String {
+        if (body.isBlank()) return ""
+        val parsed = runCatching { mapAdapter.fromJson(body) }.getOrNull() ?: return ""
+        val chunks = mutableListOf<String>()
+        val citations = LinkedHashSet<String>()
+
+        val topOutputText = (parsed["output_text"] as? String)?.trim().orEmpty()
+        if (topOutputText.isNotEmpty()) chunks += topOutputText
+
+        (parsed["output"] as? List<*>)?.forEach { itemAny ->
+            val item = itemAny as? Map<*, *> ?: return@forEach
+            val type = item["type"]?.toString()?.lowercase().orEmpty()
+            (item["content"] as? List<*>)?.forEach { partAny ->
+                val part = partAny as? Map<*, *> ?: return@forEach
+                if (topOutputText.isEmpty()) {
+                    val t = (part["text"] as? String)?.trim().orEmpty()
+                    if (t.isNotEmpty()) chunks += t
+                }
+                (part["annotations"] as? List<*>)?.forEach { annAny ->
+                    val ann = annAny as? Map<*, *> ?: return@forEach
+                    (ann["url"] as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { citations += it }
+                    ((ann["url_citation"] as? Map<*, *>)?.get("url") as? String)?.trim()
+                        ?.takeIf { it.isNotEmpty() }?.let { citations += it }
+                }
+            }
+            if (type == "search_results" || item["results"] is List<*>) {
+                (item["results"] as? List<*>)?.forEach { rAny ->
+                    ((rAny as? Map<*, *>)?.get("url") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { citations += it }
+                }
+            }
+            (item["url"] as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { citations += it }
+        }
+
+        (parsed["search_results"] as? List<*>)?.forEach { rAny ->
+            ((rAny as? Map<*, *>)?.get("url") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { citations += it }
+        }
+        (parsed["citations"] as? List<*>)?.forEach { cAny ->
+            (cAny as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { citations += it }
+        }
+
+        if (chunks.isEmpty()) {
+            val choices = parsed["choices"] as? List<*>
+            val first = choices?.firstOrNull() as? Map<*, *>
+            val message = first?.get("message") as? Map<*, *>
+            val legacy = (message?.get("content") as? String)?.trim().orEmpty()
+            if (legacy.isNotEmpty()) chunks += legacy
+        }
+
+        val answer = chunks.joinToString("\n\n").trim()
+        if (answer.isEmpty()) return ""
+        val topCitations = citations.take(6)
+        return buildString {
+            append(answer.take(8000))
+            if (topCitations.isNotEmpty()) {
+                appendLine()
+                appendLine()
+                appendLine("Sources:")
+                topCitations.forEachIndexed { idx, url -> appendLine("[${idx + 1}] $url") }
+            }
+        }.trim()
     }
 
     /**

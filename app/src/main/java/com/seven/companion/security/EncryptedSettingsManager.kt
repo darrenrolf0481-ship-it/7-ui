@@ -120,7 +120,7 @@ data class AppSettingsSnapshot(
         val DEFAULT_LLM_FALLBACK_MODELS: String = ModelFallbackRouter.DEFAULT_FALLBACK_MODELS_TEXT
         const val SUPERMEMORY_API_BASE_URL = "https://api.supermemory.ai"
         const val DEFAULT_SUPERMEMORY_NAMESPACE = "sage-7"
-        const val DEFAULT_PERPLEXITY_MODEL = "sonar"
+        const val DEFAULT_PERPLEXITY_MODEL = "fast"
         const val DEFAULT_PIPER_TTS_ENDPOINT = "http://127.0.0.1:5000"
         const val DEFAULT_PIPER_LENGTH_SCALE = 1.0f
     }

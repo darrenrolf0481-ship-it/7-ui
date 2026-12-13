@@ -679,7 +679,7 @@ fun SettingsScreen(
 
                 ToggleRow(
                     title = "Perplexity Web Search",
-                    subtitle = "Switch-gated HTTPS calls to api.perplexity.ai/chat/completions.",
+                    subtitle = "Switch-gated HTTPS calls to Agent API api.perplexity.ai/v1/responses.",
                     checked = settings.perplexityEnabled,
                     onCheckedChange = { enabled ->
                         viewModel.savePerplexityConfig(enabled, perplexityModel, perplexityKeyInput.takeIf { it.isNotBlank() })
@@ -690,7 +690,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = perplexityModel,
                     onValueChange = { perplexityModel = it },
-                    label = { Text("Perplexity Model (default: sonar)") },
+                    label = { Text("Perplexity Effort or Model (default: fast)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
