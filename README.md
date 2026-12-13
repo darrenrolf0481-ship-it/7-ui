@@ -72,6 +72,31 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
 
 ## Recent Changes
 
+### 2026-12-13 — Persistent SAF Document Uploads (Text, PDF, Image, Audio, Video) + External SAF Backup
+- **Files changed:**
+  - `app/src/main/java/com/seven/companion/security/DiagnosticLog.kt`
+  - `app/src/main/java/com/seven/companion/data/Entities.kt`
+  - `app/src/main/java/com/seven/companion/data/Daos.kt`
+  - `app/src/main/java/com/seven/companion/data/SevenDatabase.kt` (`version = 3`, explicit `MIGRATION_2_3`)
+  - `app/src/main/java/com/seven/companion/data/DocumentStorageManager.kt` *(new)*
+  - `app/src/main/java/com/seven/companion/data/BackupSerializer.kt`
+  - `app/src/main/java/com/seven/companion/data/SevenRepository.kt`
+  - `app/src/main/java/com/seven/companion/data/SafBackupManager.kt`
+  - `app/src/main/java/com/seven/companion/SevenApplication.kt`
+  - `app/src/main/java/com/seven/companion/network/ToolCallingOrchestrator.kt`
+  - `app/src/main/java/com/seven/companion/network/SevenToolExecutionBackend.kt`
+  - `app/src/main/java/com/seven/companion/ui/SevenViewModel.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/MemoryVaultScreen.kt`
+  - `app/src/test/java/com/seven/companion/DocumentBackupTest.kt` *(new)*
+  - `README.md`
+- **What changed:**
+  - Added persistent user-picked document uploads (text, Markdown, PDF, images, audio, video, general files — up to 5 MB each via Android SAF `ACTION_OPEN_DOCUMENT`) stored locally in Room (`documents` table) + app-private `filesDir/documents/`, while keeping **Camera** strictly RAM-only and **Location/sensors** strictly transient.
+  - Included uploaded documents automatically in **SAF Export/Import** (lossless JSON bundle with Base64 payload + real external files mirrored under `Obsidian/Documents/` and `Documents Index.md`) so uninstalling the APK can never lose uploaded documents.
+  - Added a **Memories | Documents** switcher in Vault with upload, notes/tags editing, **Attach to Chat** (attaches downscaled `<= 1024 px` JPEG for images or text excerpt for text/PDF/audio), and delete, plus `document_list` / `document_read` tools gated on `includeMemoryContext`.
+- **Permissions added/removed:** none (uses Android SAF `ACTION_OPEN_DOCUMENT`).
+- **Dependencies added/removed:** none (uses Android SDK `BitmapFactory`, `PdfRenderer`, `MediaMetadataRetriever`, `DocumentFile`).
+- **Security, network, storage, or logging changes:** Explicit non-destructive Room `MIGRATION_2_3`; 5 MB bounded streaming copy; path-validated storage names; closed diagnostic codes (`DOCUMENT_SAVE`, `DOCUMENT_DELETE`, `TOOL_DOCUMENT_LIST`, `TOOL_DOCUMENT_READ`) with zero filenames or file bytes logged.
+
 ### 2026-12-13 — Opt-In Supermemory v5 Cloud Graph (`sage-7`)
 - **Files changed:**
   - `app/src/main/java/com/seven/companion/security/DiagnosticLog.kt`

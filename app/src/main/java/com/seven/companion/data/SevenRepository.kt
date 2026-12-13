@@ -8,17 +8,20 @@ class SevenRepository(
     private val chatDao: ChatDao,
     private val memoryDao: MemoryDao,
     private val journalDao: JournalDao,
-    private val dreamLogDao: DreamLogDao
+    private val dreamLogDao: DreamLogDao,
+    private val documentDao: DocumentDao
 ) {
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
     val journals: Flow<List<JournalEntity>> = journalDao.observeAll()
     val dreamLogs: Flow<List<DreamLogEntity>> = dreamLogDao.observeAll()
+    val documents: Flow<List<DocumentEntity>> = documentDao.observeAll()
 
     val memoryCount: Flow<Int> = memoryDao.observeCount()
     val pinnedMemoryCount: Flow<Int> = memoryDao.observePinnedCount()
     val journalCount: Flow<Int> = journalDao.observeCount()
     val dreamLogCount: Flow<Int> = dreamLogDao.observeCount()
+    val documentCount: Flow<Int> = documentDao.observeCount()
 
     suspend fun appendChatMessage(
         role: String,
@@ -136,6 +139,52 @@ class SevenRepository(
 
     suspend fun deleteDreamLog(id: String) = dreamLogDao.deleteById(id)
 
+    suspend fun saveDocument(document: DocumentEntity): DocumentEntity {
+        documentDao.upsert(document)
+        return document
+    }
+
+    suspend fun updateDocumentMetadata(document: DocumentEntity, notes: String, tags: String): DocumentEntity {
+        val normalizedTags = tags
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(", ")
+        val updated = document.copy(
+            notes = notes.trim(),
+            tags = normalizedTags,
+            updatedAt = System.currentTimeMillis()
+        )
+        documentDao.upsert(updated)
+        return updated
+    }
+
+    suspend fun deleteDocument(id: String) = documentDao.deleteById(id)
+
+    suspend fun getAllDocumentsSnapshot(): List<DocumentEntity> = documentDao.getAllSnapshot()
+
+    suspend fun searchDocuments(query: String, limit: Int = 20): List<DocumentEntity> {
+        val trimmed = query.trim()
+        return if (trimmed.isEmpty()) {
+            documentDao.getAllSnapshot().take(limit)
+        } else {
+            documentDao.search(SqlLike.escape(trimmed), limit)
+        }
+    }
+
+    suspend fun findDocumentByIdOrName(idOrName: String): DocumentEntity? {
+        val needle = idOrName.trim()
+        if (needle.isEmpty()) return null
+        val all = documentDao.getAllSnapshot()
+        return all.firstOrNull {
+            it.id.equals(needle, ignoreCase = true) ||
+                it.id.startsWith(needle, ignoreCase = true) ||
+                it.fileName.equals(needle, ignoreCase = true) ||
+                it.fileName.contains(needle, ignoreCase = true)
+        }
+    }
+
     suspend fun getAllDreamLogsSnapshot(): List<DreamLogEntity> = dreamLogDao.getAllSnapshot()
 
     suspend fun getRecentDreamLogsSnapshot(limit: Int = 7): List<DreamLogEntity> =
@@ -154,6 +203,7 @@ class SevenRepository(
         val memBefore = memoryDao.count()
         val jrnBefore = journalDao.count()
         val drmBefore = dreamLogDao.count()
+        val docBefore = documentDao.count()
 
         val memories = bundle.memories.map {
             MemoryEntity(
@@ -186,9 +236,26 @@ class SevenRepository(
                 updatedAt = it.updatedAt
             )
         }
+        val docs = bundle.documents.map {
+            val resolvedId = it.id.ifBlank { UUID.randomUUID().toString() }
+            DocumentEntity(
+                id = resolvedId,
+                fileName = DocumentStorageManager.sanitizeDisplayName(it.fileName),
+                mimeType = it.mimeType.ifBlank { DocumentStorageManager.inferMimeFromFileName(it.fileName) },
+                category = it.category.ifBlank { DocumentStorageManager.classifyCategory(it.mimeType, it.fileName) },
+                byteSize = it.byteSize.coerceAtLeast(0L),
+                notes = it.notes,
+                tags = it.tags,
+                extractedText = it.extractedText,
+                storageFileName = DocumentStorageManager.safeStorageFileName(resolvedId),
+                createdAt = it.createdAt,
+                updatedAt = it.updatedAt
+            )
+        }
         if (memories.isNotEmpty()) memoryDao.upsertAll(memories)
         if (journals.isNotEmpty()) journalDao.upsertAll(journals)
         if (dreams.isNotEmpty()) dreamLogDao.upsertAll(dreams)
+        if (docs.isNotEmpty()) documentDao.upsertAll(docs)
 
         return ImportReport(
             memoriesBefore = memBefore,
@@ -196,7 +263,9 @@ class SevenRepository(
             journalsBefore = jrnBefore,
             journalsAfter = journalDao.count(),
             dreamLogsBefore = drmBefore,
-            dreamLogsAfter = dreamLogDao.count()
+            dreamLogsAfter = dreamLogDao.count(),
+            documentsBefore = docBefore,
+            documentsAfter = documentDao.count()
         )
     }
 }

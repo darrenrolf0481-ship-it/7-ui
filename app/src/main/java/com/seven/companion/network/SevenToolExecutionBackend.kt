@@ -1,5 +1,6 @@
 package com.seven.companion.network
 
+import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.IsoDates
 import com.seven.companion.data.SevenRepository
 import com.seven.companion.sensors.HapticFeedbackManager
@@ -59,6 +60,32 @@ class SevenToolExecutionBackend(
         }
         val saved = repository.saveMemory(title = title, body = body, tags = tags, pinned = pinned)
         return "Saved memory '${saved.title}' (id=${saved.id.take(8)})."
+    }
+
+    override suspend fun documentList(query: String?): String {
+        val matches = repository.searchDocuments(query.orEmpty(), limit = 15)
+        if (matches.isEmpty()) return "No uploaded documents found."
+        return matches.joinToString("\n") { doc ->
+            val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
+            val notePart = if (doc.notes.isNotBlank()) " — ${doc.notes.take(120)}" else ""
+            "- [${doc.category}] ${doc.fileName} (id=${doc.id.take(8)}, $sizeLabel, ${doc.mimeType})$notePart"
+        }
+    }
+
+    override suspend fun documentRead(idOrName: String): String {
+        val doc = repository.findDocumentByIdOrName(idOrName)
+            ?: return "No uploaded document found matching '$idOrName'."
+        val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
+        return buildString {
+            appendLine("Document: ${doc.fileName}")
+            appendLine("Category: ${doc.category} | MIME: ${doc.mimeType} | Size: $sizeLabel")
+            if (doc.tags.isNotBlank()) appendLine("Tags: ${doc.tags}")
+            if (doc.notes.isNotBlank()) appendLine("Notes: ${doc.notes}")
+            if (doc.extractedText.isNotBlank()) {
+                appendLine()
+                appendLine(doc.extractedText.take(6000))
+            }
+        }.trim()
     }
 
     override suspend fun journalRead(date: String?): String {

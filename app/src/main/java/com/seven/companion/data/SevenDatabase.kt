@@ -8,8 +8,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ChatMessageEntity::class, MemoryEntity::class, JournalEntity::class, DreamLogEntity::class],
-    version = 2,
+    entities = [
+        ChatMessageEntity::class,
+        MemoryEntity::class,
+        JournalEntity::class,
+        DreamLogEntity::class,
+        DocumentEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class SevenDatabase : RoomDatabase() {
@@ -17,6 +23,7 @@ abstract class SevenDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun journalDao(): JournalDao
     abstract fun dreamLogDao(): DreamLogDao
+    abstract fun documentDao(): DocumentDao
 
     companion object {
         private const val DB_NAME = "seven_local_companion.db"
@@ -41,13 +48,36 @@ abstract class SevenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `documents` (
+                        `id` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `byteSize` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `tags` TEXT NOT NULL,
+                        `extractedText` TEXT NOT NULL,
+                        `storageFileName` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): SevenDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 SevenDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

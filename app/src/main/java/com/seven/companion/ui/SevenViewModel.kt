@@ -10,6 +10,8 @@ import com.seven.companion.SevenApplication
 import com.seven.companion.avatar.AvatarConfig
 import com.seven.companion.avatar.AvatarDirectiveParser
 import com.seven.companion.data.ChatMessageEntity
+import com.seven.companion.data.DocumentEntity
+import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.DreamLogEntity
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryEntity
@@ -46,6 +48,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     val dreamLogs: StateFlow<List<DreamLogEntity>> = app.repository.dreamLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val documents: StateFlow<List<DocumentEntity>> = app.repository.documents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val memoryCount: StateFlow<Int> = app.repository.memoryCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -56,6 +61,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val dreamLogCount: StateFlow<Int> = app.repository.dreamLogCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val documentCount: StateFlow<Int> = app.repository.documentCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val settings: StateFlow<AppSettingsSnapshot> = app.settingsManager.state
@@ -409,6 +417,71 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
+    // --- Persistent SAF Document Uploads ---
+
+    fun uploadDocument(uri: Uri) {
+        viewModelScope.launch {
+            _backupBanner.value = "Importing document..."
+            app.documentStorageManager.importFromSafUri(uri).fold(
+                onSuccess = { doc ->
+                    app.repository.saveDocument(doc)
+                    app.diagnosticLog.record(DiagnosticAction.DOCUMENT_SAVE, true)
+                    _backupBanner.value =
+                        "Saved ${doc.fileName} (${doc.category}, ${DocumentStorageManager.formatByteSize(doc.byteSize)}). Included automatically in SAF backups."
+                },
+                onFailure = { err ->
+                    app.diagnosticLog.record(DiagnosticAction.DOCUMENT_SAVE, false)
+                    _backupBanner.value = err.message ?: "Document upload failed."
+                }
+            )
+        }
+    }
+
+    fun updateDocumentMetadata(document: DocumentEntity, notes: String, tags: String) {
+        viewModelScope.launch {
+            app.repository.updateDocumentMetadata(document, notes, tags)
+            app.diagnosticLog.record(DiagnosticAction.DOCUMENT_SAVE, true)
+        }
+    }
+
+    fun deleteDocument(document: DocumentEntity) {
+        viewModelScope.launch {
+            app.repository.deleteDocument(document.id)
+            app.documentStorageManager.deleteFile(document.storageFileName)
+            app.diagnosticLog.record(DiagnosticAction.DOCUMENT_DELETE, true)
+            _backupBanner.value = "Removed ${document.fileName} from local storage."
+        }
+    }
+
+    fun attachDocumentToChat(document: DocumentEntity) {
+        viewModelScope.launch {
+            if (document.category == DocumentStorageManager.CATEGORY_IMAGE) {
+                app.documentStorageManager.decodeImageForChat(document).fold(
+                    onSuccess = { snap ->
+                        _pendingSnapshot.value = snap
+                        _pendingChatDraft.value = "Here is my saved image document: ${document.fileName}"
+                        _backupBanner.value = "Attached ${document.fileName} to Chat composer."
+                    },
+                    onFailure = { err ->
+                        _backupBanner.value = err.message ?: "Could not prepare image attachment."
+                    }
+                )
+            } else {
+                val excerpt = buildString {
+                    append("[Document: ${document.fileName} (${document.category}, ${DocumentStorageManager.formatByteSize(document.byteSize)})]")
+                    if (document.notes.isNotBlank()) {
+                        append("\nNotes: ${document.notes}")
+                    }
+                    if (document.extractedText.isNotBlank()) {
+                        append("\n\n${document.extractedText.take(2500)}")
+                    }
+                }
+                _pendingChatDraft.value = excerpt
+                _backupBanner.value = "Added ${document.fileName} excerpt to Chat composer."
+            }
+        }
+    }
+
     // --- SAF Export / Import ---
 
     fun exportBackup(treeUri: Uri) {
@@ -417,7 +490,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             app.safBackupManager.exportToTree(treeUri).fold(
                 onSuccess = { report ->
                     _backupBanner.value =
-                        "Exported ${report.jsonFileName} + Obsidian files (${report.memoryCount} memories, ${report.journalCount} journals, ${report.dreamLogCount} dream-logs)."
+                        "Exported ${report.jsonFileName} + Obsidian files (${report.memoryCount} memories, ${report.journalCount} journals, ${report.dreamLogCount} dream-logs, ${report.documentCount} documents)."
                 },
                 onFailure = { err ->
                     _backupBanner.value = "Export failed: ${err.message ?: "unknown error"}"
@@ -434,7 +507,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     _backupBanner.value =
                         "Import complete — Memories: ${report.memoriesBefore} -> ${report.memoriesAfter}, " +
                             "Journals: ${report.journalsBefore} -> ${report.journalsAfter}, " +
-                            "Dream-Logs: ${report.dreamLogsBefore} -> ${report.dreamLogsAfter}"
+                            "Dream-Logs: ${report.dreamLogsBefore} -> ${report.dreamLogsAfter}, " +
+                            "Documents: ${report.documentsBefore} -> ${report.documentsAfter}"
                 },
                 onFailure = { err ->
                     _backupBanner.value = err.message ?: "Import failed."

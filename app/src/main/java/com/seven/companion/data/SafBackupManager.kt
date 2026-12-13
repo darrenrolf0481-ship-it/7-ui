@@ -9,18 +9,21 @@ import com.seven.companion.security.DiagnosticLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 
 data class ExportReport(
     val jsonFileName: String,
     val memoryCount: Int,
     val journalCount: Int,
-    val dreamLogCount: Int = 0
+    val dreamLogCount: Int = 0,
+    val documentCount: Int = 0
 )
 
 class SafBackupManager(
     private val context: Context,
     private val repository: SevenRepository,
-    private val diagnosticLog: DiagnosticLog
+    private val diagnosticLog: DiagnosticLog,
+    private val documentStorageManager: DocumentStorageManager? = null
 ) {
 
     suspend fun exportToTree(treeUri: Uri): Result<ExportReport> = withContext(Dispatchers.IO) {
@@ -31,10 +34,15 @@ class SafBackupManager(
             val memories = repository.getAllMemoriesSnapshot()
             val journals = repository.getAllJournalsSnapshot()
             val dreamLogs = repository.getAllDreamLogsSnapshot()
+            val documents = repository.getAllDocumentsSnapshot()
+            val docPayloads = documents.map { doc ->
+                doc to documentStorageManager?.readBytes(doc.storageFileName)
+            }
             val tree = BackupSerializer.buildObsidianExport(
                 memories = memories,
                 journals = journals,
-                dreamLogs = dreamLogs
+                dreamLogs = dreamLogs,
+                documents = docPayloads
             )
 
             // 1. Write lossless timestamped JSON bundle
@@ -56,6 +64,22 @@ class SafBackupManager(
             for ((name, content) in tree.dreamLogMarkdownFiles) {
                 writeTextFileInPlace(dreamsDir, name, "text/markdown", content)
             }
+            if (documents.isNotEmpty()) {
+                val docsDir = getOrCreateDirectory(obsidianDir, "Documents")
+                tree.documentsIndexMarkdown?.let { idx ->
+                    writeTextFileInPlace(docsDir, "Documents Index.md", "text/markdown", idx)
+                }
+                for ((doc, bytes) in docPayloads) {
+                    if (bytes != null) {
+                        writeBinaryFileInPlace(
+                            parent = docsDir,
+                            fileName = BackupSerializer.externalDocumentFilename(doc),
+                            mimeType = doc.mimeType,
+                            bytes = bytes
+                        )
+                    }
+                }
+            }
 
             diagnosticLog.record(DiagnosticAction.BACKUP_EXPORT, true)
             Result.success(
@@ -63,7 +87,8 @@ class SafBackupManager(
                     jsonFileName = tree.jsonFileName,
                     memoryCount = memories.size,
                     journalCount = journals.size,
-                    dreamLogCount = dreamLogs.size
+                    dreamLogCount = dreamLogs.size,
+                    documentCount = documents.size
                 )
             )
         } catch (e: Exception) {
@@ -84,6 +109,15 @@ class SafBackupManager(
             } ?: throw IllegalStateException("Unable to open selected backup file.")
 
             val report = repository.importBundleNonDestructive(bundle)
+            // Restore decoded binary document payloads into app-private filesDir/documents/
+            for (doc in bundle.documents) {
+                val encoded = doc.contentBase64?.takeIf { it.isNotBlank() } ?: continue
+                val decoded = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull() ?: continue
+                if (decoded.size <= DocumentStorageManager.MAX_DOCUMENT_BYTES) {
+                    val safeName = DocumentStorageManager.safeStorageFileName(doc.id)
+                    documentStorageManager?.writeBytes(safeName, decoded)
+                }
+            }
             diagnosticLog.record(DiagnosticAction.BACKUP_IMPORT, true)
             Result.success(report)
         } catch (e: Exception) {
@@ -119,17 +153,24 @@ class SafBackupManager(
         fileName: String,
         mimeType: String,
         content: String
+    ) = writeBinaryFileInPlace(parent, fileName, mimeType, content.toByteArray(StandardCharsets.UTF_8))
+
+    private fun writeBinaryFileInPlace(
+        parent: DocumentFile,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
     ) {
         val existing = parent.findFile(fileName)
         val target = if (existing != null && existing.isFile) {
             existing
         } else {
-            parent.createFile(mimeType, fileName)
+            parent.createFile(mimeType.ifBlank { "application/octet-stream" }, fileName)
                 ?: throw IllegalStateException("Could not create file: $fileName")
         }
         // "wt" truncates in place so updates never leave trailing bytes or duplicate files
         context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
-            out.write(content.toByteArray(StandardCharsets.UTF_8))
+            out.write(bytes)
             out.flush()
         } ?: throw IllegalStateException("Could not write file: $fileName")
     }

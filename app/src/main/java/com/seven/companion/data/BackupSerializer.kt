@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 
 data class BackupMemoryRecord(
     val id: String,
@@ -37,12 +38,28 @@ data class BackupDreamLogRecord(
     val updatedAt: Long
 )
 
+data class BackupDocumentRecord(
+    val id: String,
+    val fileName: String,
+    val mimeType: String,
+    val category: String,
+    val byteSize: Long,
+    val notes: String = "",
+    val tags: String = "",
+    val extractedText: String = "",
+    val storageFileName: String = "",
+    val contentBase64: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
 data class SevenBackupBundle(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val exportedAtIso: String,
     val memories: List<BackupMemoryRecord>,
     val journals: List<BackupJournalRecord>,
-    val dreamLogs: List<BackupDreamLogRecord> = emptyList()
+    val dreamLogs: List<BackupDreamLogRecord> = emptyList(),
+    val documents: List<BackupDocumentRecord> = emptyList()
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -55,7 +72,9 @@ data class ImportReport(
     val journalsBefore: Int,
     val journalsAfter: Int,
     val dreamLogsBefore: Int = 0,
-    val dreamLogsAfter: Int = 0
+    val dreamLogsAfter: Int = 0,
+    val documentsBefore: Int = 0,
+    val documentsAfter: Int = 0
 )
 
 data class ObsidianExportTree(
@@ -64,7 +83,8 @@ data class ObsidianExportTree(
     val journalMarkdownFiles: Map<String, String>, // filename -> markdown
     val memoryIndexMarkdown: String,
     val memoryMarkdownFiles: Map<String, String>, // filename -> markdown
-    val dreamLogMarkdownFiles: Map<String, String> = emptyMap() // filename -> markdown
+    val dreamLogMarkdownFiles: Map<String, String> = emptyMap(), // filename -> markdown
+    val documentsIndexMarkdown: String? = null
 )
 
 object BackupSerializer {
@@ -86,7 +106,8 @@ object BackupSerializer {
         memories: List<MemoryEntity>,
         journals: List<JournalEntity>,
         now: Instant = Instant.now(),
-        dreamLogs: List<DreamLogEntity> = emptyList()
+        dreamLogs: List<DreamLogEntity> = emptyList(),
+        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
     ): SevenBackupBundle = SevenBackupBundle(
         schemaVersion = SevenBackupBundle.CURRENT_SCHEMA_VERSION,
         exportedAtIso = now.toString(),
@@ -119,6 +140,22 @@ object BackupSerializer {
                 phiPeak = it.phiPeak.coerceIn(0f, 1f),
                 createdAt = it.createdAt,
                 updatedAt = it.updatedAt
+            )
+        },
+        documents = documents.map { (doc, bytes) ->
+            BackupDocumentRecord(
+                id = doc.id,
+                fileName = doc.fileName,
+                mimeType = doc.mimeType,
+                category = doc.category,
+                byteSize = doc.byteSize,
+                notes = doc.notes,
+                tags = doc.tags,
+                extractedText = doc.extractedText,
+                storageFileName = doc.storageFileName,
+                contentBase64 = bytes?.let { Base64.getEncoder().encodeToString(it) },
+                createdAt = doc.createdAt,
+                updatedAt = doc.updatedAt
             )
         }
     )
@@ -174,11 +211,19 @@ object BackupSerializer {
         memories: List<MemoryEntity>,
         journals: List<JournalEntity>,
         now: Instant = Instant.now(),
-        dreamLogs: List<DreamLogEntity> = emptyList()
+        dreamLogs: List<DreamLogEntity> = emptyList(),
+        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
     ): ObsidianExportTree {
-        val bundle = createBundle(memories, journals, now, dreamLogs)
+        val fullBundle = createBundle(memories, journals, now, dreamLogs, documents)
+        val rawJson = toJson(fullBundle)
+        // If embedded binary Base64 pushes JSON above 9.5 MB, keep metadata in JSON while
+        // still mirroring every raw binary file outside the APK under Obsidian/Documents/.
+        val jsonContent = if (rawJson.toByteArray(StandardCharsets.UTF_8).size <= (MAX_IMPORT_BYTES - 512L * 1024L)) {
+            rawJson
+        } else {
+            toJson(createBundle(memories, journals, now, dreamLogs, documents.map { it.first to null }))
+        }
         val jsonName = "seven-backup-${fileTimestampFormatter.format(now)}.json"
-        val jsonContent = toJson(bundle)
 
         val journalFiles = linkedMapOf<String, String>()
         for (j in journals.sortedByDescending { it.date }) {
@@ -202,6 +247,11 @@ object BackupSerializer {
         }
 
         val indexMd = renderMemoriesIndexMarkdown(memoryLinks, now)
+        val docsIndexMd = if (documents.isNotEmpty()) {
+            renderDocumentsIndexMarkdown(documents.map { it.first }, now)
+        } else {
+            null
+        }
 
         return ObsidianExportTree(
             jsonFileName = jsonName,
@@ -209,8 +259,43 @@ object BackupSerializer {
             journalMarkdownFiles = journalFiles,
             memoryIndexMarkdown = indexMd,
             memoryMarkdownFiles = memoryFiles,
-            dreamLogMarkdownFiles = dreamFiles
+            dreamLogMarkdownFiles = dreamFiles,
+            documentsIndexMarkdown = docsIndexMd
         )
+    }
+
+    fun externalDocumentFilename(doc: DocumentEntity): String {
+        val shortId = sanitizeFilenamePart(doc.id).ifEmpty { "000000" }.take(8)
+        val trimmed = doc.fileName.trim()
+        val dot = trimmed.lastIndexOf('.')
+        val (stem, ext) = if (dot in 1 until trimmed.lastIndex) {
+            sanitizeFilenamePart(trimmed.substring(0, dot)).take(48) to
+                sanitizeFilenamePart(trimmed.substring(dot + 1)).take(12)
+        } else {
+            sanitizeFilenamePart(trimmed).take(48) to ""
+        }
+        val cleanStem = stem.ifEmpty { "document" }
+        return if (ext.isNotEmpty()) "$cleanStem-$shortId.$ext" else "$cleanStem-$shortId"
+    }
+
+    private fun renderDocumentsIndexMarkdown(
+        documents: List<DocumentEntity>,
+        now: Instant
+    ): String = buildString {
+        appendLine("---")
+        appendLine("type: seven-documents-index")
+        appendLine("updated_at: ${yamlQuote(now.toString())}")
+        appendLine("total_documents: ${documents.size}")
+        appendLine("---")
+        appendLine()
+        appendLine("# Seven Uploaded Documents Index")
+        appendLine()
+        documents.sortedByDescending { it.updatedAt }.forEach { doc ->
+            val mirror = externalDocumentFilename(doc)
+            val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
+            val notePart = if (doc.notes.isNotBlank()) " — ${doc.notes}" else ""
+            appendLine("- [[$mirror|${doc.fileName}]] (`${doc.category}`, $sizeLabel)$notePart")
+        }
     }
 
     fun dreamLogMarkdownFilename(entry: DreamLogEntity): String {

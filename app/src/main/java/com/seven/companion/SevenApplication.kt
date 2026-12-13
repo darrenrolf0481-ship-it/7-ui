@@ -1,6 +1,7 @@
 package com.seven.companion
 
 import android.app.Application
+import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.SafBackupManager
 import com.seven.companion.data.SevenDatabase
 import com.seven.companion.data.SevenRepository
@@ -43,6 +44,8 @@ class SevenApplication : Application() {
         private set
     lateinit var safBackupManager: SafBackupManager
         private set
+    lateinit var documentStorageManager: DocumentStorageManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -52,11 +55,13 @@ class SevenApplication : Application() {
             diagnosticLog = diagnosticLog
         )
         database = SevenDatabase.create(this)
+        documentStorageManager = DocumentStorageManager(this)
         repository = SevenRepository(
             chatDao = database.chatDao(),
             memoryDao = database.memoryDao(),
             journalDao = database.journalDao(),
-            dreamLogDao = database.dreamLogDao()
+            dreamLogDao = database.dreamLogDao(),
+            documentDao = database.documentDao()
         )
         httpClient = HttpClientFactory.createStandardClient()
         wsHttpClient = HttpClientFactory.createWebSocketClient()
@@ -72,7 +77,7 @@ class SevenApplication : Application() {
             externalToolClients = externalToolClients
         )
         orchestrator = ToolCallingOrchestrator(llmClient, backend, diagnosticLog)
-        safBackupManager = SafBackupManager(this, repository, diagnosticLog)
+        safBackupManager = SafBackupManager(this, repository, diagnosticLog, documentStorageManager)
 
         diagnosticLog.record(DiagnosticAction.APP_INIT, true)
     }

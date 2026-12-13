@@ -136,3 +136,41 @@ interface DreamLogDao {
     @Query("DELETE FROM dream_logs WHERE id = :id")
     suspend fun deleteById(id: String)
 }
+
+@Dao
+interface DocumentDao {
+    @Query("SELECT * FROM documents ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<DocumentEntity>>
+
+    @Query("SELECT * FROM documents ORDER BY updatedAt DESC")
+    suspend fun getAllSnapshot(): List<DocumentEntity>
+
+    @Query("SELECT * FROM documents WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): DocumentEntity?
+
+    @Query(
+        "SELECT * FROM documents WHERE fileName LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR category LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR mimeType LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR notes LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR tags LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR extractedText LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "ORDER BY updatedAt DESC LIMIT :limit"
+    )
+    suspend fun search(query: String, limit: Int = 20): List<DocumentEntity>
+
+    @Query("SELECT COUNT(*) FROM documents")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM documents")
+    suspend fun count(): Int
+
+    @Upsert
+    suspend fun upsert(document: DocumentEntity)
+
+    @Upsert
+    suspend fun upsertAll(documents: List<DocumentEntity>)
+
+    @Query("DELETE FROM documents WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

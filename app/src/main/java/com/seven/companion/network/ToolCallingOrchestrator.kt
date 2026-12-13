@@ -14,6 +14,8 @@ interface ToolExecutionBackend {
     suspend fun getRecentDreamLogs(): String
     suspend fun memorySearch(query: String): String
     suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String
+    suspend fun documentList(query: String?): String = "No uploaded documents stored yet."
+    suspend fun documentRead(idOrName: String): String = "Document not found."
     suspend fun journalRead(date: String?): String
     suspend fun journalWrite(date: String?, title: String, body: String): String
     suspend fun dreamLogRead(query: String?): String
@@ -87,6 +89,22 @@ class ToolCallingOrchestrator(
                         "pinned" to mapOf("type" to "boolean", "description" to "Pin memory")
                     ),
                     required = listOf("title", "body")
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_DOCUMENT_LIST,
+                description = "List persistent user-uploaded documents (text, PDF, image, audio, video, files) in the Vault.",
+                parametersSchema = objectSchema(
+                    properties = mapOf("query" to stringProp("Optional keyword filter")),
+                    required = emptyList()
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_DOCUMENT_READ,
+                description = "Read extracted text, notes, and metadata of a user-uploaded document by ID or filename.",
+                parametersSchema = objectSchema(
+                    properties = mapOf("id_or_name" to stringProp("Document ID (or prefix) or filename")),
+                    required = listOf("id_or_name")
                 )
             )
         }
@@ -391,6 +409,14 @@ class ToolCallingOrchestrator(
                         )
                     )
                 }
+                TOOL_DOCUMENT_LIST -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    finish(DiagnosticAction.TOOL_DOCUMENT_LIST, backend.documentList(args["query"]?.toString()))
+                }
+                TOOL_DOCUMENT_READ -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    finish(DiagnosticAction.TOOL_DOCUMENT_READ, backend.documentRead(args["id_or_name"]?.toString().orEmpty()))
+                }
                 TOOL_JOURNAL_READ -> {
                     if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
                     finish(DiagnosticAction.TOOL_JOURNAL_READ, backend.journalRead(args["date"]?.toString()))
@@ -540,6 +566,8 @@ class ToolCallingOrchestrator(
 
         const val TOOL_MEMORY_SEARCH = "memory_search"
         const val TOOL_MEMORY_SAVE = "memory_save"
+        const val TOOL_DOCUMENT_LIST = "document_list"
+        const val TOOL_DOCUMENT_READ = "document_read"
         const val TOOL_JOURNAL_READ = "journal_read"
         const val TOOL_JOURNAL_WRITE = "journal_write"
         const val TOOL_DREAM_LOG_READ = "dream_log_read"

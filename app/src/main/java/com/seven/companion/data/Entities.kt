@@ -42,3 +42,18 @@ data class DreamLogEntity(
     val createdAt: Long,
     val updatedAt: Long
 )
+
+@Entity(tableName = "documents")
+data class DocumentEntity(
+    @PrimaryKey val id: String,
+    val fileName: String,
+    val mimeType: String,
+    val category: String, // TEXT | PDF | IMAGE | AUDIO | VIDEO | FILE
+    val byteSize: Long,
+    val notes: String = "",
+    val tags: String = "",
+    val extractedText: String = "",
+    val storageFileName: String,
+    val createdAt: Long,
+    val updatedAt: Long
+)
