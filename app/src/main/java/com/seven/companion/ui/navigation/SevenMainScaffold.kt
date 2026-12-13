@@ -1,5 +1,12 @@
 package com.seven.companion.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +62,17 @@ fun SevenMainScaffold(
         containerColor = colors.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (showBottomBar) {
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = slideInVertically(
+                    animationSpec = tween(220, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)),
+                    initialOffsetY = { it }
+                ) + fadeIn(tween(180)),
+                exit = slideOutVertically(
+                    animationSpec = tween(180, easing = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)),
+                    targetOffsetY = { it }
+                ) + fadeOut(tween(140))
+            ) {
                 SevenBottomNavigationBar(
                     currentDestination = currentDestination,
                     onNavigate = { destination -> navController.navigateToTopLevel(destination) }
