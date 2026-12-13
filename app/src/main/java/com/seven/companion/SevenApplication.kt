@@ -8,6 +8,7 @@ import com.seven.companion.data.SevenRepository
 import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.HttpClientFactory
 import com.seven.companion.network.OpenAiCompatibleLlmClient
+import com.seven.companion.network.PiperTtsClient
 import com.seven.companion.network.SevenToolExecutionBackend
 import com.seven.companion.network.ToolCallingOrchestrator
 import com.seven.companion.security.AndroidEncryptedKeyValueStore
@@ -31,6 +32,8 @@ class SevenApplication : Application() {
     lateinit var httpClient: OkHttpClient
         private set
     lateinit var wsHttpClient: OkHttpClient
+        private set
+    lateinit var piperTtsClient: PiperTtsClient
         private set
     lateinit var sensorsManager: PhoneSensorsManager
         private set
@@ -65,7 +68,8 @@ class SevenApplication : Application() {
         )
         httpClient = HttpClientFactory.createStandardClient()
         wsHttpClient = HttpClientFactory.createWebSocketClient()
-        sensorsManager = PhoneSensorsManager(this, settingsManager, diagnosticLog)
+        piperTtsClient = PiperTtsClient(httpClient)
+        sensorsManager = PhoneSensorsManager(this, settingsManager, diagnosticLog, piperTtsClient)
         hapticFeedbackManager = HapticFeedbackManager(this, settingsManager, diagnosticLog)
         externalToolClients = ExternalToolClients(httpClient, settingsManager, diagnosticLog)
         llmClient = OpenAiCompatibleLlmClient(httpClient, diagnosticLog)

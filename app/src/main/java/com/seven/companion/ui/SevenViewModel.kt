@@ -18,6 +18,7 @@ import com.seven.companion.data.MemoryEntity
 import com.seven.companion.data.PreparedMediaPayload
 import com.seven.companion.discord.DiscordBridgeService
 import com.seven.companion.network.LlmTurnMessage
+import com.seven.companion.network.PiperVoiceOption
 import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticEntry
@@ -97,6 +98,15 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     private val _sensorTransientStatus = MutableStateFlow<String?>(null)
     val sensorTransientStatus: StateFlow<String?> = _sensorTransientStatus.asStateFlow()
+
+    private val _piperVoices = MutableStateFlow<List<PiperVoiceOption>>(emptyList())
+    val piperVoices: StateFlow<List<PiperVoiceOption>> = _piperVoices.asStateFlow()
+
+    private val _piperStatusMessage = MutableStateFlow<String?>(null)
+    val piperStatusMessage: StateFlow<String?> = _piperStatusMessage.asStateFlow()
+
+    private val _isTestingPiper = MutableStateFlow(false)
+    val isTestingPiper: StateFlow<Boolean> = _isTestingPiper.asStateFlow()
 
     private val _pendingChatDraft = MutableStateFlow<String?>(null)
     val pendingChatDraft: StateFlow<String?> = _pendingChatDraft.asStateFlow()
@@ -638,6 +648,68 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     fun setSensorDeviceStatus(enabled: Boolean) = app.settingsManager.setSensorDeviceStatus(enabled)
     fun setSensorCoarseLocation(enabled: Boolean) = app.settingsManager.setSensorCoarseLocation(enabled)
     fun setSensorSpeechTts(enabled: Boolean) = app.settingsManager.setSensorSpeechTts(enabled)
+
+    fun savePiperTtsConfig(
+        enabled: Boolean,
+        endpoint: String,
+        voice: String,
+        lengthScale: Float,
+        fallbackToDevice: Boolean
+    ) {
+        when (
+            val res = app.settingsManager.savePiperTtsConfig(
+                enabled = enabled,
+                endpoint = endpoint,
+                voice = voice,
+                lengthScale = lengthScale,
+                fallbackToDevice = fallbackToDevice
+            )
+        ) {
+            is ValidationResult.Valid -> {
+                val mode = if (enabled) "ON (${res.normalized})" else "OFF"
+                _piperStatusMessage.value = "Piper TTS saved: $mode"
+                _settingsBanner.value = "Piper TTS configuration saved."
+            }
+            is ValidationResult.Invalid -> {
+                _piperStatusMessage.value = res.reason
+                _settingsBanner.value = res.reason
+            }
+        }
+    }
+
+    fun testPiperTtsConnection(endpoint: String) {
+        if (_isTestingPiper.value) return
+        viewModelScope.launch {
+            _isTestingPiper.value = true
+            _piperStatusMessage.value = "Checking Piper TTS server..."
+            val health = app.piperTtsClient.checkHealth(endpoint)
+            health.fold(
+                onSuccess = { status ->
+                    val voicesRes = app.piperTtsClient.listVoices(endpoint)
+                    val voices = voicesRes.getOrDefault(emptyList())
+                    _piperVoices.value = voices
+                    val activeLabel = status.activeVoice.ifBlank { "default" }
+                    _piperStatusMessage.value =
+                        "Connected (${status.engine}) · ${status.installedVoices} voice(s) · active: $activeLabel"
+                },
+                onFailure = { err ->
+                    _piperVoices.value = emptyList()
+                    _piperStatusMessage.value = err.message ?: "Could not reach Piper TTS server."
+                }
+            )
+            _isTestingPiper.value = false
+        }
+    }
+
+    fun testSpeechOutput(sampleText: String = "Hello from Seven. Piper neural voice is ready.") {
+        viewModelScope.launch {
+            _piperStatusMessage.value = "Speaking test sample..."
+            app.sensorsManager.speakOnce(sampleText.take(400)).fold(
+                onSuccess = { _piperStatusMessage.value = "Speech playback finished." },
+                onFailure = { err -> _piperStatusMessage.value = err.message ?: "Speech failed." }
+            )
+        }
+    }
     fun setSensorCameraSnapshot(enabled: Boolean) {
         app.settingsManager.setSensorCameraSnapshot(enabled)
         if (!enabled) _pendingSnapshot.value = null

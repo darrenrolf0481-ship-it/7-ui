@@ -35,6 +35,10 @@ class EncryptedSettingsManagerTest {
         assertFalse(snap.sensorDeviceStatusEnabled)
         assertFalse(snap.sensorCoarseLocationEnabled)
         assertFalse(snap.sensorSpeechTtsEnabled)
+        assertFalse(snap.piperTtsEnabled)
+        assertEquals("http://127.0.0.1:5000", snap.piperTtsEndpoint)
+        assertEquals("", snap.piperTtsVoice)
+        assertTrue(snap.piperTtsFallbackToDevice)
         assertFalse(snap.sensorCameraSnapshotEnabled)
         assertFalse(snap.sensorHapticsEnabled)
         assertFalse(snap.supermemoryEnabled)
@@ -107,5 +111,40 @@ class EncryptedSettingsManagerTest {
         manager.clearSecrets()
         assertEquals(AppThemeMode.LIGHT, manager.state.value.themeMode)
         assertTrue(manager.state.value.dynamicColorEnabled)
+    }
+
+    @Test
+    fun piperTtsConfigValidatesEndpointAndPersists() {
+        val store = InMemorySecureStore()
+        val manager = EncryptedSettingsManager(store)
+
+        // Rejects non-loopback cleartext HTTP
+        assertFalse(
+            manager.savePiperTtsConfig(
+                enabled = true,
+                endpoint = "http://192.168.1.50:5000",
+                voice = "en_US-lessac-medium",
+                lengthScale = 0.95f,
+                fallbackToDevice = false
+            ).isValid
+        )
+        assertFalse(manager.state.value.piperTtsEnabled)
+
+        // Accepts loopback 127.0.0.1 and persists across reload
+        assertTrue(
+            manager.savePiperTtsConfig(
+                enabled = true,
+                endpoint = "http://127.0.0.1:5000/",
+                voice = "en_US-lessac-medium",
+                lengthScale = 0.95f,
+                fallbackToDevice = false
+            ).isValid
+        )
+        val reloaded = EncryptedSettingsManager(store).state.value
+        assertTrue(reloaded.piperTtsEnabled)
+        assertEquals("http://127.0.0.1:5000", reloaded.piperTtsEndpoint)
+        assertEquals("en_US-lessac-medium", reloaded.piperTtsVoice)
+        assertEquals(0.95f, reloaded.piperTtsLengthScale, 0.01f)
+        assertFalse(reloaded.piperTtsFallbackToDevice)
     }
 }
