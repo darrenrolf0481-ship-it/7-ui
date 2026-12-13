@@ -462,6 +462,11 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         _settingsBanner.value = "LLM API key removed."
     }
 
+    fun clearSupermemoryApiKey() {
+        app.settingsManager.clearSupermemoryApiKey()
+        _settingsBanner.value = "Supermemory API key removed."
+    }
+
     fun clearPerplexityApiKey() {
         app.settingsManager.clearPerplexityApiKey()
         _settingsBanner.value = "Perplexity API key removed."
@@ -524,6 +529,14 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 onSuccess = { _sensorTransientStatus.value = "Device status read OK (not logged)." },
                 onFailure = { _sensorTransientStatus.value = it.message ?: "Read failed." }
             )
+        }
+    }
+
+    fun saveSupermemoryConfig(enabled: Boolean, namespace: String, apiKey: String?) {
+        when (val res = app.settingsManager.saveSupermemoryConfig(enabled, namespace, apiKey)) {
+            is ValidationResult.Valid -> _settingsBanner.value =
+                "Supermemory settings updated (namespace: ${res.normalized})."
+            is ValidationResult.Invalid -> _settingsBanner.value = res.reason
         }
     }
 

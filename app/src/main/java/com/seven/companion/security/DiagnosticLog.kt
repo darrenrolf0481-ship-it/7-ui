@@ -18,6 +18,8 @@ enum class DiagnosticAction(val code: String) {
     TOOL_JOURNAL_WRITE("TOOL_JOURNAL_WRITE"),
     TOOL_DREAM_LOG_READ("TOOL_DREAM_LOG_READ"),
     TOOL_DREAM_LOG_WRITE("TOOL_DREAM_LOG_WRITE"),
+    TOOL_SUPERMEMORY_SEARCH("TOOL_SUPERMEMORY_SEARCH"),
+    TOOL_SUPERMEMORY_SAVE("TOOL_SUPERMEMORY_SAVE"),
     TOOL_PERPLEXITY("TOOL_PERPLEXITY"),
     TOOL_GITHUB("TOOL_GITHUB"),
     TOOL_MCP_LIST("TOOL_MCP_LIST"),
@@ -58,6 +60,7 @@ object DiagnosticRedactor {
         Regex("""(?i)(bot\s+)[A-Za-z0-9._\-]{16,}"""),
         Regex("""\bsk-[A-Za-z0-9_\-]{12,}\b"""),
         Regex("""\bpplx-[A-Za-z0-9_\-]{12,}\b"""),
+        Regex("""\bsm_[A-Za-z0-9_\-]{8,}\b"""),
         Regex("""\bghp_[A-Za-z0-9]{20,}\b"""),
         Regex("""\bgithub_pat_[A-Za-z0-9_]{20,}\b"""),
         Regex("""[MN][A-Za-z\d]{23,28}\.[\w-]{6}\.[\w-]{27,}""")

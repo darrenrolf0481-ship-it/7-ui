@@ -78,6 +78,11 @@ data class AppSettingsSnapshot(
     val sensorCameraSnapshotEnabled: Boolean = false,
     val sensorHapticsEnabled: Boolean = false,
 
+    val supermemoryEnabled: Boolean = false,
+    val supermemoryNamespace: String = DEFAULT_SUPERMEMORY_NAMESPACE,
+    val hasSupermemoryKey: Boolean = false,
+    val maskedSupermemoryKey: String = "",
+
     val perplexityEnabled: Boolean = false,
     val perplexityModel: String = DEFAULT_PERPLEXITY_MODEL,
     val hasPerplexityKey: Boolean = false,
@@ -107,6 +112,8 @@ data class AppSettingsSnapshot(
         const val DEFAULT_LLM_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
         const val DEFAULT_LLM_MODEL = ModelFallbackRouter.DEFAULT_PRIMARY_MODEL
         val DEFAULT_LLM_FALLBACK_MODELS: String = ModelFallbackRouter.DEFAULT_FALLBACK_MODELS_TEXT
+        const val SUPERMEMORY_API_BASE_URL = "https://api.supermemory.ai"
+        const val DEFAULT_SUPERMEMORY_NAMESPACE = "sage-7"
         const val DEFAULT_PERPLEXITY_MODEL = "sonar"
     }
 }
@@ -121,6 +128,7 @@ class EncryptedSettingsManager(
 
     private fun loadSnapshot(): AppSettingsSnapshot {
         val llmKey = store.getString(KEY_LLM_API_KEY, "")
+        val supermemoryKey = store.getString(KEY_SUPERMEMORY_API_KEY, "")
         val pplxKey = store.getString(KEY_PERPLEXITY_API_KEY, "")
         val ghPat = store.getString(KEY_GITHUB_PAT, "")
         val mcpTok = store.getString(KEY_MCP_AUTH_TOKEN, "")
@@ -144,6 +152,14 @@ class EncryptedSettingsManager(
             sensorSpeechTtsEnabled = store.getBoolean(KEY_SENSOR_SPEECH_TTS, false),
             sensorCameraSnapshotEnabled = store.getBoolean(KEY_SENSOR_CAMERA_SNAPSHOT, false),
             sensorHapticsEnabled = store.getBoolean(KEY_SENSOR_HAPTICS, false),
+
+            supermemoryEnabled = store.getBoolean(KEY_SUPERMEMORY_ENABLED, false),
+            supermemoryNamespace = store.getString(
+                KEY_SUPERMEMORY_NAMESPACE,
+                AppSettingsSnapshot.DEFAULT_SUPERMEMORY_NAMESPACE
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_SUPERMEMORY_NAMESPACE },
+            hasSupermemoryKey = supermemoryKey.isNotBlank(),
+            maskedSupermemoryKey = DiagnosticRedactor.maskSecret(supermemoryKey),
 
             perplexityEnabled = store.getBoolean(KEY_PERPLEXITY_ENABLED, false),
             perplexityModel = store.getString(KEY_PERPLEXITY_MODEL, AppSettingsSnapshot.DEFAULT_PERPLEXITY_MODEL),
@@ -179,6 +195,7 @@ class EncryptedSettingsManager(
     }
 
     fun getLlmApiKey(): String = store.getString(KEY_LLM_API_KEY, "")
+    fun getSupermemoryApiKey(): String = store.getString(KEY_SUPERMEMORY_API_KEY, "")
     fun getPerplexityApiKey(): String = store.getString(KEY_PERPLEXITY_API_KEY, "")
     fun getGithubPat(): String = store.getString(KEY_GITHUB_PAT, "")
     fun getMcpAuthToken(): String = store.getString(KEY_MCP_AUTH_TOKEN, "")
@@ -251,6 +268,22 @@ class EncryptedSettingsManager(
     fun setSensorHaptics(enabled: Boolean) {
         store.putBoolean(KEY_SENSOR_HAPTICS, enabled)
         refresh()
+    }
+
+    fun saveSupermemoryConfig(enabled: Boolean, namespace: String, apiKey: String?): ValidationResult {
+        val normalizedNs = namespace.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_SUPERMEMORY_NAMESPACE }
+        val validation = EndpointValidator.validateSupermemoryNamespace(normalizedNs)
+        if (validation is ValidationResult.Invalid) {
+            return validation
+        }
+        store.putBoolean(KEY_SUPERMEMORY_ENABLED, enabled)
+        store.putString(KEY_SUPERMEMORY_NAMESPACE, (validation as ValidationResult.Valid).normalized)
+        if (!apiKey.isNullOrBlank()) {
+            store.putString(KEY_SUPERMEMORY_API_KEY, apiKey.trim())
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        }
+        refresh()
+        return validation
     }
 
     fun savePerplexityConfig(enabled: Boolean, model: String, apiKey: String?) {
@@ -351,6 +384,11 @@ class EncryptedSettingsManager(
         refresh()
     }
 
+    fun clearSupermemoryApiKey() {
+        store.remove(KEY_SUPERMEMORY_API_KEY)
+        refresh()
+    }
+
     fun clearPerplexityApiKey() {
         store.remove(KEY_PERPLEXITY_API_KEY)
         refresh()
@@ -373,6 +411,7 @@ class EncryptedSettingsManager(
 
     fun clearSecrets() {
         store.remove(KEY_LLM_API_KEY)
+        store.remove(KEY_SUPERMEMORY_API_KEY)
         store.remove(KEY_PERPLEXITY_API_KEY)
         store.remove(KEY_GITHUB_PAT)
         store.remove(KEY_MCP_AUTH_TOKEN)
@@ -398,6 +437,10 @@ class EncryptedSettingsManager(
         private const val KEY_SENSOR_SPEECH_TTS = "sensor_speech_tts"
         private const val KEY_SENSOR_CAMERA_SNAPSHOT = "sensor_camera_snapshot"
         private const val KEY_SENSOR_HAPTICS = "sensor_haptics_enabled"
+
+        private const val KEY_SUPERMEMORY_ENABLED = "tool_supermemory_enabled"
+        private const val KEY_SUPERMEMORY_NAMESPACE = "tool_supermemory_namespace"
+        private const val KEY_SUPERMEMORY_API_KEY = "secret_supermemory_api_key"
 
         private const val KEY_PERPLEXITY_ENABLED = "tool_perplexity_enabled"
         private const val KEY_PERPLEXITY_MODEL = "tool_perplexity_model"

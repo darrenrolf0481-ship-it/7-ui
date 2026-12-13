@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.R
 import com.seven.companion.network.ModelFallbackRouter
+import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
 import com.seven.companion.ui.components.PigeonCrestEmblem
@@ -79,6 +80,9 @@ fun SettingsScreen(
     var llmModel by remember(settings.llmModel) { mutableStateOf(settings.llmModel) }
     var llmFallbackModels by remember(settings.llmFallbackModels) { mutableStateOf(settings.llmFallbackModels) }
     var llmApiKeyInput by remember { mutableStateOf("") }
+
+    var supermemoryNamespace by remember(settings.supermemoryNamespace) { mutableStateOf(settings.supermemoryNamespace) }
+    var supermemoryKeyInput by remember { mutableStateOf("") }
 
     var perplexityModel by remember(settings.perplexityModel) { mutableStateOf(settings.perplexityModel) }
     var perplexityKeyInput by remember { mutableStateOf("") }
@@ -447,6 +451,70 @@ fun SettingsScreen(
         item {
             SettingsPanel("EXTERNAL TOOLS (ALL OFF BY DEFAULT)", colors.primary) {
                 ToggleRow(
+                    title = "Supermemory v5 (Cloud Graph)",
+                    subtitle = "OFF by default. Connects to api.supermemory.ai/ns/${settings.supermemoryNamespace} (memories, threshold 0.6, rerank order, dreaming instant) only when ON with your key.",
+                    checked = settings.supermemoryEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.saveSupermemoryConfig(
+                            enabled = enabled,
+                            namespace = supermemoryNamespace,
+                            apiKey = supermemoryKeyInput.takeIf { it.isNotBlank() }
+                        )
+                        supermemoryKeyInput = ""
+                    },
+                    testTag = "toggle_tool_supermemory"
+                )
+                OutlinedTextField(
+                    value = supermemoryNamespace,
+                    onValueChange = { supermemoryNamespace = it },
+                    label = { Text("Supermemory Namespace / Container Tag (default: sage-7)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supermemory_namespace_input")
+                )
+                if (supermemoryNamespace.trim() != AppSettingsSnapshot.DEFAULT_SUPERMEMORY_NAMESPACE) {
+                    TextButton(
+                        onClick = { supermemoryNamespace = AppSettingsSnapshot.DEFAULT_SUPERMEMORY_NAMESPACE },
+                        modifier = Modifier.testTag("reset_supermemory_namespace_button")
+                    ) {
+                        Text("Reset namespace to ${AppSettingsSnapshot.DEFAULT_SUPERMEMORY_NAMESPACE}")
+                    }
+                }
+                OutlinedTextField(
+                    value = supermemoryKeyInput,
+                    onValueChange = { supermemoryKeyInput = it },
+                    label = {
+                        Text(
+                            if (settings.hasSupermemoryKey) "Supermemory Key (${settings.maskedSupermemoryKey})"
+                            else "Supermemory API Key (sm_…)"
+                        )
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supermemory_key_input")
+                )
+                OutlinedButton(
+                    onClick = {
+                        viewModel.saveSupermemoryConfig(
+                            enabled = settings.supermemoryEnabled,
+                            namespace = supermemoryNamespace,
+                            apiKey = supermemoryKeyInput.takeIf { it.isNotBlank() }
+                        )
+                        supermemoryKeyInput = ""
+                    },
+                    modifier = Modifier.testTag("save_supermemory_button")
+                ) { Text("Save Supermemory") }
+                if (settings.hasSupermemoryKey) {
+                    TextButton(
+                        onClick = viewModel::clearSupermemoryApiKey,
+                        modifier = Modifier.testTag("clear_supermemory_key_button")
+                    ) {
+                        Text("Remove saved Supermemory key", color = colors.error)
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                ToggleRow(
                     title = "Perplexity Web Search",
                     subtitle = "Switch-gated HTTPS calls to api.perplexity.ai/chat/completions.",
                     checked = settings.perplexityEnabled,
@@ -722,7 +790,7 @@ fun SettingsScreen(
             onDismissRequest = { showClearSecretsDialog = false },
             containerColor = colors.surface,
             title = { Text("Clear All Stored Secrets?", style = MaterialTheme.typography.titleMedium) },
-            text = { Text("This wipes your LLM API key, Perplexity key, GitHub PAT, MCP token, and Discord Bot token from EncryptedSharedPreferences.") },
+            text = { Text("This wipes your LLM API key, Supermemory key, Perplexity key, GitHub PAT, MCP token, and Discord Bot token from EncryptedSharedPreferences.") },
             confirmButton = {
                 TextButton(
                     onClick = {

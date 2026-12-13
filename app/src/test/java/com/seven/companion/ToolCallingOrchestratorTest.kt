@@ -21,6 +21,9 @@ private class StubBackend : ToolExecutionBackend {
     var dreamLogReadCalls = 0
     var dreamLogWriteCalls = 0
     var hapticPulseCalls = 0
+    var supermemoryRecallCalls = 0
+    var supermemorySearchCalls = 0
+    var supermemorySaveCalls = 0
     override suspend fun getPinnedAndRecentMemories(): String = "SECRET_MEM_LINE"
     override suspend fun getRecentJournals(): String = "SECRET_JRN_LINE"
     override suspend fun getRecentDreamLogs(): String = "SECRET_DREAM_LINE"
@@ -40,6 +43,9 @@ private class StubBackend : ToolExecutionBackend {
     override suspend fun readCoarseLocation(): String = "37.77,-122.42"
     override suspend fun speakTts(text: String): String = "ok"
     override suspend fun triggerHapticPulse(pattern: String): String { hapticPulseCalls++; return "pulsed:$pattern" }
+    override suspend fun recallSupermemoryForContext(query: String): String { supermemoryRecallCalls++; return "CLOUD_MEM_LINE" }
+    override suspend fun supermemorySearch(query: String, limit: Int): String { supermemorySearchCalls++; return "cloud_hit" }
+    override suspend fun supermemorySave(content: String): String { supermemorySaveCalls++; return "cloud_saved" }
     override suspend fun perplexitySearch(query: String): String = "web_hit"
     override suspend fun githubListFiles(repo: String?, path: String?): String = "README.md"
     override suspend fun githubGetFile(repo: String?, path: String): String = "content"
@@ -114,6 +120,58 @@ class ToolCallingOrchestratorTest {
             lockedSettings
         )
         assertTrue(camBlocked.startsWith("ERROR:"))
+
+        val smBlocked = orchestrator.executeToolCall(
+            LlmToolCall("4", ToolCallingOrchestrator.TOOL_SUPERMEMORY_SEARCH, "{\"query\":\"roost\"}"),
+            lockedSettings
+        )
+        assertTrue(smBlocked.startsWith("ERROR:"))
+        assertEquals(0, backend.supermemorySearchCalls)
+    }
+
+    @Test
+    fun enablesSupermemoryToolsAndContextRecallOnlyWhenSwitchAndKeyReady() = runTest {
+        val backend = StubBackend()
+        val log = DiagnosticLog()
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = Result.success(LlmCompletionResponse("ok"))
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val enabled = AppSettingsSnapshot(
+            includeMemoryContext = true,
+            supermemoryEnabled = true,
+            hasSupermemoryKey = true,
+            supermemoryNamespace = "sage-7"
+        )
+
+        val prompt = orchestrator.buildSystemPrompt(enabled, "tell me about roost")
+        assertTrue(prompt.contains("CLOUD_MEM_LINE"))
+        assertTrue(prompt.contains("sage-7"))
+        assertEquals(1, backend.supermemoryRecallCalls)
+
+        val offered = orchestrator.buildEnabledTools(enabled).map { it.name }.toSet()
+        assertTrue(ToolCallingOrchestrator.TOOL_SUPERMEMORY_SEARCH in offered)
+        assertTrue(ToolCallingOrchestrator.TOOL_SUPERMEMORY_SAVE in offered)
+
+        val searchOut = orchestrator.executeToolCall(
+            LlmToolCall("s1", ToolCallingOrchestrator.TOOL_SUPERMEMORY_SEARCH, "{\"query\":\"roost\"}"),
+            enabled
+        )
+        assertEquals("cloud_hit", searchOut)
+        assertEquals(1, backend.supermemorySearchCalls)
+
+        val saveOut = orchestrator.executeToolCall(
+            LlmToolCall("s2", ToolCallingOrchestrator.TOOL_SUPERMEMORY_SAVE, "{\"content\":\"Remember this\"}"),
+            enabled
+        )
+        assertEquals("cloud_saved", saveOut)
+        assertEquals(1, backend.supermemorySaveCalls)
     }
 
     @Test

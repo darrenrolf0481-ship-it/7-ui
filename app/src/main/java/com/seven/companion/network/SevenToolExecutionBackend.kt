@@ -145,6 +145,21 @@ class SevenToolExecutionBackend(
             onFailure = { "ERROR: ${it.message ?: "Haptic pulse unavailable."}" }
         )
 
+    override suspend fun recallSupermemoryForContext(query: String): String =
+        externalToolClients.supermemoryRecallForContext(query, limit = 5).getOrDefault("")
+
+    override suspend fun supermemorySearch(query: String, limit: Int): String =
+        externalToolClients.supermemorySearch(query, limit).fold(
+            onSuccess = { it },
+            onFailure = { "ERROR: ${it.message ?: "Supermemory search failed."}" }
+        )
+
+    override suspend fun supermemorySave(content: String): String =
+        externalToolClients.supermemorySave(content).fold(
+            onSuccess = { it },
+            onFailure = { "ERROR: ${it.message ?: "Supermemory save failed."}" }
+        )
+
     override suspend fun perplexitySearch(query: String): String =
         externalToolClients.perplexitySearch(query).fold(
             onSuccess = { it },

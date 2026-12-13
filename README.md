@@ -12,7 +12,7 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
    - HTTPS-only (or `http://127.0.0.1` loopback) OpenAI-compatible LLM endpoint, Model ID, and Android Keystore `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`) secret storage with one-tap **Clear Secrets**.
    - Strict OFF enforcement for Memory Vault & Journal context toggles (blocking both system-prompt injection and local tools when OFF).
    - 4 OFF-by-default phone sensors: Device Status, Coarse Location (`ACCESS_COARSE_LOCATION` only, 2-decimal ~1 km rounding, 10 s timeout), Speech/TTS (1–400 chars), and user-button-only in-memory Camera Snapshot (`<= 1024 px` long side, zero disk writes, never exposed as a model tool) with an interactive CameraX preview & capture screen (`CameraCaptureRoute`) offering live viewfinder, tap-to-focus, flash/lens controls, and in-memory Retake/Attach review.
-   - 3 OFF-by-default external tools: Perplexity Search, Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only), with a hard 4-round tool-calling cap (5th round omits `tools`).
+   - 4 OFF-by-default external tools: Supermemory v5 Cloud Graph (`https://api.supermemory.ai`, pre-configured isolated namespace `sage-7`, `searchMode = "memories"`, `threshold = 0.6`, `rerank = "order"`, `dreaming = "instant"`), Perplexity Search, Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only), with a hard 4-round tool-calling cap (5th round omits `tools`).
    - Optional OFF-by-default Discord Bridge (`DiscordBridgeService`, non-exported `dataSync`, `START_NOT_STICKY`, one-tap Stop notification, allowlist + 6-turn bot circuit breaker, reply sanitizer/chunker).
    - Closed-action-code Diagnostic Log (last 100 entries of `timestamp | action_code | OK/FAIL`, zero content or secrets).
 
@@ -66,11 +66,33 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
 - Cannot use Accessibility services, screen capture, background audio/video recording, `RECORD_AUDIO`, or `ACCESS_FINE_LOCATION` / background location.
 - Cannot scan Bluetooth or Wi-Fi, install packages, or start automatically at boot (`BOOT_COMPLETED` is absent).
 - Cannot follow HTTP/SSL redirects (`followRedirects(false)`, `followSslRedirects(false)`) or connect over cleartext HTTP to any host other than `127.0.0.1`.
-- Cannot sync memories to any cloud service, upload memories to GitHub, or expose the camera as an LLM tool.
+- Cannot upload memories to GitHub or expose the camera as an LLM tool, and never contacts Supermemory or any cloud memory service while Supermemory is OFF (only when explicitly enabled with a user-supplied API key does it query/save to `https://api.supermemory.ai/ns/{namespace}`, default `sage-7`).
 - Cannot log user chat messages, memories, journals, Discord messages/usernames, sensor readings, coordinates, images, or API keys.
 - Cannot fall back to plaintext `SharedPreferences` or allow Android Auto Backup (`android:allowBackup="false"`).
 
 ## Recent Changes
+
+### 2026-12-13 — Opt-In Supermemory v5 Cloud Graph (`sage-7`)
+- **Files changed:**
+  - `app/src/main/java/com/seven/companion/security/DiagnosticLog.kt`
+  - `app/src/main/java/com/seven/companion/security/EndpointValidator.kt`
+  - `app/src/main/java/com/seven/companion/security/EncryptedSettingsManager.kt`
+  - `app/src/main/java/com/seven/companion/network/ExternalToolClients.kt`
+  - `app/src/main/java/com/seven/companion/network/ToolCallingOrchestrator.kt`
+  - `app/src/main/java/com/seven/companion/network/SevenToolExecutionBackend.kt`
+  - `app/src/main/java/com/seven/companion/ui/SevenViewModel.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/SettingsScreen.kt`
+  - `app/src/test/java/com/seven/companion/SupermemoryConfigTest.kt` *(new)*
+  - `app/src/test/java/com/seven/companion/EncryptedSettingsManagerTest.kt`
+  - `app/src/test/java/com/seven/companion/ToolCallingOrchestratorTest.kt`
+  - `README.md`
+- **What changed:**
+  - Added an opt-in, **OFF-by-default** Supermemory v5 client pre-configured for Seven's isolated `sage-7` namespace at `https://api.supermemory.ai/ns/{namespace}/search` (`searchMode = "memories"`, `threshold = 0.6`, `rerank = "order"`, `rewriteQuery = false`) and `/document` (`dreaming = "instant"`).
+  - When toggled ON with the user's own `sm_...` API key in Settings → External Tools, provides both fail-soft top-5 context recall on chat turns (when `includeMemoryContext` is ON) and `supermemory_search` / `supermemory_save` tools.
+  - Added `sm_...` key redaction, `TOOL_SUPERMEMORY_SEARCH` / `TOOL_SUPERMEMORY_SAVE` closed diagnostic codes, `clearSupermemoryApiKey()`, and inclusion in `clearSecrets()`.
+- **Permissions added/removed:** none.
+- **Dependencies added/removed:** none (reuses existing redirect-disabled OkHttp, Moshi, and `EncryptedSharedPreferences`).
+- **Security, network, storage, or logging changes:** HTTPS-only host allowlist (`https://api.supermemory.ai`), redirects disabled, zero logging interceptors, key encrypted in Android Keystore, OFF by default (zero outbound requests unless explicitly enabled).
 
 ### 2026-12-12 — Avatar Polish & Permissions Table Sync
 - **Files changed (cosmetic + docs):**

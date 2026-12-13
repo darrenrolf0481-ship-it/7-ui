@@ -37,6 +37,9 @@ class EncryptedSettingsManagerTest {
         assertFalse(snap.sensorSpeechTtsEnabled)
         assertFalse(snap.sensorCameraSnapshotEnabled)
         assertFalse(snap.sensorHapticsEnabled)
+        assertFalse(snap.supermemoryEnabled)
+        assertFalse(snap.hasSupermemoryKey)
+        assertEquals("sage-7", snap.supermemoryNamespace)
         assertFalse(snap.perplexityEnabled)
         assertFalse(snap.githubEnabled)
         assertFalse(snap.mcpEnabled)
@@ -49,6 +52,7 @@ class EncryptedSettingsManagerTest {
         val manager = EncryptedSettingsManager(InMemorySecureStore())
 
         assertTrue(manager.saveLlmConfig("https://openrouter.ai/api/v1/chat/completions", "model-x", "sk-test-secret-0001").isValid)
+        assertTrue(manager.saveSupermemoryConfig(true, "sage-7", "sm_secret_seven_00001").isValid)
         manager.savePerplexityConfig(true, "sonar", "pplx-secret-0002")
         assertTrue(manager.saveGithubConfig(true, "octo/repo", "ghp_secretToken0000000000000003").isValid)
         assertTrue(manager.saveMcpConfig(true, "http://127.0.0.1:9000/rpc", "mcp-secret-0004").isValid)
@@ -63,6 +67,7 @@ class EncryptedSettingsManagerTest {
         )
 
         assertTrue(manager.state.value.hasLlmApiKey)
+        assertTrue(manager.state.value.hasSupermemoryKey)
         assertTrue(manager.state.value.hasPerplexityKey)
         assertTrue(manager.state.value.hasGithubPat)
         assertTrue(manager.state.value.hasMcpToken)
@@ -72,11 +77,14 @@ class EncryptedSettingsManagerTest {
 
         val cleared = manager.state.value
         assertFalse(cleared.hasLlmApiKey)
+        assertFalse(cleared.hasSupermemoryKey)
+        assertEquals("sage-7", cleared.supermemoryNamespace)
         assertFalse(cleared.hasPerplexityKey)
         assertFalse(cleared.hasGithubPat)
         assertFalse(cleared.hasMcpToken)
         assertFalse(cleared.hasDiscordBotToken)
         assertEquals("", manager.getLlmApiKey())
+        assertEquals("", manager.getSupermemoryApiKey())
         assertEquals("", manager.getPerplexityApiKey())
         assertEquals("", manager.getGithubPat())
         assertEquals("", manager.getMcpAuthToken())

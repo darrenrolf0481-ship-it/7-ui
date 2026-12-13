@@ -28,6 +28,11 @@ interface ToolExecutionBackend {
     suspend fun readCoarseLocation(): String
     suspend fun speakTts(text: String): String
     suspend fun triggerHapticPulse(pattern: String): String
+    suspend fun recallSupermemoryForContext(query: String): String = ""
+    suspend fun supermemorySearch(query: String, limit: Int = 5): String =
+        "ERROR: Supermemory search is not wired."
+    suspend fun supermemorySave(content: String): String =
+        "ERROR: Supermemory save is not wired."
     suspend fun perplexitySearch(query: String): String
     suspend fun githubListFiles(repo: String?, path: String?): String
     suspend fun githubGetFile(repo: String?, path: String): String
@@ -169,6 +174,27 @@ class ToolCallingOrchestrator(
         }
 
         // External tools (ALL OFF by default)
+        if (settings.supermemoryEnabled && settings.hasSupermemoryKey) {
+            list += LlmToolDefinition(
+                name = TOOL_SUPERMEMORY_SEARCH,
+                description = "Search Seven's Supermemory v5 cloud graph (namespace '${settings.supermemoryNamespace}') for long-term memories.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "query" to stringProp("Semantic memory query"),
+                        "limit" to mapOf("type" to "integer", "description" to "Max memories to return (1-15, default 5)")
+                    ),
+                    required = listOf("query")
+                )
+            )
+            list += LlmToolDefinition(
+                name = TOOL_SUPERMEMORY_SAVE,
+                description = "Store a new durable memory in Seven's Supermemory v5 cloud graph (namespace '${settings.supermemoryNamespace}', dreaming: instant).",
+                parametersSchema = objectSchema(
+                    properties = mapOf("content" to stringProp("Memory content to save")),
+                    required = listOf("content")
+                )
+            )
+        }
         if (settings.perplexityEnabled) {
             list += LlmToolDefinition(
                 name = TOOL_PERPLEXITY_SEARCH,
@@ -225,7 +251,10 @@ class ToolCallingOrchestrator(
         return list
     }
 
-    suspend fun buildSystemPrompt(settings: AppSettingsSnapshot): String = buildString {
+    suspend fun buildSystemPrompt(
+        settings: AppSettingsSnapshot,
+        userMessage: String = ""
+    ): String = buildString {
         appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
         if (settings.allowAiAvatarControl) {
             val hapticHint = if (settings.sensorHapticsEnabled) ", haptic=heartbeat|nudge|spark" else ""
@@ -240,6 +269,13 @@ class ToolCallingOrchestrator(
             if (memories.isNotBlank()) {
                 appendLine("\n[Memory Vault Context]")
                 appendLine(memories)
+            }
+            if (settings.supermemoryEnabled && settings.hasSupermemoryKey && userMessage.isNotBlank()) {
+                val cloudMemories = backend.recallSupermemoryForContext(userMessage)
+                if (cloudMemories.isNotBlank()) {
+                    appendLine("\n[Supermemory Cloud Context (${settings.supermemoryNamespace})]")
+                    appendLine(cloudMemories)
+                }
             }
         }
         if (settings.includeJournalContext) {
@@ -263,7 +299,7 @@ class ToolCallingOrchestrator(
         userMessage: String,
         snapshotBase64Jpeg: String? = null
     ): Result<OrchestratorResult> {
-        val systemPrompt = buildSystemPrompt(settings)
+        val systemPrompt = buildSystemPrompt(settings, userMessage)
         val enabledTools = buildEnabledTools(settings)
 
         val workingMessages = mutableListOf<LlmTurnMessage>()
@@ -410,6 +446,21 @@ class ToolCallingOrchestrator(
                     if (!settings.sensorHapticsEnabled) return blocked("Sensory Haptics is OFF.")
                     backend.triggerHapticPulse(args["pattern"]?.toString().orEmpty())
                 }
+                TOOL_SUPERMEMORY_SEARCH -> {
+                    if (!settings.supermemoryEnabled || !settings.hasSupermemoryKey) {
+                        return blocked("Supermemory cloud vault is OFF or missing an API key.")
+                    }
+                    val limit = ((args["limit"] as? Number)?.toInt()
+                        ?: args["limit"]?.toString()?.toIntOrNull()
+                        ?: 5).coerceIn(1, 15)
+                    backend.supermemorySearch(args["query"]?.toString().orEmpty(), limit)
+                }
+                TOOL_SUPERMEMORY_SAVE -> {
+                    if (!settings.supermemoryEnabled || !settings.hasSupermemoryKey) {
+                        return blocked("Supermemory cloud vault is OFF or missing an API key.")
+                    }
+                    backend.supermemorySave(args["content"]?.toString().orEmpty())
+                }
                 TOOL_PERPLEXITY_SEARCH -> {
                     if (!settings.perplexityEnabled) return blocked("Perplexity search is OFF.")
                     backend.perplexitySearch(args["query"]?.toString().orEmpty())
@@ -497,6 +548,8 @@ class ToolCallingOrchestrator(
         const val TOOL_COARSE_LOCATION = "coarse_location"
         const val TOOL_SPEAK_TTS = "speak_tts"
         const val TOOL_HAPTIC_PULSE = "haptic_pulse"
+        const val TOOL_SUPERMEMORY_SEARCH = "supermemory_search"
+        const val TOOL_SUPERMEMORY_SAVE = "supermemory_save"
         const val TOOL_PERPLEXITY_SEARCH = "perplexity_search"
         const val TOOL_GITHUB_LIST_FILES = "github_list_files"
         const val TOOL_GITHUB_GET_FILE = "github_get_file"

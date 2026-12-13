@@ -13,6 +13,7 @@ object EndpointValidator {
 
     private val SNOWFLAKE_REGEX = Regex("^[0-9]{17,20}$")
     private val GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+    private val SUPERMEMORY_NAMESPACE_REGEX = Regex("^[A-Za-z0-9._-]{1,64}$")
 
     /**
      * Allows strictly `https://` to any non-empty host, or `http://127.0.0.1` loopback.
@@ -83,5 +84,29 @@ object EndpointValidator {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return true // optional default repo
         return GITHUB_REPO_REGEX.matches(trimmed) && !trimmed.contains("..")
+    }
+
+    fun validateSupermemoryNamespace(raw: String): ValidationResult {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            return ValidationResult.Invalid("Supermemory namespace cannot be empty.")
+        }
+        if (trimmed == "." || trimmed == ".." || !SUPERMEMORY_NAMESPACE_REGEX.matches(trimmed)) {
+            return ValidationResult.Invalid("Namespace may only contain letters, digits, '.', '_', or '-' (max 64 chars).")
+        }
+        return ValidationResult.Valid(trimmed)
+    }
+
+    fun isValidSupermemoryUrl(raw: String): Boolean {
+        val validation = validateEndpointUrl(raw)
+        if (validation !is ValidationResult.Valid) return false
+        return try {
+            val uri = URI(validation.normalized)
+            uri.scheme?.equals("https", ignoreCase = true) == true &&
+                uri.host?.equals("api.supermemory.ai", ignoreCase = true) == true &&
+                uri.fragment == null
+        } catch (_: Exception) {
+            false
+        }
     }
 }
