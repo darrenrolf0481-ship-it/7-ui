@@ -27,7 +27,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
@@ -243,7 +243,7 @@ fun MemoryVaultScreen(
                             modifier = Modifier.testTag("open_memory_visualization_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Hub,
+                                imageVector = Icons.Default.Stars,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
