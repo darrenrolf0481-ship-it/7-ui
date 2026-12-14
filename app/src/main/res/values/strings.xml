@@ -39,4 +39,13 @@
     <string name="anchor_dream_log">Dream-Log</string>
     <string name="dream_log_title">DREAM-LOG</string>
     <string name="sensory_haptics_title">Sensory Haptics (Heartbeat &amp; Nudge)</string>
+    <string name="widget_stats_label">Seven Companion Stats</string>
+    <string name="widget_stats_description">Quick view of Seven resonance, mood, memories, journals, and dream-logs with one-tap shortcuts.</string>
+    <string name="widget_refresh_desc">Refresh companion stats</string>
+    <string name="nav_studio">Studio</string>
+    <string name="studio_title">SEVEN STUDIO</string>
+    <string name="studio_subtitle">GEMINI DOCS • AUDIO TRANSCRIBE • 3D ROOST</string>
+    <string name="studio_tab_docs">Docs</string>
+    <string name="studio_tab_audio">Audio</string>
+    <string name="studio_tab_3d">3D Roost</string>
 </resources>

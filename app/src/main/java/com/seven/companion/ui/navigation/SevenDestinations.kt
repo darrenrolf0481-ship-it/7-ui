@@ -4,9 +4,11 @@ import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
@@ -28,6 +30,9 @@ data object JournalRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object StudioRoute
 
 @Serializable
 data object CameraCaptureRoute
@@ -62,6 +67,13 @@ enum class SevenTopLevelDestination(
         selectedIcon = Icons.Filled.Book,
         unselectedIcon = Icons.Outlined.Book,
         testTag = "nav_tab_journal"
+    ),
+    STUDIO(
+        route = StudioRoute,
+        labelRes = R.string.nav_studio,
+        selectedIcon = Icons.Filled.AutoAwesome,
+        unselectedIcon = Icons.Outlined.AutoAwesome,
+        testTag = "nav_tab_studio"
     ),
     SETTINGS(
         route = SettingsRoute,

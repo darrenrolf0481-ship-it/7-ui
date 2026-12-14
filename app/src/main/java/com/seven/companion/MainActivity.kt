@@ -1,5 +1,6 @@
 package com.seven.companion
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,17 +9,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.seven.companion.ai.configureAppCheck
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.navigation.SevenMainScaffold
 import com.seven.companion.ui.theme.SevenTheme
 import com.seven.companion.ui.theme.isDarkThemeResolved
+import com.seven.companion.widget.SevenWidgetRoutes
 
 class MainActivity : ComponentActivity() {
+    private val pendingWidgetDestination = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
+        captureWidgetDestination(intent)
         val app = application as SevenApplication
 
         setContent {
@@ -42,8 +50,25 @@ class MainActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 dynamicColor = settings.dynamicColorEnabled
             ) {
-                SevenMainScaffold(viewModel = vm)
+                SevenMainScaffold(
+                    viewModel = vm,
+                    pendingWidgetDestination = pendingWidgetDestination.value,
+                    onConsumeWidgetDestination = { pendingWidgetDestination.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureWidgetDestination(intent)
+    }
+
+    private fun captureWidgetDestination(intent: Intent?) {
+        val dest = intent?.getStringExtra(SevenWidgetRoutes.EXTRA_WIDGET_DESTINATION)
+        if (!dest.isNullOrBlank()) {
+            pendingWidgetDestination.value = dest
         }
     }
 }

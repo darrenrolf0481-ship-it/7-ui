@@ -28,14 +28,26 @@ import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.sensors.HapticPulsePolicy
 import com.seven.companion.sensors.InMemoryCameraSnapshot
 import com.seven.companion.ui.theme.AppThemeMode
+import com.seven.companion.widget.SevenWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class JournalSection { DAILY_JOURNAL, DREAM_LOG }
+
+private data class WidgetSyncCounts(
+    val memories: Int,
+    val pinned: Int,
+    val journals: Int,
+    val dreams: Int,
+    val docs: Int
+)
 
 class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
@@ -119,6 +131,28 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     val pendingJournalSection: StateFlow<JournalSection?> = _pendingJournalSection.asStateFlow()
 
     private var lastBreadcrumbId: String? = null
+
+    init {
+        viewModelScope.launch {
+            val countsFlow = combine(
+                app.repository.memoryCount,
+                app.repository.pinnedMemoryCount,
+                app.repository.journalCount,
+                app.repository.dreamLogCount,
+                app.repository.documentCount
+            ) { mem, pinned, jrn, dreams, docs ->
+                WidgetSyncCounts(mem, pinned, jrn, dreams, docs)
+            }
+            combine(countsFlow, _avatarConfig) { counts, avatar ->
+                counts to Triple(avatar.mood, avatar.phi, avatar.energy)
+            }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    SevenWidgetUpdater.refreshAll(app)
+                }
+        }
+    }
 
     fun setChatDraft(text: String) {
         _pendingChatDraft.value = text
