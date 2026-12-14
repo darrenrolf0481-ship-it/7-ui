@@ -36,4 +36,15 @@ class EndpointValidatorTest {
         assertEquals(setOf("111111111111111111", "222222222222222222"), parsed)
         assertFalse(EndpointValidator.validateSnowflakeList("111111111111111111, invalid_id").isValid)
     }
+
+    @Test
+    fun allowsPublicFcFdDomainsWhileBlockingIpv6UlaAndMappedLoopback() {
+        assertTrue(EndpointValidator.validatePublicWebUrl("https://fda.gov/drugs").isValid)
+        assertTrue(EndpointValidator.validatePublicWebUrl("https://fdroid.org/packages/").isValid)
+        assertTrue(EndpointValidator.validatePublicWebUrl("https://fcbarcelona.com/en/").isValid)
+
+        assertFalse(EndpointValidator.validatePublicWebUrl("https://[fc00::1]/secret").isValid)
+        assertFalse(EndpointValidator.validatePublicWebUrl("https://[fd12:3456::1]/secret").isValid)
+        assertFalse(EndpointValidator.validatePublicWebUrl("https://[::ffff:127.0.0.1]/admin").isValid)
+    }
 }

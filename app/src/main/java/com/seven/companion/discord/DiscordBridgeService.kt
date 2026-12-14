@@ -49,12 +49,6 @@ class DiscordBridgeService : Service() {
         val snap = settings.state.value
         val botToken = settings.getDiscordBotToken()
 
-        if (!snap.discordEnabled || botToken.isBlank()) {
-            app.diagnosticLog.record(DiagnosticAction.DISCORD_START, false)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         ensureNotificationChannel()
         val notification = buildNotification()
         try {
@@ -65,6 +59,15 @@ class DiscordBridgeService : Service() {
             }
         } catch (_: Exception) {
             app.diagnosticLog.record(DiagnosticAction.DISCORD_START, false)
+            _isRunning.value = false
+            _bridgeStatus.value = "OFF"
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!snap.discordEnabled || botToken.isBlank()) {
+            app.diagnosticLog.record(DiagnosticAction.DISCORD_START, false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             _isRunning.value = false
             _bridgeStatus.value = "OFF"
             stopSelf()
@@ -279,10 +282,9 @@ class DiscordBridgeService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, DiscordBridgeService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            _isRunning.value = false
+            _bridgeStatus.value = "OFF"
+            context.stopService(Intent(context, DiscordBridgeService::class.java))
         }
     }
 }

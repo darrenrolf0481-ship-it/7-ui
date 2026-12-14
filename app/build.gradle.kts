@@ -7,7 +7,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
+}
+
+if (
+    file("google-services.json").isFile ||
+    file("src/debug/google-services.json").isFile ||
+    file("src/release/google-services.json").isFile
+) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {

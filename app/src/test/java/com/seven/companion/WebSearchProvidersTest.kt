@@ -92,5 +92,15 @@ class WebSearchProvidersTest {
         assertTrue(EndpointValidator.validatePublicWebUrl("https://www.nationalgeographic.com/animals") is ValidationResult.Valid)
         assertTrue(EndpointValidator.validatePublicWebUrl("https://127.0.0.1/internal") is ValidationResult.Invalid)
         assertTrue(EndpointValidator.validatePublicWebUrl("http://www.nationalgeographic.com/animals") is ValidationResult.Invalid)
+
+        val ddgLiteReversedAttrs = """
+            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Ffda.gov%2Fnews" class='result-link'>FDA News &amp;lt;Test&amp;gt; &#128512;</a>
+            <td class='result-snippet'>Official public update.</td>
+        """.trimIndent()
+        val liteHits = clients.parseDuckDuckGoLite(ddgLiteReversedAttrs)
+        assertEquals(1, liteHits.size)
+        assertEquals("https://fda.gov/news", liteHits[0].second)
+        assertTrue(liteHits[0].first.contains("&lt;Test&gt;"))
+        assertTrue(liteHits[0].first.contains("\uD83D\uDE00"))
     }
 }

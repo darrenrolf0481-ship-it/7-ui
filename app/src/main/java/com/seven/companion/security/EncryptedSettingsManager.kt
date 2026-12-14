@@ -22,13 +22,32 @@ class AndroidEncryptedKeyValueStore(context: Context) : SecureKeyValueStore {
     private val prefs: SharedPreferences
 
     init {
-        val masterKey = MasterKey.Builder(context.applicationContext)
+        val appContext = context.applicationContext
+        prefs = try {
+            createEncryptedPrefs(appContext)
+        } catch (_: Exception) {
+            // Recover from corrupted Android Keystore / Tink keyset after OS update or restore.
+            // Still strictly EncryptedSharedPreferences; NEVER falls back to plaintext.
+            runCatching { appContext.deleteSharedPreferences(PREFS_FILE_NAME) }
+            runCatching {
+                val ks = java.security.KeyStore.getInstance("AndroidKeyStore")
+                ks.load(null)
+                if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                    ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+                }
+            }
+            createEncryptedPrefs(appContext)
+        }
+    }
+
+    private fun createEncryptedPrefs(appContext: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(appContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
 
         // Strictly EncryptedSharedPreferences backed by Android Keystore; NEVER falls back to plaintext.
-        prefs = EncryptedSharedPreferences.create(
-            context.applicationContext,
+        return EncryptedSharedPreferences.create(
+            appContext,
             PREFS_FILE_NAME,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,

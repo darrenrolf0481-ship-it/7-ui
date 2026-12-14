@@ -48,4 +48,22 @@ class AvatarDirectiveParserTest {
         assertEquals(0.45f, res.config.phi, 0.0001f)
         assertNull(res.requestedHaptic)
     }
+
+    @Test
+    fun ignoresNonFiniteEnergyAndPhiAndSerializesSafely() {
+        val initial = AvatarConfig(energy = Float.NaN, phi = Float.POSITIVE_INFINITY)
+        val clamped = initial.clamped()
+        assertTrue(clamped.energy.isFinite() && clamped.energy in 0f..1f)
+        assertTrue(clamped.phi.isFinite() && clamped.phi in 0f..1f)
+
+        val res = AvatarDirectiveParser.parseAndStrip(
+            rawText = "Hello [[avatar: energy=NaN, phi=Infinity, mood=calm]]",
+            current = clamped,
+            allowAiControl = true
+        )
+        assertTrue(res.config.energy.isFinite())
+        assertTrue(res.config.phi.isFinite())
+        val json = AvatarConfig.toJson(res.config)
+        assertTrue(json.contains("\"mood\""))
+    }
 }

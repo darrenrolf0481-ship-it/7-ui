@@ -129,7 +129,7 @@ class SevenRepository(
             title = title.trim().ifEmpty { "Morning Report ${date.trim()}" },
             summary = summary.trim(),
             themes = themes.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", "),
-            phiPeak = phiPeak.coerceIn(0f, 1f),
+            phiPeak = if (phiPeak.isFinite()) phiPeak.coerceIn(0f, 1f) else 0.75f,
             createdAt = createdAt ?: now,
             updatedAt = now
         )
@@ -231,7 +231,7 @@ class SevenRepository(
                 title = it.title,
                 summary = it.summary,
                 themes = it.themes,
-                phiPeak = it.phiPeak.coerceIn(0f, 1f),
+                phiPeak = if (it.phiPeak.isFinite()) it.phiPeak.coerceIn(0f, 1f) else 0.75f,
                 createdAt = it.createdAt,
                 updatedAt = it.updatedAt
             )

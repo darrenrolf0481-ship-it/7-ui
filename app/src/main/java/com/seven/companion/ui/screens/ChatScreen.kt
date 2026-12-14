@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.VideoFile
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -153,7 +153,7 @@ fun ChatScreen(
         val total = layout.totalItemsCount
         val nearBottom = lastVisible < 0 || total == 0 || lastVisible >= total - 2
         if (!nearBottom) return@LaunchedEffect
-        val target = messages.lastIndex + if (isSending) 1 else 0
+        val target = if (messages.isEmpty()) 1 else messages.lastIndex + if (isSending) 1 else 0
         if (target >= 0) {
             listState.animateScrollToItem(target)
         }
@@ -909,7 +909,7 @@ private fun ChatBubble(
                     if (!isUser && ttsEnabled) {
                         IconButton(onClick = onSpeak, modifier = Modifier.size(48.dp)) {
                             Icon(
-                                imageVector = Icons.Default.VolumeUp,
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = "Speak reply aloud",
                                 tint = colors.primary,
                                 modifier = Modifier.size(16.dp)

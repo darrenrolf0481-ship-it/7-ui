@@ -48,26 +48,30 @@ class SafBackupManager(
             // 1. Write lossless timestamped JSON bundle
             writeTextFileInPlace(rootDir, tree.jsonFileName, "application/json", tree.jsonContent)
 
-            // 2. Write Obsidian Markdown hierarchy (updated in place so Obsidian never accumulates duplicates)
+            // 2. Write Obsidian Markdown hierarchy (updated in place with cached directory listings to avoid O(N^2) SAF IPC)
             val obsidianDir = getOrCreateDirectory(rootDir, "Obsidian")
             val journalsDir = getOrCreateDirectory(obsidianDir, "Journals")
             val memoriesDir = getOrCreateDirectory(obsidianDir, "Memories")
             val dreamsDir = getOrCreateDirectory(obsidianDir, "Dreams")
 
+            val journalsCache = indexDirectoryFiles(journalsDir)
             for ((name, content) in tree.journalMarkdownFiles) {
-                writeTextFileInPlace(journalsDir, name, "text/markdown", content)
+                writeTextFileInPlace(journalsDir, name, "text/markdown", content, journalsCache)
             }
-            writeTextFileInPlace(memoriesDir, "Memories Index.md", "text/markdown", tree.memoryIndexMarkdown)
+            val memoriesCache = indexDirectoryFiles(memoriesDir)
+            writeTextFileInPlace(memoriesDir, "Memories Index.md", "text/markdown", tree.memoryIndexMarkdown, memoriesCache)
             for ((name, content) in tree.memoryMarkdownFiles) {
-                writeTextFileInPlace(memoriesDir, name, "text/markdown", content)
+                writeTextFileInPlace(memoriesDir, name, "text/markdown", content, memoriesCache)
             }
+            val dreamsCache = indexDirectoryFiles(dreamsDir)
             for ((name, content) in tree.dreamLogMarkdownFiles) {
-                writeTextFileInPlace(dreamsDir, name, "text/markdown", content)
+                writeTextFileInPlace(dreamsDir, name, "text/markdown", content, dreamsCache)
             }
             if (documents.isNotEmpty()) {
                 val docsDir = getOrCreateDirectory(obsidianDir, "Documents")
+                val docsCache = indexDirectoryFiles(docsDir)
                 tree.documentsIndexMarkdown?.let { idx ->
-                    writeTextFileInPlace(docsDir, "Documents Index.md", "text/markdown", idx)
+                    writeTextFileInPlace(docsDir, "Documents Index.md", "text/markdown", idx, docsCache)
                 }
                 for ((doc, bytes) in docPayloads) {
                     if (bytes != null) {
@@ -75,7 +79,8 @@ class SafBackupManager(
                             parent = docsDir,
                             fileName = BackupSerializer.externalDocumentFilename(doc),
                             mimeType = doc.mimeType,
-                            bytes = bytes
+                            bytes = bytes,
+                            existingFiles = docsCache
                         )
                     }
                 }
@@ -108,9 +113,19 @@ class SafBackupManager(
                 )
             } ?: throw IllegalStateException("Unable to open selected backup file.")
 
-            val report = repository.importBundleNonDestructive(bundle)
+            // Normalize blank document IDs once before import so Room rows and local binary filenames match.
+            val normalizedDocs = bundle.documents.map { doc ->
+                if (doc.id.isBlank()) doc.copy(id = java.util.UUID.randomUUID().toString()) else doc
+            }
+            val normalizedBundle = if (normalizedDocs != bundle.documents) {
+                bundle.copy(documents = normalizedDocs)
+            } else {
+                bundle
+            }
+
+            val report = repository.importBundleNonDestructive(normalizedBundle)
             // Restore decoded binary document payloads into app-private filesDir/documents/
-            for (doc in bundle.documents) {
+            for (doc in normalizedBundle.documents) {
                 val encoded = doc.contentBase64?.takeIf { it.isNotBlank() } ?: continue
                 val decoded = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull() ?: continue
                 if (decoded.size <= DocumentStorageManager.MAX_DOCUMENT_BYTES) {
@@ -148,25 +163,40 @@ class SafBackupManager(
             ?: throw IllegalStateException("Could not create folder: $name")
     }
 
+    private fun indexDirectoryFiles(parent: DocumentFile): MutableMap<String, DocumentFile> {
+        val map = HashMap<String, DocumentFile>()
+        parent.listFiles().forEach { child ->
+            val name = child.name
+            if (name != null && child.isFile) {
+                map[name] = child
+            }
+        }
+        return map
+    }
+
     private fun writeTextFileInPlace(
         parent: DocumentFile,
         fileName: String,
         mimeType: String,
-        content: String
-    ) = writeBinaryFileInPlace(parent, fileName, mimeType, content.toByteArray(StandardCharsets.UTF_8))
+        content: String,
+        existingFiles: MutableMap<String, DocumentFile>? = null
+    ) = writeBinaryFileInPlace(parent, fileName, mimeType, content.toByteArray(StandardCharsets.UTF_8), existingFiles)
 
     private fun writeBinaryFileInPlace(
         parent: DocumentFile,
         fileName: String,
         mimeType: String,
-        bytes: ByteArray
+        bytes: ByteArray,
+        existingFiles: MutableMap<String, DocumentFile>? = null
     ) {
-        val existing = parent.findFile(fileName)
+        val existing = existingFiles?.get(fileName) ?: parent.findFile(fileName)
         val target = if (existing != null && existing.isFile) {
             existing
         } else {
-            parent.createFile(mimeType.ifBlank { "application/octet-stream" }, fileName)
+            val created = parent.createFile(mimeType.ifBlank { "application/octet-stream" }, fileName)
                 ?: throw IllegalStateException("Could not create file: $fileName")
+            existingFiles?.put(fileName, created)
+            created
         }
         // "wt" truncates in place so updates never leave trailing bytes or duplicate files
         context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->

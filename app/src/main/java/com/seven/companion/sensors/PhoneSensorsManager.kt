@@ -23,6 +23,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -38,7 +39,10 @@ import com.seven.companion.network.PiperTtsClient
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticLog
 import com.seven.companion.security.EncryptedSettingsManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -48,6 +52,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -146,6 +151,11 @@ class PhoneSensorsManager(
             }
             diagnosticLog.record(DiagnosticAction.SENSOR_DEVICE, true)
             Result.success(reading)
+        } catch (e: TimeoutCancellationException) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_DEVICE, false)
+            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.SENSOR_DEVICE, false)
             Result.failure(e)
@@ -211,6 +221,11 @@ class PhoneSensorsManager(
             )
             diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, true)
             Result.success(reading)
+        } catch (e: TimeoutCancellationException) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, false)
+            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.SENSOR_LOCATION, false)
             Result.failure(e)
@@ -256,7 +271,15 @@ class PhoneSensorsManager(
                     lm.removeUpdates(this)
                     if (cont.isActive) cont.resume(loc)
                 }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+
+                override fun onProviderEnabled(provider: String) = Unit
+
+                override fun onProviderDisabled(provider: String) = Unit
             }
+            @Suppress("DEPRECATION")
             lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
             cont.invokeOnCancellation { lm.removeUpdates(listener) }
         }
@@ -308,39 +331,35 @@ class PhoneSensorsManager(
         return speakWithDeviceTtsOnce(validated)
     }
 
-    private suspend fun playWavBytesOnce(wavBytes: ByteArray): Result<Unit> {
-        val tempFile = withContext(Dispatchers.IO) {
-            File(context.cacheDir, "seven_piper_${UUID.randomUUID()}.wav").apply {
-                writeBytes(wavBytes)
-            }
-        }
+    private suspend fun playWavBytesOnce(wavBytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
+        val tempFile = File(context.cacheDir, "seven_piper_${UUID.randomUUID()}.wav")
         var player: MediaPlayer? = null
-        return try {
+        try {
+            tempFile.writeBytes(wavBytes)
             withTimeout(45_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
-                    val mp = MediaPlayer().apply {
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
-                        setDataSource(tempFile.absolutePath)
-                        setOnCompletionListener {
-                            if (cont.isActive) cont.resume(Unit)
-                        }
-                        setOnErrorListener { _, what, extra ->
-                            if (cont.isActive) {
-                                cont.resumeWithException(
-                                    IllegalStateException("Piper audio playback error ($what/$extra).")
-                                )
-                            }
-                            true
-                        }
-                        prepare()
-                        start()
-                    }
+                    val mp = MediaPlayer()
                     player = mp
+                    mp.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    mp.setDataSource(tempFile.absolutePath)
+                    mp.setOnCompletionListener {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                    mp.setOnErrorListener { _, what, extra ->
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                IllegalStateException("Piper audio playback error ($what/$extra).")
+                            )
+                        }
+                        true
+                    }
+                    mp.prepare()
+                    mp.start()
                     cont.invokeOnCancellation {
                         runCatching { if (mp.isPlaying) mp.stop() }
                         runCatching { mp.release() }
@@ -348,7 +367,9 @@ class PhoneSensorsManager(
                 }
             }
             Result.success(Unit)
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Piper audio playback timed out.", e))
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
@@ -364,13 +385,14 @@ class PhoneSensorsManager(
     }
 
     private suspend fun speakWithDeviceTtsOnce(validated: String): Result<Unit> {
-        var tts: TextToSpeech? = null
+        val ttsRef = AtomicReference<TextToSpeech?>(null)
         return try {
             withTimeout(25_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     val utteranceId = UUID.randomUUID().toString()
-                    tts = TextToSpeech(context.applicationContext) { status ->
-                        val engine = tts
+                    lateinit var created: TextToSpeech
+                    created = TextToSpeech(context.applicationContext) { status ->
+                        val engine = ttsRef.get() ?: runCatching { created }.getOrNull()
                         if (status != TextToSpeech.SUCCESS || engine == null) {
                             if (cont.isActive) cont.resumeWithException(IllegalStateException("TTS init failed."))
                             return@TextToSpeech
@@ -393,20 +415,28 @@ class PhoneSensorsManager(
                             cont.resumeWithException(IllegalStateException("TTS speak call failed."))
                         }
                     }
+                    ttsRef.set(created)
                     cont.invokeOnCancellation {
-                        try { tts?.stop() } catch (_: Exception) {}
-                        try { tts?.shutdown() } catch (_: Exception) {}
+                        val engine = ttsRef.getAndSet(null)
+                        try { engine?.stop() } catch (_: Exception) {}
+                        try { engine?.shutdown() } catch (_: Exception) {}
                     }
                 }
             }
             diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
+            Result.failure(IllegalStateException("Device TTS playback timed out.", e))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
             Result.failure(e)
         } finally {
-            try { tts?.stop() } catch (_: Exception) {}
-            try { tts?.shutdown() } catch (_: Exception) {}
+            val engine = ttsRef.getAndSet(null)
+            try { engine?.stop() } catch (_: Exception) {}
+            try { engine?.shutdown() } catch (_: Exception) {}
         }
     }
 
@@ -495,13 +525,16 @@ class PhoneSensorsManager(
             diagnosticLog.record(DiagnosticAction.SENSOR_CAMERA, false)
             Result.failure(e)
         } finally {
-            withContext(Dispatchers.Main.immediate) {
-                try {
-                    boundCapture?.let { cameraProvider?.unbind(it) }
-                } catch (_: Exception) {
+            try {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    try {
+                        boundCapture?.let { cameraProvider?.unbind(it) }
+                    } catch (_: Exception) {
+                    }
                 }
+            } finally {
+                executor.shutdown()
             }
-            executor.shutdown()
         }
     }
 

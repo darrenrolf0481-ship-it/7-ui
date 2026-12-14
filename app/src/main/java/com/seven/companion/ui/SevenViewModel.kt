@@ -186,7 +186,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         val all = memories.value
         if (all.isEmpty()) return null
         val pinned = all.filter { it.pinned }
-        val pool = if (pinned.isNotEmpty()) pinned else all
+        val pool = if (pinned.size > 1 || (pinned.size == 1 && all.size == 1)) pinned else all
         val candidates = if (pool.size > 1 && lastBreadcrumbId != null) {
             pool.filterNot { it.id == lastBreadcrumbId }.ifEmpty { pool }
         } else {
@@ -322,46 +322,47 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
         _isSending.value = true
         viewModelScope.launch {
-            _chatStatusMessage.value = null
-            _pendingSnapshot.value = null
-            _pendingAttachments.value = emptyList()
-
-            val basePrompt = when {
-                text.isNotEmpty() -> text
-                snapshot != null && attachments.isEmpty() -> "Describe the attached in-memory snapshot."
-                else -> "Please analyze the attached file(s)."
-            }
-            val attachmentSummary = attachments.joinToString(", ") {
-                "${it.displayName} (${it.summaryLabel})"
-            }
-            val displayContent = when {
-                attachments.isEmpty() -> basePrompt
-                text.isNotEmpty() -> "$text\n\n[Attached: $attachmentSummary]"
-                else -> "[Attached: $attachmentSummary]"
-            }
-            val contextBlocks = attachments.mapNotNull { it.textContext.takeIf { ctx -> ctx.isNotBlank() } }
-            val llmPrompt = if (contextBlocks.isEmpty()) {
-                basePrompt
-            } else {
-                buildString {
-                    appendLine(basePrompt)
-                    appendLine()
-                    append(contextBlocks.joinToString("\n\n"))
-                }.trim()
-            }
-            val llmAttachments = attachments.flatMap { it.llmAttachments }
-
-            val priorMessages = app.repository.getChatSnapshot()
-                .takeLast(24)
-                .map { LlmTurnMessage(role = it.role, content = it.content) }
-
-            val userMessageId = app.repository.appendChatMessage(
-                role = "user",
-                content = displayContent,
-                hasSnapshotAttachment = snapshot != null || attachments.isNotEmpty()
-            )
-
+            var userMessageId: Long? = null
             try {
+                _chatStatusMessage.value = null
+                _pendingSnapshot.value = null
+                _pendingAttachments.value = emptyList()
+
+                val basePrompt = when {
+                    text.isNotEmpty() -> text
+                    snapshot != null && attachments.isEmpty() -> "Describe the attached in-memory snapshot."
+                    else -> "Please analyze the attached file(s)."
+                }
+                val attachmentSummary = attachments.joinToString(", ") {
+                    "${it.displayName} (${it.summaryLabel})"
+                }
+                val displayContent = when {
+                    attachments.isEmpty() -> basePrompt
+                    text.isNotEmpty() -> "$text\n\n[Attached: $attachmentSummary]"
+                    else -> "[Attached: $attachmentSummary]"
+                }
+                val contextBlocks = attachments.mapNotNull { it.textContext.takeIf { ctx -> ctx.isNotBlank() } }
+                val llmPrompt = if (contextBlocks.isEmpty()) {
+                    basePrompt
+                } else {
+                    buildString {
+                        appendLine(basePrompt)
+                        appendLine()
+                        append(contextBlocks.joinToString("\n\n"))
+                    }.trim()
+                }
+                val llmAttachments = attachments.flatMap { it.llmAttachments }
+
+                val priorMessages = app.repository.getChatSnapshot()
+                    .takeLast(24)
+                    .map { LlmTurnMessage(role = it.role, content = it.content) }
+
+                userMessageId = app.repository.appendChatMessage(
+                    role = "user",
+                    content = displayContent,
+                    hasSnapshotAttachment = snapshot != null || attachments.isNotEmpty()
+                )
+
                 val result = app.orchestrator.runConversationTurn(
                     settings = snap,
                     apiKey = apiKey,
@@ -401,9 +402,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     },
                     onFailure = { err ->
                         app.repository.deleteChatMessage(userMessageId)
-                        _pendingSnapshot.value = snapshot
-                        _pendingAttachments.value = attachments
-                        if (text.isNotEmpty()) {
+                        if (_pendingSnapshot.value == null) _pendingSnapshot.value = snapshot
+                        if (_pendingAttachments.value.isEmpty()) _pendingAttachments.value = attachments
+                        if (text.isNotEmpty() && _pendingChatDraft.value.isNullOrBlank()) {
                             _pendingChatDraft.value = text
                         }
                         _chatStatusMessage.value = err.message ?: "Request failed."
@@ -412,10 +413,10 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             } catch (err: kotlinx.coroutines.CancellationException) {
                 throw err
             } catch (err: Exception) {
-                app.repository.deleteChatMessage(userMessageId)
-                _pendingSnapshot.value = snapshot
-                _pendingAttachments.value = attachments
-                if (text.isNotEmpty()) {
+                userMessageId?.let { runCatching { app.repository.deleteChatMessage(it) } }
+                if (_pendingSnapshot.value == null) _pendingSnapshot.value = snapshot
+                if (_pendingAttachments.value.isEmpty()) _pendingAttachments.value = attachments
+                if (text.isNotEmpty() && _pendingChatDraft.value.isNullOrBlank()) {
                     _pendingChatDraft.value = text
                 }
                 _chatStatusMessage.value = err.message ?: "Request failed."
@@ -716,23 +717,26 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         if (_isTestingPiper.value) return
         viewModelScope.launch {
             _isTestingPiper.value = true
-            _piperStatusMessage.value = "Checking Piper TTS server..."
-            val health = app.piperTtsClient.checkHealth(endpoint)
-            health.fold(
-                onSuccess = { status ->
-                    val voicesRes = app.piperTtsClient.listVoices(endpoint)
-                    val voices = voicesRes.getOrDefault(emptyList())
-                    _piperVoices.value = voices
-                    val activeLabel = status.activeVoice.ifBlank { "default" }
-                    _piperStatusMessage.value =
-                        "Connected (${status.engine}) · ${status.installedVoices} voice(s) · active: $activeLabel"
-                },
-                onFailure = { err ->
-                    _piperVoices.value = emptyList()
-                    _piperStatusMessage.value = err.message ?: "Could not reach Piper TTS server."
-                }
-            )
-            _isTestingPiper.value = false
+            try {
+                _piperStatusMessage.value = "Checking Piper TTS server..."
+                val health = app.piperTtsClient.checkHealth(endpoint)
+                health.fold(
+                    onSuccess = { status ->
+                        val voicesRes = app.piperTtsClient.listVoices(endpoint)
+                        val voices = voicesRes.getOrDefault(emptyList())
+                        _piperVoices.value = voices
+                        val activeLabel = status.activeVoice.ifBlank { "default" }
+                        _piperStatusMessage.value =
+                            "Connected (${status.engine}) · ${status.installedVoices} voice(s) · active: $activeLabel"
+                    },
+                    onFailure = { err ->
+                        _piperVoices.value = emptyList()
+                        _piperStatusMessage.value = err.message ?: "Could not reach Piper TTS server."
+                    }
+                )
+            } finally {
+                _isTestingPiper.value = false
+            }
         }
     }
 

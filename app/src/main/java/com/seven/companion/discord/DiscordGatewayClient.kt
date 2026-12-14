@@ -43,78 +43,117 @@ class DiscordGatewayClient(
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private var webSocket: WebSocket? = null
-    private var heartbeatJob: Job? = null
-    private var reconnectJob: Job? = null
-    private var lastSequence: Long? = null
-    private var sessionId: String? = null
-    private var gatewayUrl: String = GATEWAY_URL
-    private var policy: DiscordBridgePolicy? = null
-    private var shouldRun: Boolean = false
-    private var reconnectAttempt: Int = 0
+    private val stateLock = Any()
+    @Volatile private var webSocket: WebSocket? = null
+    @Volatile private var heartbeatJob: Job? = null
+    @Volatile private var reconnectJob: Job? = null
+    @Volatile private var lastSequence: Long? = null
+    @Volatile private var sessionId: String? = null
+    @Volatile private var gatewayUrl: String = GATEWAY_URL
+    @Volatile private var policy: DiscordBridgePolicy? = null
+    @Volatile private var shouldRun: Boolean = false
+    @Volatile private var reconnectAttempt: Int = 0
 
     fun connect() {
-        shouldRun = true
-        reconnectAttempt = 0
+        synchronized(stateLock) {
+            shouldRun = true
+            reconnectAttempt = 0
+        }
         openSocket(gatewayUrl)
     }
 
     fun disconnect() {
-        shouldRun = false
-        reconnectJob?.cancel()
-        reconnectJob = null
-        heartbeatJob?.cancel()
-        heartbeatJob = null
-        val socket = webSocket
-        webSocket = null
+        val socket: WebSocket?
+        synchronized(stateLock) {
+            shouldRun = false
+            reconnectJob?.cancel()
+            reconnectJob = null
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            socket = webSocket
+            webSocket = null
+        }
         socket?.close(1000, "User stopped")
         onStatusChanged("STOPPED")
     }
 
     private fun openSocket(url: String) {
-        heartbeatJob?.cancel()
-        val previous = webSocket
-        webSocket = null
+        val previous: WebSocket?
+        synchronized(stateLock) {
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            previous = webSocket
+            webSocket = null
+        }
         previous?.cancel()
 
         onStatusChanged(if (sessionId == null) "CONNECTING" else "RECONNECTING")
         val request = Request.Builder().url(url).build()
-        val socket = wsClient.newWebSocket(request, Listener())
-        webSocket = socket
-    }
-
-    private fun scheduleReconnect() {
-        if (!shouldRun) return
-        if (reconnectJob?.isActive == true) return
-        val waitMs = (1_000L shl reconnectAttempt.coerceAtMost(5)).coerceAtMost(30_000L)
-        reconnectAttempt += 1
-        reconnectJob = scope.launch(Dispatchers.IO) {
-            onStatusChanged("RECONNECTING")
-            delay(waitMs)
-            if (!isActive || !shouldRun) return@launch
-            openSocket(gatewayUrl)
+        synchronized(stateLock) {
+            if (!shouldRun) return
+            val socket = wsClient.newWebSocket(request, Listener())
+            webSocket = socket
         }
     }
 
-    private fun handleSocketEnded(socket: WebSocket, failed: Boolean) {
-        if (socket !== webSocket || !shouldRun) return
-        webSocket = null
-        heartbeatJob?.cancel()
-        if (failed) {
+    private fun scheduleReconnect() {
+        synchronized(stateLock) {
+            if (!shouldRun) return
+            if (reconnectJob?.isActive == true) return
+            val waitMs = (1_000L shl reconnectAttempt.coerceAtMost(5)).coerceAtMost(30_000L)
+            reconnectAttempt += 1
+            reconnectJob = scope.launch(Dispatchers.IO) {
+                onStatusChanged("RECONNECTING")
+                delay(waitMs)
+                if (!isActive || !shouldRun) return@launch
+                openSocket(gatewayUrl)
+            }
+        }
+    }
+
+    private fun handleSocketEnded(socket: WebSocket, failed: Boolean, closeCode: Int? = null) {
+        val shouldRetry: Boolean
+        synchronized(stateLock) {
+            if (socket !== webSocket || !shouldRun) return
+            webSocket = null
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            val isFatalClose = closeCode in FATAL_GATEWAY_CLOSE_CODES
+            if (isFatalClose) {
+                shouldRun = false
+                shouldRetry = false
+            } else {
+                shouldRetry = true
+            }
+        }
+        if (failed || closeCode in FATAL_GATEWAY_CLOSE_CODES) {
             diagnosticLog.record(DiagnosticAction.DISCORD_GATEWAY, false)
+        }
+        if (!shouldRetry) {
+            val status = when (closeCode) {
+                4004 -> "AUTH_FAILED"
+                4013, 4014 -> "INTENTS_ERROR"
+                else -> "STOPPED ($closeCode)"
+            }
+            onStatusChanged(status)
+            return
         }
         scheduleReconnect()
     }
 
     private inner class Listener : WebSocketListener() {
+        private fun isCurrentSocket(candidate: WebSocket): Boolean = synchronized(stateLock) {
+            candidate === this@DiscordGatewayClient.webSocket
+        }
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            if (webSocket !== this@DiscordGatewayClient.webSocket) return
+            if (!isCurrentSocket(webSocket)) return
             diagnosticLog.record(DiagnosticAction.DISCORD_GATEWAY, true)
             onStatusChanged("HANDSHAKING")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (webSocket !== this@DiscordGatewayClient.webSocket) return
+            if (!isCurrentSocket(webSocket)) return
             handlePayload(webSocket, text)
         }
 
@@ -123,7 +162,7 @@ class DiscordGatewayClient(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            handleSocketEnded(webSocket, failed = false)
+            handleSocketEnded(webSocket, failed = false, closeCode = code)
         }
     }
 
@@ -319,6 +358,7 @@ class DiscordGatewayClient(
     companion object {
         const val GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json"
         const val MAX_ATTACHMENTS_PER_MESSAGE = 4
+        private val FATAL_GATEWAY_CLOSE_CODES = setOf(4004, 4010, 4011, 4012, 4013, 4014)
 
         fun parseAttachments(raw: Any?): List<DiscordAttachment> {
             val items = raw as? List<*> ?: return emptyList()

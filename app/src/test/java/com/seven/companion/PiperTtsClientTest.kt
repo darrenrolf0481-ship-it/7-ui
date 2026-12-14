@@ -4,7 +4,6 @@ import com.seven.companion.network.HttpClientFactory
 import com.seven.companion.network.PiperTtsClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -15,26 +14,14 @@ import kotlin.concurrent.thread
 class PiperTtsClientTest {
 
     @Test
-    fun normalizesAndValidatesEndpointsStrictly() {
-        assertEquals(
-            "http://127.0.0.1:5000",
-            PiperTtsClient.normalizeBaseUrl("http://127.0.0.1:5000/api/tts/")
-        )
-        assertTrue(PiperTtsClient.validateAndNormalizeBaseUrl("http://127.0.0.1:5000/api/tts").isSuccess)
-        assertTrue(PiperTtsClient.validateAndNormalizeBaseUrl("https://tts.example.com").isSuccess)
-        assertTrue(PiperTtsClient.validateAndNormalizeBaseUrl("http://192.168.1.5:5000").isFailure)
-        assertTrue(PiperTtsClient.validateAndNormalizeBaseUrl("http://localhost:5000").isFailure)
-    }
+    fun rejectsCleartextNonLoopbackEndpointsAndFormatsVoiceLabels() = runBlocking {
+        val client = PiperTtsClient(HttpClientFactory.createStandardClient())
+        assertTrue(client.checkHealth("http://192.168.1.5:5000").isFailure)
+        assertTrue(client.checkHealth("http://localhost:5000").isFailure)
+        assertTrue(client.synthesizeWav("http://127.0.0.1:5000", "   ").isFailure)
 
-    @Test
-    fun validatesRiffWaveHeader() {
-        val valid = ByteArray(44).apply {
-            "RIFF".toByteArray().copyInto(this, 0)
-            "WAVE".toByteArray().copyInto(this, 8)
-        }
-        assertTrue(PiperTtsClient.isValidWavHeader(valid))
-        assertFalse(PiperTtsClient.isValidWavHeader("not a wav".toByteArray()))
-        assertFalse(PiperTtsClient.isValidWavHeader(ByteArray(20)))
+        assertEquals("Lessac (medium · en_US)", PiperTtsClient.formatVoiceLabel("en_US-lessac-medium"))
+        assertEquals("custom_voice", PiperTtsClient.formatVoiceLabel("custom_voice"))
     }
 
     @Test
@@ -75,13 +62,13 @@ class PiperTtsClientTest {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             out.write(bytes)
                         }
-                        reqLine.startsWith("GET /api/voices") -> {
+                        reqLine.startsWith("GET /voices") -> {
                             val body = """[{"voice_key":"en_US-lessac-medium","name":"lessac","language":"en_US","quality":"medium"}]"""
                             val bytes = body.toByteArray()
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             out.write(bytes)
                         }
-                        reqLine.startsWith("POST /api/tts") -> {
+                        reqLine.startsWith("POST /tts") -> {
                             val header = ByteArrayOutputStream().apply {
                                 write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: ${sampleWav.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             }.toByteArray()
@@ -99,7 +86,7 @@ class PiperTtsClientTest {
             val baseUrl = "http://127.0.0.1:$port"
 
             val health = client.checkHealth(baseUrl).getOrThrow()
-            assertEquals("ok", health.status)
+            assertEquals("piper-android", health.engine)
             assertEquals("en_US-lessac-medium", health.activeVoice)
             assertEquals(1, health.installedVoices)
 
@@ -109,7 +96,8 @@ class PiperTtsClientTest {
 
             val wav = client.synthesizeWav(baseUrl, "Hello Seven", "en_US-lessac-medium", 1.0f).getOrThrow()
             assertEquals(sampleWav.size, wav.size)
-            assertTrue(PiperTtsClient.isValidWavHeader(wav))
+            assertEquals("RIFF", String(wav, 0, 4))
+            assertEquals("WAVE", String(wav, 8, 4))
         } finally {
             server.close()
             serverThread.join(2000)

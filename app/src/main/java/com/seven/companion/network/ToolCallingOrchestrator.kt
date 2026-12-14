@@ -445,13 +445,13 @@ class ToolCallingOrchestrator(
                 }
                 TOOL_DREAM_LOG_WRITE -> {
                     if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
-                                        val phiPeak = try {
-                                val asNumber = (args["phi_peak"] as? Number)?.toFloat()
-                                    ?: args["phi_peak"]?.toString()?.toFloatOrNull()
-                                asNumber?.coerceIn(0f, 1f)
-                            } catch (_: NumberFormatException) {
-                                null
-                            }
+                    val phiPeak = try {
+                        val asNumber = (args["phi_peak"] as? Number)?.toFloat()
+                            ?: args["phi_peak"]?.toString()?.toFloatOrNull()
+                        asNumber?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    } catch (_: NumberFormatException) {
+                        null
+                    }
                                 finish(
                                     DiagnosticAction.TOOL_DREAM_LOG_WRITE,
                                     backend.dreamLogWrite(

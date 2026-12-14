@@ -34,8 +34,8 @@ data class AvatarConfig(
     val phi: Float = 0.50f
 ) {
     fun clamped(): AvatarConfig = copy(
-        energy = energy.coerceIn(0f, 1f),
-        phi = phi.coerceIn(0f, 1f)
+        energy = if (energy.isFinite()) energy.coerceIn(0f, 1f) else 0.55f,
+        phi = if (phi.isFinite()) phi.coerceIn(0f, 1f) else 0.50f
     )
 
     companion object {
@@ -134,11 +134,11 @@ object AvatarDirectiveParser {
                         anyApplied = true
                     }
                     "aura" -> parseEnum<AvatarAura>(enumKey)?.let { next = next.copy(aura = it); anyApplied = true }
-                    "energy" -> rawVal.toFloatOrNull()?.let { parsed ->
+                    "energy" -> rawVal.toFloatOrNull()?.takeIf { it.isFinite() }?.let { parsed ->
                         next = next.copy(energy = parsed.coerceIn(0f, 1f))
                         anyApplied = true
                     }
-                    "phi", "resonance" -> rawVal.toFloatOrNull()?.let { parsed ->
+                    "phi", "resonance" -> rawVal.toFloatOrNull()?.takeIf { it.isFinite() }?.let { parsed ->
                         next = next.copy(phi = parsed.coerceIn(0f, 1f))
                         anyApplied = true
                     }

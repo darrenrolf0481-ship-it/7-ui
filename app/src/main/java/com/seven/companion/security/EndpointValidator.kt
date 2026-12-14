@@ -135,8 +135,17 @@ object EndpointValidator {
         if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
             return true
         }
-        if (host == "::1" || host == "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+        if (host == "::1" || host == "::") {
             return true
+        }
+        if (host.contains(':')) {
+            if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+                return true
+            }
+            if (host.startsWith("::ffff:")) {
+                val mapped = host.removePrefix("::ffff:")
+                if (mapped.isNotEmpty() && isPrivateOrLocalHost(mapped)) return true
+            }
         }
         val ipv4Parts = host.split('.')
         if (ipv4Parts.size == 4 && ipv4Parts.all { it.toIntOrNull() in 0..255 }) {

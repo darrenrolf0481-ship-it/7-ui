@@ -54,6 +54,7 @@ import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.WebSearchProvider
+import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
 import com.seven.companion.ui.components.PigeonCrestEmblem
@@ -607,6 +608,31 @@ fun SettingsScreen(
                             text = stringResource(R.string.camera_open_preview_button),
                             style = MaterialTheme.typography.labelSmall
                         )
+                    }
+                }
+
+                ToggleRow(
+                    title = "5. ${stringResource(R.string.sensory_haptics_title)}",
+                    subtitle = "Gentle vibration patterns for Seven's heartbeat, breadcrumb nudges, and high-resonance sparks.",
+                    checked = settings.sensorHapticsEnabled,
+                    onCheckedChange = viewModel::setSensorHaptics,
+                    testTag = "toggle_sensor_haptics"
+                )
+                if (settings.sensorHapticsEnabled) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(onClick = { viewModel.triggerHapticPulse(HapticPulsePattern.HEARTBEAT) }) {
+                            Text("Test Heartbeat", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { viewModel.triggerHapticPulse(HapticPulsePattern.GENTLE_NUDGE) }) {
+                            Text("Test Nudge", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { viewModel.triggerHapticPulse(HapticPulsePattern.RESONANCE_SPARK) }) {
+                            Text("Test Spark", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }

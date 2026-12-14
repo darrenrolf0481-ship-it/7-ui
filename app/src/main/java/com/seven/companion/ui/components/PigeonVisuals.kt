@@ -43,18 +43,23 @@ fun PigeonCrestEmblem(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
     showMoonHalo: Boolean = true,
+    animated: Boolean = showMoonHalo,
 ) {
     val pigeon = LocalSevenColors.current
-    val transition = rememberInfiniteTransition(label = "pigeon_shimmer")
-    val shimmer by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "neck_shimmer",
-    )
+    val shimmer = if (animated) {
+        val transition = rememberInfiniteTransition(label = "pigeon_shimmer")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "neck_shimmer",
+        ).value
+    } else {
+        0.5f
+    }
 
     val teal = pigeon.iridescentTeal
     val plum = pigeon.iridescentPlum

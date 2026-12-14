@@ -25,10 +25,13 @@
     <string name="camera_permission_body">Grant camera permission to start the live CameraX preview. Images are captured strictly in memory and never saved to storage.</string>
     <string name="camera_grant_permission_button">Grant Camera Permission</string>
     <string name="camera_open_preview_button">Open Camera Preview</string>
-    <string name="memory_viz_title">MEMORY GALAXY</string>
-    <string name="memory_viz_subtitle">SPIRAL ARMS • SHARED-TAG STARS</string>
+    <string name="memory_viz_title">3D MEMORY GALAXY</string>
+    <string name="memory_viz_subtitle">SWIRLING 3D SPIRAL • SHARED-TAG STARS</string>
     <string name="memory_viz_back_desc">Return to Memory Vault</string>
-    <string name="memory_viz_reset_desc">Reset galaxy zoom and position</string>
+    <string name="memory_viz_reset_desc">Reset 3D galaxy view</string>
+    <string name="memory_viz_pause_desc">Pause galaxy swirl</string>
+    <string name="memory_viz_play_desc">Resume galaxy swirl</string>
+    <string name="memory_viz_tilt_desc">Cycle 3D camera tilt angle</string>
     <string name="memory_viz_open_button">Galaxy</string>
     <string name="memory_viz_empty_title">No Stars In This Galaxy</string>
     <string name="memory_viz_empty_body">Add memories with comma-separated tags in the Memory Vault to light shared-tag spiral arms.</string>

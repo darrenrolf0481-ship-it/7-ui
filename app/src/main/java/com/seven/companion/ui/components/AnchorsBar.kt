@@ -518,6 +518,8 @@ fun PigeonBreadcrumbDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
                             .background(colors.background, RoundedCornerShape(14.dp))
                             .border(1.dp, pigeon.sparkGold.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
                             .padding(12.dp),

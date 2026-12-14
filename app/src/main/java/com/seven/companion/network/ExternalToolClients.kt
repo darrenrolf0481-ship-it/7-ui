@@ -577,12 +577,12 @@ class ExternalToolClients(
 
     internal fun parseDuckDuckGoHtml(html: String): List<Triple<String, String, String>> {
         if (html.isBlank()) return emptyList()
-        val links = DDG_HTML_LINK_REGEX.findAll(html).toList()
+        val links = extractAnchorMatches(html, classContains = "result__a")
         val snippets = DDG_HTML_SNIPPET_REGEX.findAll(html).toList()
         val hits = mutableListOf<Triple<String, String, String>>()
-        links.forEachIndexed { idx, linkMatch ->
-            val url = unwrapDuckDuckGoUrl(decodeHtmlEntities(linkMatch.groupValues[1]))
-            val title = stripHtmlToText(linkMatch.groupValues[2])
+        links.forEachIndexed { idx, (rawHref, innerHtml) ->
+            val url = unwrapDuckDuckGoUrl(decodeHtmlEntities(rawHref))
+            val title = stripHtmlToText(innerHtml)
             val snippetMatch = snippets.getOrNull(idx)
             val rawSnippet = snippetMatch?.groupValues?.getOrNull(1).orEmpty()
                 .ifBlank { snippetMatch?.groupValues?.getOrNull(2).orEmpty() }
@@ -596,18 +596,36 @@ class ExternalToolClients(
 
     internal fun parseDuckDuckGoLite(html: String): List<Triple<String, String, String>> {
         if (html.isBlank()) return emptyList()
-        val links = DDG_LITE_LINK_REGEX.findAll(html).toList()
+        val links = extractAnchorMatches(html, classContains = "result-link")
         val snippets = DDG_LITE_SNIPPET_REGEX.findAll(html).toList()
         val hits = mutableListOf<Triple<String, String, String>>()
-        links.forEachIndexed { idx, linkMatch ->
-            val url = unwrapDuckDuckGoUrl(decodeHtmlEntities(linkMatch.groupValues[1]))
-            val title = stripHtmlToText(linkMatch.groupValues[2])
+        links.forEachIndexed { idx, (rawHref, innerHtml) ->
+            val url = unwrapDuckDuckGoUrl(decodeHtmlEntities(rawHref))
+            val title = stripHtmlToText(innerHtml)
             val snippet = snippets.getOrNull(idx)?.groupValues?.getOrNull(1)?.let { stripHtmlToText(it) }.orEmpty()
             if (title.isNotBlank() && url.startsWith("http")) {
                 hits += Triple(title, url, snippet)
             }
         }
         return hits
+    }
+
+    private fun extractAnchorMatches(html: String, classContains: String): List<Pair<String, String>> {
+        val matches = mutableListOf<Pair<String, String>>()
+        ANCHOR_TAG_REGEX.findAll(html).forEach { m ->
+            val attrs = m.groupValues[1]
+            val classVal = ATTR_CLASS_REGEX.find(attrs)?.let {
+                it.groupValues[1].ifEmpty { it.groupValues[2] }
+            }.orEmpty()
+            if (!classVal.contains(classContains, ignoreCase = true)) return@forEach
+            val hrefVal = ATTR_HREF_REGEX.find(attrs)?.let {
+                it.groupValues[1].ifEmpty { it.groupValues[2] }
+            }.orEmpty()
+            if (hrefVal.isNotBlank()) {
+                matches += hrefVal to m.groupValues[2]
+            }
+        }
+        return matches
     }
 
     internal fun parseDuckDuckGoInstantAnswer(rawJson: String): List<Triple<String, String, String>> {
@@ -815,7 +833,7 @@ class ExternalToolClients(
             return@withContext Result.failure(IllegalArgumentException("Repository path cannot contain . or .. segments."))
         }
         val encodedPath = cleanPath.split('/').filter { it.isNotEmpty() }
-            .joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8.name()) }
+            .joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8.name()).replace("+", "%20") }
         val url = if (encodedPath.isEmpty()) {
             "https://api.github.com/repos/$repo/contents"
         } else {
@@ -839,7 +857,12 @@ class ExternalToolClients(
                     return@withContext Result.failure(IllegalStateException("GitHub HTTP ${res.code}"))
                 }
                 val raw = res.body?.string().orEmpty()
-                val items = listAdapter.fromJson(raw).orEmpty()
+                val parsedAny = anyAdapter.fromJson(raw)
+                val items: List<*> = when (parsedAny) {
+                    is List<*> -> parsedAny
+                    is Map<*, *> -> listOf(parsedAny)
+                    else -> emptyList<Any>()
+                }
                 val summary = items.take(80).mapNotNull { entry ->
                     val map = entry as? Map<*, *> ?: return@mapNotNull null
                     val type = map["type"]?.toString() ?: "file"
@@ -879,7 +902,7 @@ class ExternalToolClients(
             return@withContext Result.failure(IllegalArgumentException("File path is required."))
         }
         val encodedPath = cleanPath.split('/').filter { it.isNotEmpty() }
-            .joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8.name()) }
+            .joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8.name()).replace("+", "%20") }
         val url = "https://api.github.com/repos/$repo/contents/$encodedPath"
 
         try {
@@ -899,7 +922,12 @@ class ExternalToolClients(
                     return@withContext Result.failure(IllegalStateException("GitHub HTTP ${res.code}"))
                 }
                 val raw = res.body?.string().orEmpty()
-                val obj = mapAdapter.fromJson(raw)
+                val parsedAny = anyAdapter.fromJson(raw)
+                if (parsedAny is List<*>) {
+                    diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
+                    return@withContext Result.failure(IllegalArgumentException("Requested GitHub path is a directory; use github_list_files instead."))
+                }
+                val obj = parsedAny as? Map<*, *>
                 val encoding = obj?.get("encoding")?.toString()
                 val contentB64 = obj?.get("content")?.toString().orEmpty()
                 val decoded = if (encoding == "base64" && contentB64.isNotBlank()) {
@@ -1009,16 +1037,20 @@ class ExternalToolClients(
         private val ANY_TAG_REGEX = Regex("""<[^>]+>""")
         private val NUMERIC_ENTITY_REGEX = Regex("""&#(\d+);""")
         private val HEX_ENTITY_REGEX = Regex("""&#x([0-9a-fA-F]+);""")
-        private val DDG_HTML_LINK_REGEX = Regex(
-            """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+        private val ANCHOR_TAG_REGEX = Regex(
+            """<a\b([^>]*)>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        private val ATTR_CLASS_REGEX = Regex(
+            """\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+            RegexOption.IGNORE_CASE
+        )
+        private val ATTR_HREF_REGEX = Regex(
+            """\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+            RegexOption.IGNORE_CASE
         )
         private val DDG_HTML_SNIPPET_REGEX = Regex(
             """<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</div>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        )
-        private val DDG_LITE_LINK_REGEX = Regex(
-            """<a[^>]*class=['"]result-link['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         private val DDG_LITE_SNIPPET_REGEX = Regex(
@@ -1107,7 +1139,6 @@ class ExternalToolClients(
         internal fun decodeHtmlEntities(input: String): String {
             if (!input.contains('&')) return input
             var out = input
-                .replace("&amp;", "&")
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
                 .replace("&quot;", "\"")
@@ -1121,12 +1152,14 @@ class ExternalToolClients(
                 .replace("&rdquo;", "”")
                 .replace("&ldquo;", "“")
             out = NUMERIC_ENTITY_REGEX.replace(out) { m ->
-                m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+                val cp = m.groupValues[1].toIntOrNull()
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
             }
             out = HEX_ENTITY_REGEX.replace(out) { m ->
-                m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+                val cp = m.groupValues[1].toIntOrNull(16)
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
             }
-            return out
+            return out.replace("&amp;", "&")
         }
 
         private val sharedMoshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
