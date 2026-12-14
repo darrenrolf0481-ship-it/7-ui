@@ -11,6 +11,7 @@ import com.seven.companion.avatar.AvatarConfig
 import com.seven.companion.avatar.AvatarDirectiveParser
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.DocumentEntity
+import com.seven.companion.data.DocumentFolderRequired
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.DreamLogEntity
 import com.seven.companion.data.JournalEntity
@@ -105,6 +106,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     private val _backupBanner = MutableStateFlow<String?>(null)
     val backupBanner: StateFlow<String?> = _backupBanner.asStateFlow()
+
+    private val _backupNeedingFolder = MutableStateFlow<Uri?>(null)
+    val backupNeedingFolder: StateFlow<Uri?> = _backupNeedingFolder.asStateFlow()
 
     private val _settingsBanner = MutableStateFlow<String?>(null)
     val settingsBanner: StateFlow<String?> = _settingsBanner.asStateFlow()
@@ -593,7 +597,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             app.safBackupManager.exportToTree(treeUri).fold(
                 onSuccess = { report ->
                     _backupBanner.value =
-                        "Exported ${report.jsonFileName} + Obsidian files (${report.memoryCount} memories, ${report.journalCount} journals, ${report.dreamLogCount} dream-logs, ${report.documentCount} documents)."
+                        "Exported ${report.jsonFileName} + Obsidian files (${report.memoryCount} memories, ${report.journalCount} journals, ${report.dreamLogCount} dream-logs, ${report.documentCount} documents)." +
+                            if (report.needsDocumentFolder) " Keep Obsidian/Documents with the JSON to restore the files." else ""
                 },
                 onFailure = { err ->
                     _backupBanner.value = "Export failed: ${err.message ?: "unknown error"}"
@@ -602,19 +607,31 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
-    fun importBackup(documentUri: Uri) {
+    fun cancelBackupImport() {
+        _backupNeedingFolder.value = null
+        _backupBanner.value = null
+    }
+
+    fun importBackup(documentUri: Uri, documentsTreeUri: Uri? = null, skipExternal: Boolean = false) {
+        _backupNeedingFolder.value = null
         viewModelScope.launch {
             _backupBanner.value = "Importing backup..."
-            app.safBackupManager.importFromDocument(documentUri).fold(
+            app.safBackupManager.importFromDocument(documentUri, documentsTreeUri, skipExternal).fold(
                 onSuccess = { report ->
                     _backupBanner.value =
                         "Import complete — Memories: ${report.memoriesBefore} -> ${report.memoriesAfter}, " +
                             "Journals: ${report.journalsBefore} -> ${report.journalsAfter}, " +
                             "Dream-Logs: ${report.dreamLogsBefore} -> ${report.dreamLogsAfter}, " +
-                            "Documents: ${report.documentsBefore} -> ${report.documentsAfter}"
+                            "Documents: ${report.documentsBefore} -> ${report.documentsAfter}" +
+                            if (skipExternal) ". Skipped documents stored outside the JSON." else ""
                 },
                 onFailure = { err ->
-                    _backupBanner.value = err.message ?: "Import failed."
+                    if (err is DocumentFolderRequired) {
+                        _backupNeedingFolder.value = documentUri
+                        _backupBanner.value = null
+                    } else {
+                        _backupBanner.value = err.message ?: "Import failed."
+                    }
                 }
             )
         }

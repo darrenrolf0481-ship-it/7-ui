@@ -2,12 +2,17 @@ package com.seven.companion
 
 import com.seven.companion.data.BackupSerializer
 import com.seven.companion.data.DocumentEntity
+import com.seven.companion.data.DocumentFolderRequired
 import com.seven.companion.data.DocumentStorageManager
+import com.seven.companion.data.restoreDocuments
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -17,6 +22,83 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class DocumentBackupTest {
+
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun document(id: String, size: Int) = DocumentEntity(
+        id = id, fileName = "note.txt", mimeType = "text/plain", category = "TEXT",
+        byteSize = size.toLong(), storageFileName = "old-$id.bin", createdAt = 10L, updatedAt = 20L
+    )
+
+    @Test
+    fun largeBackupRestoresFromMirroredFilesOneAtATime() = runTest {
+        val size = 4 * 1024 * 1024
+        val docs = listOf(document("first", size), document("second", size))
+        assertTrue(!BackupSerializer.canEmbedDocuments(docs))
+        val tree = BackupSerializer.buildObsidianExport(
+            emptyList(), emptyList(), documents = docs.map { it to null }
+        )
+        assertTrue(tree.needsDocumentFolder)
+        val records = BackupSerializer.parseBoundedStream(tree.jsonContent.byteInputStream()).documents
+        val missing = runCatching {
+            restoreDocuments(records, folder.root, null) { fail("Cannot commit missing files") }
+        }
+        assertTrue(missing.exceptionOrNull() is DocumentFolderRequired)
+        val restored = restoreDocuments(records, folder.root, openExternal = { name ->
+            when (name) {
+                "note-first.txt" -> ByteArray(size) { 1 }.inputStream()
+                "note-second.txt" -> ByteArray(size) { 2 }.inputStream()
+                else -> null
+            }
+        }) { it }
+        assertEquals(docs.map { it.id }, restored.map { it.id })
+        restored.forEachIndexed { i, doc ->
+            val file = folder.root.resolve(doc.storageFileName)
+            assertEquals(size.toLong(), file.length())
+            assertEquals(i + 1, file.inputStream().use { it.read() })
+        }
+    }
+
+    @Test
+    fun embeddedDocumentsUseFreshNamesAndNormalizeBlankIds() = runTest {
+        val data = byteArrayOf(1, 2, 3)
+        val docs = listOf("", "a/b", "a_b").map { document(it, data.size) to data }
+        val tree = BackupSerializer.buildObsidianExport(emptyList(), emptyList(), documents = docs)
+        assertTrue(!tree.needsDocumentFolder)
+        val records = BackupSerializer.fromJson(tree.jsonContent).documents
+        val restored = restoreDocuments(records, folder.root, null) { it }
+        assertTrue(restored.first().id.isNotBlank())
+        assertEquals(3, restored.map { it.storageFileName }.distinct().size)
+        restored.forEach { assertArrayEquals(data, folder.root.resolve(it.storageFileName).readBytes()) }
+    }
+
+    @Test
+    fun failedImportsCleanUpStagedFilesAndPreserveOriginals() = runTest {
+        val original = folder.newFile("old-a.bin").apply { writeText("original") }
+        val valid = BackupSerializer.createBundle(
+            emptyList(), emptyList(), documents = listOf(document("a", 2) to byteArrayOf(3, 4))
+        ).documents.single()
+        val bad = valid.copy(id = "b")
+        for (record in listOf(
+            bad.copy(contentBase64 = "!"),
+            bad.copy(byteSize = 1),
+            bad.copy(byteSize = DocumentStorageManager.MAX_DOCUMENT_BYTES + 1L),
+            bad.copy(contentBase64 = null),
+            valid
+        )) {
+            val result = runCatching {
+                restoreDocuments(listOf(valid, record), folder.root, { null }) { fail("Unexpected commit") }
+            }
+            assertTrue(result.exceptionOrNull() is Exception)
+            assertEquals(listOf(original), folder.root.listFiles()!!.toList())
+        }
+        val failure = runCatching {
+            restoreDocuments(listOf(valid), folder.root, null) { throw IOException("Simulated database failure") }
+        }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertEquals(listOf(original), folder.root.listFiles()!!.toList())
+        assertEquals("original", original.readText())
+    }
 
     @Test
     fun classifiesTextPdfImageAudioVideoAndGeneralFiles() {
@@ -72,7 +154,7 @@ class DocumentBackupTest {
         assertEquals("Roost Note.mp3", rec.fileName)
         assertEquals("AUDIO", rec.category)
         assertArrayEquals(rawBytes, Base64.getDecoder().decode(rec.contentBase64))
-        assertTrue(tree.documentsIndexMarkdown != null && tree.documentsIndexMarkdown!!.contains("Roost Note.mp3"))
+        assertTrue(tree.documentsIndexMarkdown?.contains("Roost Note.mp3") == true)
         assertEquals("Roost-Note-doc-abcd.mp3", BackupSerializer.externalDocumentFilename(doc))
     }
 

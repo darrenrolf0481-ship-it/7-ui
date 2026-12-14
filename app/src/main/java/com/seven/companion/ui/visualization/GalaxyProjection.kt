@@ -244,3 +244,24 @@ class GalaxyProjection(
         }
     }
 }
+
+/** Back-to-front insertion sort reuses the nearly sorted order between animation frames. */
+internal class GalaxyDepthOrder {
+    private var indices = IntArray(0)
+
+    fun sort(depths: FloatArray, count: Int): IntArray {
+        // A filtered prefix can contain duplicates when the old tail becomes visible again.
+        if (indices.size != count) indices = IntArray(count) { it }
+        for (i in 1 until count) {
+            val index = indices[i]
+            val depth = depths[index]
+            var j = i - 1
+            while (j >= 0 && depths[indices[j]] > depth) {
+                indices[j + 1] = indices[j]
+                j--
+            }
+            indices[j + 1] = index
+        }
+        return indices
+    }
+}

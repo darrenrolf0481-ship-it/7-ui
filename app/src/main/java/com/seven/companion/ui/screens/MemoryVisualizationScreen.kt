@@ -104,6 +104,7 @@ import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.theme.LocalSevenColors
 import com.seven.companion.ui.visualization.AmbientGalaxyField
 import com.seven.companion.ui.visualization.GalaxyArmGuide
+import com.seven.companion.ui.visualization.GalaxyDepthOrder
 import com.seven.companion.ui.visualization.GalaxyProjection
 import com.seven.companion.ui.visualization.MemoryGraphData
 import com.seven.companion.ui.visualization.MemoryGraphEdge
@@ -588,7 +589,7 @@ private class GalaxyFrameScratch {
     var projY: FloatArray = FloatArray(0)
     var projZ: FloatArray = FloatArray(0)
     var projScale: FloatArray = FloatArray(0)
-    var sortOrder: IntArray = IntArray(0)
+    val depthOrder = GalaxyDepthOrder()
     val tmp4: FloatArray = FloatArray(4)
     val tmpMid4: FloatArray = FloatArray(4)
     val srcQuad8: FloatArray = FloatArray(8)
@@ -610,35 +611,6 @@ private class GalaxyFrameScratch {
         projY = FloatArray(nextCap)
         projZ = FloatArray(nextCap)
         projScale = FloatArray(nextCap)
-        sortOrder = IntArray(nextCap) { it }
-    }
-
-    /**
-     * Back-to-front insertion sort on [sortOrder] by [projZ] ascending (farthest drawn first).
-     * Because the galaxy swirls slowly, frame-to-frame order is >99% sorted -> O(N) runtime!
-     */
-    fun sortBackToFront(n: Int) {
-        // Ensure sortOrder holds a valid permutation of 0 until n (reinitialize if size changed)
-        var valid = true
-        for (i in 0 until n) {
-            if (sortOrder[i] >= n) {
-                valid = false
-                break
-            }
-        }
-        if (!valid) {
-            for (i in 0 until n) sortOrder[i] = i
-        }
-        for (i in 1 until n) {
-            val keyIdx = sortOrder[i]
-            val keyZ = projZ[keyIdx]
-            var j = i - 1
-            while (j >= 0 && projZ[sortOrder[j]] > keyZ) {
-                sortOrder[j + 1] = sortOrder[j]
-                j--
-            }
-            sortOrder[j + 1] = keyIdx
-        }
     }
 }
 
@@ -1124,7 +1096,7 @@ private fun Galaxy3DCanvas(
         }
 
         // 7. Back-to-Front Depth Sort & 3D Memory Star Rendering (Painter's Algorithm)
-        scratch.sortBackToFront(n)
+        val sortOrder = scratch.depthOrder.sort(scratch.projZ, n)
         val densityScale = when {
             n > 400 -> 0.64f
             n > 200 -> 0.74f
@@ -1134,7 +1106,7 @@ private fun Galaxy3DCanvas(
         val zoomRadiusFactor = zoomScale.coerceIn(0.75f, 1.75f) * densityScale
 
         for (orderPos in 0 until n) {
-            val idx = scratch.sortOrder[orderPos]
+            val idx = sortOrder[orderPos]
             val sx = scratch.projX[idx]
             val sy = scratch.projY[idx]
             if (sx < -48f || sx > w + 48f || sy < -48f || sy > h + 48f) continue

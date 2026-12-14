@@ -131,6 +131,7 @@ fun MemoryVaultScreen(
     val allMemories by viewModel.memories.collectAsStateWithLifecycle()
     val allDocuments by viewModel.documents.collectAsStateWithLifecycle()
     val backupBanner by viewModel.backupBanner.collectAsStateWithLifecycle()
+    val backupNeedingFolder by viewModel.backupNeedingFolder.collectAsStateWithLifecycle()
     val pendingVaultQuery by viewModel.pendingVaultQuery.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val successColor = LocalSevenColors.current.success
@@ -201,6 +202,29 @@ fun MemoryVaultScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) viewModel.uploadDocument(uri)
+    }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { folder ->
+        val backup = viewModel.backupNeedingFolder.value
+        if (folder != null && backup != null) viewModel.importBackup(backup, folder)
+    }
+    backupNeedingFolder?.let { backup ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelBackupImport,
+            title = { Text("Restore document files?") },
+            text = {
+                Text("This backup stores files separately. Choose its Obsidian/Documents folder to restore them, or skip those documents and import the rest.")
+            },
+            confirmButton = {
+                TextButton(onClick = { backupFolderLauncher.launch(null) }) { Text("Choose folder") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.importBackup(backup, skipExternal = true) }) { Text("Skip files") }
+                TextButton(onClick = viewModel::cancelBackupImport) { Text("Cancel") }
+            }
+        )
     }
 
     Box(

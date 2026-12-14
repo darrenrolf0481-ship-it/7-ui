@@ -6,24 +6,25 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 data class ExportReport(
     val jsonFileName: String,
     val memoryCount: Int,
     val journalCount: Int,
     val dreamLogCount: Int = 0,
-    val documentCount: Int = 0
+    val documentCount: Int = 0,
+    val needsDocumentFolder: Boolean = false
 )
 
 class SafBackupManager(
     private val context: Context,
     private val repository: SevenRepository,
     private val diagnosticLog: DiagnosticLog,
-    private val documentStorageManager: DocumentStorageManager? = null
+    private val documentStorageManager: DocumentStorageManager
 ) {
 
     suspend fun exportToTree(treeUri: Uri): Result<ExportReport> = withContext(Dispatchers.IO) {
@@ -35,9 +36,8 @@ class SafBackupManager(
             val journals = repository.getAllJournalsSnapshot()
             val dreamLogs = repository.getAllDreamLogsSnapshot()
             val documents = repository.getAllDocumentsSnapshot()
-            val docPayloads = documents.map { doc ->
-                doc to documentStorageManager?.readBytes(doc.storageFileName)
-            }
+            val embed = BackupSerializer.canEmbedDocuments(documents)
+            val docPayloads = documents.map { doc -> doc to if (embed) readDocument(doc) else null }
             val tree = BackupSerializer.buildObsidianExport(
                 memories = memories,
                 journals = journals,
@@ -45,10 +45,7 @@ class SafBackupManager(
                 documents = docPayloads
             )
 
-            // 1. Write lossless timestamped JSON bundle
-            writeTextFileInPlace(rootDir, tree.jsonFileName, "application/json", tree.jsonContent)
-
-            // 2. Write Obsidian Markdown hierarchy (updated in place with cached directory listings to avoid O(N^2) SAF IPC)
+            // Write the separate files before publishing the JSON that depends on them.
             val obsidianDir = getOrCreateDirectory(rootDir, "Obsidian")
             val journalsDir = getOrCreateDirectory(obsidianDir, "Journals")
             val memoriesDir = getOrCreateDirectory(obsidianDir, "Memories")
@@ -74,17 +71,16 @@ class SafBackupManager(
                     writeTextFileInPlace(docsDir, "Documents Index.md", "text/markdown", idx, docsCache)
                 }
                 for ((doc, bytes) in docPayloads) {
-                    if (bytes != null) {
-                        writeBinaryFileInPlace(
-                            parent = docsDir,
-                            fileName = BackupSerializer.externalDocumentFilename(doc),
-                            mimeType = doc.mimeType,
-                            bytes = bytes,
-                            existingFiles = docsCache
-                        )
-                    }
+                    writeBinaryFileInPlace(
+                        parent = docsDir,
+                        fileName = BackupSerializer.externalDocumentFilename(doc),
+                        mimeType = doc.mimeType,
+                        bytes = bytes ?: readDocument(doc),
+                        existingFiles = docsCache
+                    )
                 }
             }
+            writeTextFileInPlace(rootDir, tree.jsonFileName, "application/json", tree.jsonContent)
 
             diagnosticLog.record(DiagnosticAction.BACKUP_EXPORT, true)
             Result.success(
@@ -93,16 +89,31 @@ class SafBackupManager(
                     memoryCount = memories.size,
                     journalCount = journals.size,
                     dreamLogCount = dreamLogs.size,
-                    documentCount = documents.size
+                    documentCount = documents.size,
+                    needsDocumentFolder = tree.needsDocumentFolder
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.BACKUP_EXPORT, false)
             Result.failure(e)
         }
     }
 
-    suspend fun importFromDocument(documentUri: Uri): Result<ImportReport> = withContext(Dispatchers.IO) {
+    private suspend fun readDocument(doc: DocumentEntity): ByteArray {
+        val bytes = documentStorageManager.readBytes(doc.storageFileName)
+        check(bytes != null && bytes.size.toLong() == doc.byteSize && bytes.isNotEmpty()) {
+            "A local document is missing or incomplete. The backup could not be completed."
+        }
+        return bytes
+    }
+
+    suspend fun importFromDocument(
+        documentUri: Uri,
+        documentsTreeUri: Uri? = null,
+        skipExternal: Boolean = false
+    ): Result<ImportReport> = withContext(Dispatchers.IO) {
         try {
             val declaredLength = queryDeclaredSize(documentUri)
             val bundle = context.contentResolver.openInputStream(documentUri)?.use { input ->
@@ -113,28 +124,31 @@ class SafBackupManager(
                 )
             } ?: throw IllegalStateException("Unable to open selected backup file.")
 
-            // Normalize blank document IDs once before import so Room rows and local binary filenames match.
-            val normalizedDocs = bundle.documents.map { doc ->
-                if (doc.id.isBlank()) doc.copy(id = java.util.UUID.randomUUID().toString()) else doc
-            }
-            val normalizedBundle = if (normalizedDocs != bundle.documents) {
-                bundle.copy(documents = normalizedDocs)
-            } else {
-                bundle
-            }
-
-            val report = repository.importBundleNonDestructive(normalizedBundle)
-            // Restore decoded binary document payloads into app-private filesDir/documents/
-            for (doc in normalizedBundle.documents) {
-                val encoded = doc.contentBase64?.takeIf { it.isNotBlank() } ?: continue
-                val decoded = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull() ?: continue
-                if (decoded.size <= DocumentStorageManager.MAX_DOCUMENT_BYTES) {
-                    val safeName = DocumentStorageManager.safeStorageFileName(doc.id)
-                    documentStorageManager?.writeBytes(safeName, decoded)
+            val records = bundle.documents.filterNot { skipExternal && it.contentBase64 == null }
+            val oldDocuments = if (records.isEmpty()) emptyList() else repository.getAllDocumentsSnapshot()
+            val report = restoreDocuments(
+                records = records,
+                directory = documentStorageManager.documentsDir,
+                openExternal = documentsTreeUri?.let { uri ->
+                    val folder = DocumentFile.fromTreeUri(context, uri) ?: error("Cannot open the documents folder.")
+                    val files = indexDirectoryFiles(folder)
+                    return@let { name: String -> files[name]?.let { context.contentResolver.openInputStream(it.uri) } }
                 }
+            ) { restored ->
+                repository.importBundleNonDestructive(bundle, restored)
+            }
+            // Only retire previous versions after a successful commit. Older imports may share a file.
+            val replacedIds = records.mapNotNullTo(mutableSetOf()) { it.id.takeIf(String::isNotBlank) }
+            val retained = oldDocuments.filterNot { it.id in replacedIds }.mapTo(mutableSetOf()) { it.storageFileName }
+            oldDocuments.filter { it.id in replacedIds && it.storageFileName !in retained }.forEach {
+                documentStorageManager.deleteFile(it.storageFileName)
             }
             diagnosticLog.record(DiagnosticAction.BACKUP_IMPORT, true)
             Result.success(report)
+        } catch (e: DocumentFolderRequired) {
+            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.BACKUP_IMPORT, false)
             Result.failure(e)
@@ -189,7 +203,7 @@ class SafBackupManager(
         bytes: ByteArray,
         existingFiles: MutableMap<String, DocumentFile>? = null
     ) {
-        val existing = existingFiles?.get(fileName) ?: parent.findFile(fileName)
+        val existing = if (existingFiles == null) parent.findFile(fileName) else existingFiles[fileName]
         val target = if (existing != null && existing.isFile) {
             existing
         } else {

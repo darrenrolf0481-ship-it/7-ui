@@ -1,6 +1,7 @@
 package com.seven.companion
 
 import com.seven.companion.data.MemoryEntity
+import com.seven.companion.ui.visualization.GalaxyDepthOrder
 import com.seven.companion.ui.visualization.GalaxyProjection
 import com.seven.companion.ui.visualization.MemoryGraphEngine
 import org.junit.Assert.assertEquals
@@ -268,6 +269,17 @@ class MemoryGraphEngineTest {
         val repeatGraph = MemoryGraphEngine.buildGraph(memories)
         assertEquals(graph.nodes.map { it.normalizedX }, repeatGraph.nodes.map { it.normalizedX })
         assertEquals(graph.nodes.map { it.normalizedZ }, repeatGraph.nodes.map { it.normalizedZ })
+    }
+
+    @Test
+    fun drawsEachStarOnceAfterRemovingAndRestoringFilters() {
+        val order = GalaxyDepthOrder()
+        val depths = floatArrayOf(3f, 2f, 1f, 0f)
+        assertEquals(listOf(3, 2, 1, 0), order.sort(depths, 4).take(4))
+        assertEquals(listOf(1, 0), order.sort(depths, 2).take(2))
+        assertEquals(listOf(3, 2, 1, 0), order.sort(depths, 4).take(4))
+        depths[0] = -1f
+        assertEquals(listOf(0, 3, 2, 1), order.sort(depths, 4).take(4))
     }
 
     @Test

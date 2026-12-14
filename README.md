@@ -5,7 +5,7 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
 ## Features
 
 1. **Chat Screen**: Local Room/SQLite conversation history, status indicator, Clear Chat confirmation dialog (preserves saved memories), collapsible `148.dp` Live Portrait Stage (collapsed by default), `100%` pure Jetpack Compose Canvas Avatar (`ChatAvatarCanvas.kt` with 4 portrait styles, 5 hairstyles, 4 attires, 5 3D-feel geometric forms, 6 moods, 6 palettes, 5 auras, energy slider, blinking, and LOD scaling), `AvatarCustomizerDialog` (`156.dp` preview), and optional `[[avatar: ...]]` reply directive parser.
-2. **Memory Vault & Memory Mesh Visualization**: Local Room/SQLite store with search, pinned filter, create/edit/delete, an interactive **Memory Mesh** visualization screen (`MemoryVisualizationRoute`, pan/pinch-to-zoom shared-tag constellation graph, node inspector, and tag cluster distribution chart), and Storage Access Framework (SAF) Export/Import writing **both** a lossless JSON bundle (`seven-backup-YYYYMMDD-HHmmss.json`, `schemaVersion = 1`) and in-place Obsidian Markdown files (`Obsidian/Journals/Seven YYYY-MM-DD.md`, `Obsidian/Memories/Memories Index.md`, `Obsidian/Memories/<safe-title>-<shortId>.md`), with a hard 10 MB streaming import cap (`readStreamBounded`).
+2. **Memory Vault and galaxy visualization** support local search, pinning, editing, and deletion. The galaxy shows shared tags, lets you inspect a memory, and updates as you change filters. Storage Access Framework (SAF) backups include a version 1 JSON file, Obsidian Markdown, and copies of uploaded documents.
 3. **Journal Screen**: Daily `YYYY-MM-DD` journal entries stored locally in Room and automatically included in SAF JSON + Obsidian Markdown backups.
 4. **Settings & Status Screen**:
    - **Appearance**: System / Dark / Light theme switching with the Iridescent Rock Dove palette by default. Material 3 dynamic color (Android 12+ Material You) is available in Settings and off until turned on, so the roost palette is what you see on first launch.
@@ -15,6 +15,12 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
    - 4 OFF-by-default external tools: Supermemory v5 Cloud Graph (`https://api.supermemory.ai`, pre-configured isolated namespace `sage-7`, `searchMode = "memories"`, `threshold = 0.6`, `rerank = "order"`, `dreaming = "instant"`), Perplexity Search, Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only), with a hard 4-round tool-calling cap (5th round omits `tools`).
    - Optional OFF-by-default Discord Bridge (`DiscordBridgeService`, non-exported `dataSync`, `START_NOT_STICKY`, one-tap Stop notification, allowlist + 6-turn bot circuit breaker, reply sanitizer/chunker).
    - Closed-action-code Diagnostic Log (last 100 entries of `timestamp | action_code | OK/FAIL`, zero content or secrets).
+
+## Restoring a Vault backup
+
+Keep the whole exported folder together. In the Vault, choose **Import JSON** and open `seven-backup-YYYYMMDD-HHmmss.json`. Seven embeds document contents when the JSON fits within 9.5 MiB. For larger backups, select the matching `Obsidian/Documents` folder when prompted. **Skip files** imports the remaining records and leaves existing local copies of the skipped documents alone.
+
+The JSON limit is 10 MiB and each document can be up to 5 MiB. If the text and metadata alone exceed the JSON limit, export stops before writing an unusable backup. Restore checks file sizes and stages documents before applying database changes in one transaction. Matching record IDs and journal dates are updated, and unrelated records are retained.
 
 ## Build & Test Steps
 
@@ -91,7 +97,7 @@ Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP 
   - `README.md`
 - **What changed:**
   - Added persistent user-picked document uploads (text, Markdown, PDF, images, audio, video, general files — up to 5 MB each via Android SAF `ACTION_OPEN_DOCUMENT`) stored locally in Room (`documents` table) + app-private `filesDir/documents/`, while keeping **Camera** strictly RAM-only and **Location/sensors** strictly transient.
-  - Included uploaded documents automatically in **SAF Export/Import** (lossless JSON bundle with Base64 payload + real external files mirrored under `Obsidian/Documents/` and `Documents Index.md`) so uninstalling the APK can never lose uploaded documents.
+  - Included uploaded documents in **SAF Export/Import** with files mirrored under `Obsidian/Documents/`, a `Documents Index.md`, and embedded Base64 data when the JSON size allows.
   - Added a **Memories | Documents** switcher in Vault with upload, notes/tags editing, **Attach to Chat** (attaches downscaled `<= 1024 px` JPEG for images or text excerpt for text/PDF/audio), and delete, plus `document_list` / `document_read` tools gated on `includeMemoryContext`.
 - **Permissions added/removed:** none (uses Android SAF `ACTION_OPEN_DOCUMENT`).
 - **Dependencies added/removed:** none (uses Android SDK `BitmapFactory`, `PdfRenderer`, `MediaMetadataRetriever`, `DocumentFile`).

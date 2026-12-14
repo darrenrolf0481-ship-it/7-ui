@@ -59,13 +59,7 @@ class SevenApplication : Application() {
         )
         database = SevenDatabase.create(this)
         documentStorageManager = DocumentStorageManager(this)
-        repository = SevenRepository(
-            chatDao = database.chatDao(),
-            memoryDao = database.memoryDao(),
-            journalDao = database.journalDao(),
-            dreamLogDao = database.dreamLogDao(),
-            documentDao = database.documentDao()
-        )
+        repository = SevenRepository(database)
         httpClient = HttpClientFactory.createStandardClient()
         wsHttpClient = HttpClientFactory.createWebSocketClient()
         piperTtsClient = PiperTtsClient(httpClient)

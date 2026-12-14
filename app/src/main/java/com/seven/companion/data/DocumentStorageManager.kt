@@ -48,7 +48,7 @@ data class PreparedMediaPayload(
  */
 class DocumentStorageManager(private val context: Context) {
 
-    private val documentsDir: File
+    internal val documentsDir: File
         get() = File(context.filesDir, DOCUMENTS_DIR_NAME).apply {
             if (!exists()) mkdirs()
         }
@@ -129,15 +129,6 @@ class DocumentStorageManager(private val context: Context) {
         if (!file.exists() || !file.isFile) return@withContext null
         if (file.length() > MAX_DOCUMENT_BYTES) return@withContext null
         runCatching { file.readBytes() }.getOrNull()
-    }
-
-    suspend fun writeBytes(storageFileName: String, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
-        if (bytes.size > MAX_DOCUMENT_BYTES) return@withContext false
-        runCatching {
-            val file = resolveSafeFile(storageFileName)
-            file.writeBytes(bytes)
-            true
-        }.getOrDefault(false)
     }
 
     suspend fun deleteFile(storageFileName: String) = withContext(Dispatchers.IO) {

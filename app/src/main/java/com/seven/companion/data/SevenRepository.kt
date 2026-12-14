@@ -1,16 +1,17 @@
 package com.seven.companion.data
 
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.util.UUID
 
-class SevenRepository(
-    private val chatDao: ChatDao,
-    private val memoryDao: MemoryDao,
-    private val journalDao: JournalDao,
-    private val dreamLogDao: DreamLogDao,
-    private val documentDao: DocumentDao
-) {
+class SevenRepository(private val database: SevenDatabase) {
+    private val chatDao = database.chatDao()
+    private val memoryDao = database.memoryDao()
+    private val journalDao = database.journalDao()
+    private val dreamLogDao = database.dreamLogDao()
+    private val documentDao = database.documentDao()
+
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
     val journals: Flow<List<JournalEntity>> = journalDao.observeAll()
@@ -199,7 +200,10 @@ class SevenRepository(
         }
     }
 
-    suspend fun importBundleNonDestructive(bundle: SevenBackupBundle): ImportReport {
+    internal suspend fun importBundleNonDestructive(
+        bundle: SevenBackupBundle,
+        restoredDocuments: List<DocumentEntity>
+    ): ImportReport = database.withTransaction {
         val memBefore = memoryDao.count()
         val jrnBefore = journalDao.count()
         val drmBefore = dreamLogDao.count()
@@ -236,28 +240,12 @@ class SevenRepository(
                 updatedAt = it.updatedAt
             )
         }
-        val docs = bundle.documents.map {
-            val resolvedId = it.id.ifBlank { UUID.randomUUID().toString() }
-            DocumentEntity(
-                id = resolvedId,
-                fileName = DocumentStorageManager.sanitizeDisplayName(it.fileName),
-                mimeType = it.mimeType.ifBlank { DocumentStorageManager.inferMimeFromFileName(it.fileName) },
-                category = it.category.ifBlank { DocumentStorageManager.classifyCategory(it.mimeType, it.fileName) },
-                byteSize = it.byteSize.coerceAtLeast(0L),
-                notes = it.notes,
-                tags = it.tags,
-                extractedText = it.extractedText,
-                storageFileName = DocumentStorageManager.safeStorageFileName(resolvedId),
-                createdAt = it.createdAt,
-                updatedAt = it.updatedAt
-            )
-        }
         if (memories.isNotEmpty()) memoryDao.upsertAll(memories)
         if (journals.isNotEmpty()) journalDao.upsertAll(journals)
         if (dreams.isNotEmpty()) dreamLogDao.upsertAll(dreams)
-        if (docs.isNotEmpty()) documentDao.upsertAll(docs)
+        if (restoredDocuments.isNotEmpty()) documentDao.upsertAll(restoredDocuments)
 
-        return ImportReport(
+        ImportReport(
             memoriesBefore = memBefore,
             memoriesAfter = memoryDao.count(),
             journalsBefore = jrnBefore,

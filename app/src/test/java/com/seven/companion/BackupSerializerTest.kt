@@ -85,6 +85,17 @@ class BackupSerializerTest {
     }
 
     @Test
+    fun refusesToExportTextThatCannotBeImported() {
+        val journal = JournalEntity("2026-01-01", "", "é".repeat(5 * 1024 * 1024), 0L)
+        try {
+            BackupSerializer.buildObsidianExport(emptyList(), listOf(journal))
+            fail("An oversized UTF-8 backup cannot be restored")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message.orEmpty().contains("10 MB"))
+        }
+    }
+
+    @Test
     fun readStreamBoundedEnforcesTenMbCapOnDeclaredLengthAndStream() {
         val sample = "{\"ok\":true}".toByteArray()
         val okBytes = BackupSerializer.readStreamBounded(

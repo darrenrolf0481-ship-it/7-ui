@@ -2,6 +2,7 @@ package com.seven.companion.data
 
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okio.utf8Size
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -84,13 +85,15 @@ data class ObsidianExportTree(
     val memoryIndexMarkdown: String,
     val memoryMarkdownFiles: Map<String, String>, // filename -> markdown
     val dreamLogMarkdownFiles: Map<String, String> = emptyMap(), // filename -> markdown
-    val documentsIndexMarkdown: String? = null
+    val documentsIndexMarkdown: String? = null,
+    val needsDocumentFolder: Boolean = false
 )
 
 object BackupSerializer {
 
     const val MAX_IMPORT_BYTES: Long = 10L * 1024L * 1024L // 10 MB hard cap
     const val OVERSIZE_ERROR_MESSAGE = "Backup file exceeds maximum allowed size (10 MB)."
+    private const val MAX_INLINE_JSON_BYTES = MAX_IMPORT_BYTES - 512L * 1024L
     private const val CHUNK_SIZE = 8 * 1024
 
     private val moshi: Moshi = Moshi.Builder()
@@ -207,6 +210,11 @@ object BackupSerializer {
         return fromJson(String(bytes, StandardCharsets.UTF_8))
     }
 
+    /** Skip loading an entire vault into memory if Base64 alone exceeds the inline budget. */
+    internal fun canEmbedDocuments(documents: List<DocumentEntity>): Boolean =
+        documents.all { it.byteSize in 1L..DocumentStorageManager.MAX_DOCUMENT_BYTES.toLong() } &&
+            documents.sumOf { ((it.byteSize + 2) / 3) * 4 } <= MAX_INLINE_JSON_BYTES
+
     fun buildObsidianExport(
         memories: List<MemoryEntity>,
         journals: List<JournalEntity>,
@@ -214,14 +222,20 @@ object BackupSerializer {
         dreamLogs: List<DreamLogEntity> = emptyList(),
         documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
     ): ObsidianExportTree {
-        val fullBundle = createBundle(memories, journals, now, dreamLogs, documents)
-        val rawJson = toJson(fullBundle)
-        // If embedded binary Base64 pushes JSON above 9.5 MB, keep metadata in JSON while
-        // still mirroring every raw binary file outside the APK under Obsidian/Documents/.
-        val jsonContent = if (rawJson.toByteArray(StandardCharsets.UTF_8).size <= (MAX_IMPORT_BYTES - 512L * 1024L)) {
-            rawJson
-        } else {
-            toJson(createBundle(memories, journals, now, dreamLogs, documents.map { it.first to null }))
+        val docs = documents.map { it.first }
+        val names = docs.map { externalDocumentFilename(it).lowercase() }
+        require(names.distinct().size == names.size) {
+            "Two documents have the same export filename. No backup was written."
+        }
+        val canInline = docs.isNotEmpty() && canEmbedDocuments(docs) &&
+            documents.all { (doc, bytes) -> bytes?.size?.toLong() == doc.byteSize }
+        val inlineJson = if (canInline) {
+            toJson(createBundle(memories, journals, now, dreamLogs, documents))
+                .takeIf { it.utf8Size() <= MAX_INLINE_JSON_BYTES }
+        } else null
+        val jsonContent = inlineJson ?: toJson(createBundle(memories, journals, now, dreamLogs, docs.map { it to null }))
+        require(jsonContent.utf8Size() <= MAX_IMPORT_BYTES) {
+            "Backup text and metadata exceed the 10 MB import limit. No backup was written."
         }
         val jsonName = "seven-backup-${fileTimestampFormatter.format(now)}.json"
 
@@ -260,13 +274,16 @@ object BackupSerializer {
             memoryIndexMarkdown = indexMd,
             memoryMarkdownFiles = memoryFiles,
             dreamLogMarkdownFiles = dreamFiles,
-            documentsIndexMarkdown = docsIndexMd
+            documentsIndexMarkdown = docsIndexMd,
+            needsDocumentFolder = docs.isNotEmpty() && inlineJson == null
         )
     }
 
-    fun externalDocumentFilename(doc: DocumentEntity): String {
-        val shortId = sanitizeFilenamePart(doc.id).ifEmpty { "000000" }.take(8)
-        val trimmed = doc.fileName.trim()
+    fun externalDocumentFilename(doc: DocumentEntity): String = externalDocumentFilename(doc.id, doc.fileName)
+
+    internal fun externalDocumentFilename(id: String, fileName: String): String {
+        val shortId = sanitizeFilenamePart(id).ifEmpty { "000000" }.take(8)
+        val trimmed = fileName.trim()
         val dot = trimmed.lastIndexOf('.')
         val (stem, ext) = if (dot in 1 until trimmed.lastIndex) {
             sanitizeFilenamePart(trimmed.substring(0, dot)).take(48) to
