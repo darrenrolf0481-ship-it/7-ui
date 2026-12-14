@@ -240,23 +240,26 @@ object BackupSerializer {
         val jsonName = "seven-backup-${fileTimestampFormatter.format(now)}.json"
 
         val journalFiles = linkedMapOf<String, String>()
+        val journalNames = mutableSetOf<String>()
         for (j in journals.sortedByDescending { it.date }) {
             val safeDate = sanitizeFilenamePart(j.date).ifEmpty { "undated" }
-            val filename = "Seven $safeDate.md"
+            val filename = uniqueMarkdownFilename("Seven $safeDate.md", journalNames)
             journalFiles[filename] = renderJournalMarkdown(j)
         }
 
         val memoryFiles = linkedMapOf<String, String>()
+        val memoryNames = mutableSetOf("Memories Index.md".lowercase())
         val memoryLinks = mutableListOf<Pair<MemoryEntity, String>>()
         for (m in memories.sortedWith(compareByDescending<MemoryEntity> { it.pinned }.thenByDescending { it.updatedAt })) {
-            val filename = memoryMarkdownFilename(m)
+            val filename = uniqueMarkdownFilename(memoryMarkdownFilename(m), memoryNames)
             memoryFiles[filename] = renderMemoryMarkdown(m)
             memoryLinks += m to filename.removeSuffix(".md")
         }
 
         val dreamFiles = linkedMapOf<String, String>()
+        val dreamNames = mutableSetOf<String>()
         for (d in dreamLogs.sortedWith(compareByDescending<DreamLogEntity> { it.date }.thenByDescending { it.updatedAt })) {
-            val filename = dreamLogMarkdownFilename(d)
+            val filename = uniqueMarkdownFilename(dreamLogMarkdownFilename(d), dreamNames)
             dreamFiles[filename] = renderDreamLogMarkdown(d)
         }
 
@@ -325,6 +328,25 @@ object BackupSerializer {
         val safeTitle = sanitizeFilenamePart(memory.title).ifEmpty { "memory" }.take(48)
         val shortId = sanitizeFilenamePart(memory.id).ifEmpty { "000000" }.take(8)
         return "$safeTitle-$shortId.md"
+    }
+
+    /**
+     * Returns [base] or a `-2`, `-3`, … suffixed variant so sanitized titles/dates that
+     * collide never silently overwrite each other in the Obsidian vault export.
+     */
+    private fun uniqueMarkdownFilename(base: String, used: MutableSet<String>): String {
+        var candidate = base
+        var suffix = 2
+        while (!used.add(candidate.lowercase())) {
+            val dot = candidate.lastIndexOf('.')
+            candidate = if (dot > 0) {
+                "${candidate.substring(0, dot)}-$suffix${candidate.substring(dot)}"
+            } else {
+                "$candidate-$suffix"
+            }
+            suffix++
+        }
+        return candidate
     }
 
     fun sanitizeFilenamePart(raw: String): String {

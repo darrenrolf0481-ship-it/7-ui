@@ -14,6 +14,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.seven.companion.network.LlmAttachment
 import com.seven.companion.network.LlmAttachmentType
 import com.seven.companion.sensors.InMemoryCameraSnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -119,6 +120,8 @@ class DocumentStorageManager(private val context: Context) {
             )
         } catch (e: IOException) {
             Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.failure(IOException("Could not import selected document."))
         }
@@ -172,6 +175,8 @@ class DocumentStorageManager(private val context: Context) {
                         height = h
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 Result.failure(IOException("Failed to prepare image attachment."))
             }
@@ -200,6 +205,8 @@ class DocumentStorageManager(private val context: Context) {
             prepareForLlm(bytes = bytes, fileName = safeDisplayName, mimeType = detectedMime)
         } catch (e: IOException) {
             Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.failure(IOException("Could not prepare selected file for chat."))
         }
@@ -442,6 +449,8 @@ class DocumentStorageManager(private val context: Context) {
             }
         } catch (e: IOException) {
             Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.failure(IOException("Failed to process '$safeName'."))
         }

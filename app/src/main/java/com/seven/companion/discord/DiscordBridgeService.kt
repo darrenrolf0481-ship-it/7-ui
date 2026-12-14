@@ -17,6 +17,7 @@ import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.network.LlmAttachment
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.EndpointValidator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -202,6 +203,8 @@ class DiscordBridgeService : Service() {
                 }
                 Result.success(bytes to effectiveMime)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

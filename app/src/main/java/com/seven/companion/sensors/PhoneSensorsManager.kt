@@ -387,39 +387,43 @@ class PhoneSensorsManager(
     private suspend fun speakWithDeviceTtsOnce(validated: String): Result<Unit> {
         val ttsRef = AtomicReference<TextToSpeech?>(null)
         return try {
-            withTimeout(25_000L) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    val utteranceId = UUID.randomUUID().toString()
-                    lateinit var created: TextToSpeech
-                    created = TextToSpeech(context.applicationContext) { status ->
-                        val engine = ttsRef.get() ?: runCatching { created }.getOrNull()
-                        if (status != TextToSpeech.SUCCESS || engine == null) {
-                            if (cont.isActive) cont.resumeWithException(IllegalStateException("TTS init failed."))
-                            return@TextToSpeech
-                        }
-                        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) = Unit
-                            override fun onDone(id: String?) {
-                                if (id == utteranceId && cont.isActive) cont.resume(Unit)
+            // TextToSpeech requires a Looper on the creating thread; callers may be on
+            // Dispatchers.IO (e.g. the Discord bridge), so pin construction to Main.
+            withContext(Dispatchers.Main) {
+                withTimeout(25_000L) {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        val utteranceId = UUID.randomUUID().toString()
+                        lateinit var created: TextToSpeech
+                        created = TextToSpeech(context.applicationContext) { status ->
+                            val engine = ttsRef.get() ?: runCatching { created }.getOrNull()
+                            if (status != TextToSpeech.SUCCESS || engine == null) {
+                                if (cont.isActive) cont.resumeWithException(IllegalStateException("TTS init failed."))
+                                return@TextToSpeech
                             }
-
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(id: String?) {
-                                if (id == utteranceId && cont.isActive) {
-                                    cont.resumeWithException(IllegalStateException("TTS playback error."))
+                            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(id: String?) = Unit
+                                override fun onDone(id: String?) {
+                                    if (id == utteranceId && cont.isActive) cont.resume(Unit)
                                 }
+
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(id: String?) {
+                                    if (id == utteranceId && cont.isActive) {
+                                        cont.resumeWithException(IllegalStateException("TTS playback error."))
+                                    }
+                                }
+                            })
+                            val res = engine.speak(validated, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                            if (res != TextToSpeech.SUCCESS && cont.isActive) {
+                                cont.resumeWithException(IllegalStateException("TTS speak call failed."))
                             }
-                        })
-                        val res = engine.speak(validated, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                        if (res != TextToSpeech.SUCCESS && cont.isActive) {
-                            cont.resumeWithException(IllegalStateException("TTS speak call failed."))
                         }
-                    }
-                    ttsRef.set(created)
-                    cont.invokeOnCancellation {
-                        val engine = ttsRef.getAndSet(null)
-                        try { engine?.stop() } catch (_: Exception) {}
-                        try { engine?.shutdown() } catch (_: Exception) {}
+                        ttsRef.set(created)
+                        cont.invokeOnCancellation {
+                            val engine = ttsRef.getAndSet(null)
+                            try { engine?.stop() } catch (_: Exception) {}
+                            try { engine?.shutdown() } catch (_: Exception) {}
+                        }
                     }
                 }
             }

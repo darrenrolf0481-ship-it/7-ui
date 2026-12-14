@@ -524,6 +524,7 @@ class EncryptedSettingsManager(
 
     fun clearDiscordBotToken() {
         store.remove(KEY_DISCORD_BOT_TOKEN)
+        store.putBoolean(KEY_DISCORD_ENABLED, false)
         refresh()
     }
 
@@ -534,6 +535,7 @@ class EncryptedSettingsManager(
         store.remove(KEY_GITHUB_PAT)
         store.remove(KEY_MCP_AUTH_TOKEN)
         store.remove(KEY_DISCORD_BOT_TOKEN)
+        store.putBoolean(KEY_DISCORD_ENABLED, false)
         diagnosticLog?.record(DiagnosticAction.SECRETS_CLEARED, true)
         refresh()
     }

@@ -5,6 +5,7 @@ import com.seven.companion.security.ValidationResult
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -97,6 +98,8 @@ class PiperTtsClient(
                     activeVoice = voices.firstOrNull()?.voiceKey.orEmpty()
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -158,6 +161,8 @@ class PiperTtsClient(
                 }
             }
             Result.failure(IllegalStateException("Piper TTS HTTP $lastHttpCode"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -179,6 +184,8 @@ class PiperTtsClient(
                 if (raw.isEmpty()) return Result.success(emptyList())
                 Result.success(parseVoicesJson(raw))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

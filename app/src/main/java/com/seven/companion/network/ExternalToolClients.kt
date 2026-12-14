@@ -11,6 +11,7 @@ import com.seven.companion.security.WebSearchProvider
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -130,6 +131,8 @@ class ExternalToolClients(
                     Result.success(formatted)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, false)
             val safeMsg = DiagnosticRedactor.redactSecrets(e.message ?: "Supermemory search failed.")
@@ -189,6 +192,8 @@ class ExternalToolClients(
                 diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SAVE, true)
                 Result.success("Saved memory to Supermemory (${nsCheck.normalized}).")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SAVE, false)
             val safeMsg = DiagnosticRedactor.redactSecrets(e.message ?: "Supermemory save failed.")
@@ -262,6 +267,8 @@ class ExternalToolClients(
                 val content = parsePerplexityResponse(body)
                 Result.success(content.ifBlank { "No result returned." })
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -295,6 +302,8 @@ class ExternalToolClients(
                 if (formatted.isBlank()) Result.failure(IllegalStateException("Perplexity Search API returned no results."))
                 else Result.success(formatted)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -333,6 +342,8 @@ class ExternalToolClients(
                 if (formatted.isBlank()) Result.failure(IllegalStateException("OpenRouter web search returned an empty response."))
                 else Result.success(formatted)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -430,6 +441,8 @@ class ExternalToolClients(
                         ?: return Result.failure(IllegalStateException("Page returned no readable text."))
                     return Result.success(parsed)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return Result.failure(IllegalStateException("Failed to fetch public web page: ${e.message ?: "network error"}"))
             }
@@ -872,6 +885,8 @@ class ExternalToolClients(
                 diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, true)
                 Result.success(summary.ifBlank { "Directory empty." })
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
             Result.failure(e)
@@ -939,6 +954,8 @@ class ExternalToolClients(
                 diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, true)
                 Result.success(decoded.take(12_000))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
             Result.failure(e)
@@ -1002,6 +1019,8 @@ class ExternalToolClients(
                 diagnosticLog.record(action, true)
                 Result.success(text)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             diagnosticLog.record(action, false)
             Result.failure(e)
