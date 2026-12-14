@@ -12,111 +12,99 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
-import java.io.IOException
+import java.io.InputStream
 
 data class PiperVoiceOption(
     val voiceKey: String,
-    val name: String,
-    val language: String = "",
-    val quality: String = ""
-) {
     val label: String
-        get() = buildString {
-            append(name.ifBlank { voiceKey })
-            if (language.isNotBlank()) append(" ($language)")
-            if (quality.isNotBlank()) append(" · $quality")
-        }
-}
+)
 
 data class PiperHealthStatus(
-    val status: String,
     val engine: String,
-    val activeVoice: String,
-    val installedVoices: Int
+    val installedVoices: Int,
+    val activeVoice: String
 )
 
 /**
- * Local-first HTTP client for Piper TTS servers (both the on-device Piper TTS Android app
- * on http://127.0.0.1:5000 and the FastAPI wrapper on http://127.0.0.1:8000 or https://...).
+ * REST client for a local or HTTPS Piper Neural TTS server (default `http://127.0.0.1:5000`).
  *
- * Security invariants:
- * - Enforces EndpointValidator (strictly https:// or http://127.0.0.1 loopback).
- * - Uses caller's hardened OkHttpClient (no redirects, no logging).
- * - Caps WAV response body strictly at 15 MiB and validates RIFF/WAVE header.
+ * Security & resource invariants:
+ * - Strictly enforces `https://` or `http://127.0.0.1` via [EndpointValidator].
+ * - Uses the app's redirect-disabled, non-logging [OkHttpClient].
+ * - Caps WAV response payloads at [MAX_WAV_BYTES] to prevent unbounded memory allocation.
  */
 class PiperTtsClient(
     private val httpClient: OkHttpClient
 ) {
+    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    private val listType = Types.newParameterizedType(List::class.java, Any::class.java)
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
+    private val listAdapter = moshi.adapter<List<Any?>>(listType)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
-    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
-        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
-    )
-    private val listOfMapsAdapter = moshi.adapter<List<Map<String, Any?>>>(
-        Types.newParameterizedType(
-            List::class.java,
-            Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
-        )
-    )
 
     suspend fun checkHealth(rawBaseUrl: String): Result<PiperHealthStatus> = withContext(Dispatchers.IO) {
-        val baseUrl = validateAndNormalizeBaseUrl(rawBaseUrl)
-            .getOrElse { return@withContext Result.failure(it) }
-
-        runCatching {
-            val request = Request.Builder()
+        val baseUrl = resolveBaseUrl(rawBaseUrl).getOrElse { return@withContext Result.failure(it) }
+        try {
+            val healthReq = Request.Builder()
                 .url("$baseUrl/health")
+                .header("Accept", "application/json")
                 .get()
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
-                val body = readBoundedBytes(response, MAX_JSON_BYTES).toString(Charsets.UTF_8)
-                if (!response.isSuccessful) {
-                    throw IOException("Piper /health returned HTTP ${response.code}")
+            httpClient.newCall(healthReq).execute().use { res ->
+                if (res.isSuccessful) {
+                    val body = res.body?.string().orEmpty()
+                    val parsed = runCatching { mapAdapter.fromJson(body) }.getOrNull()
+                    val engine = parsed?.stringOf("engine", "service", "name")
+                        ?.ifBlank { "piper" } ?: "piper"
+                    val installedVoices = parsed?.intOf(
+                        "installed_voices",
+                        "installedVoices",
+                        "voices_count",
+                        "voice_count"
+                    ) ?: (parsed?.get("voices") as? Collection<*>)?.size
+                        ?: (parsed?.get("voices") as? Map<*, *>)?.size
+                        ?: 0
+                    val activeVoice = parsed?.stringOf(
+                        "active_voice",
+                        "activeVoice",
+                        "default_voice",
+                        "defaultVoice",
+                        "voice"
+                    ).orEmpty()
+                    return@withContext Result.success(
+                        PiperHealthStatus(
+                            engine = engine,
+                            installedVoices = installedVoices.coerceAtLeast(0),
+                            activeVoice = activeVoice
+                        )
+                    )
                 }
-                val map = mapAdapter.fromJson(body).orEmpty()
-                val active = (map["active_voice"] as? String)
-                    ?: (map["default_voice"] as? String)
-                    ?: ""
-                val count = (map["installed_voices"] as? Number)?.toInt() ?: 0
-                PiperHealthStatus(
-                    status = (map["status"] as? String).orEmpty().ifBlank { "ok" },
-                    engine = (map["engine"] as? String).orEmpty().ifBlank { "piper" },
-                    activeVoice = active,
-                    installedVoices = count
-                )
+                if (res.code != 404 && res.code != 405) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Piper health HTTP ${res.code}")
+                    )
+                }
             }
+
+            // Fallback for standard `python3 -m piper.http_server`, which exposes GET /voices
+            val voices = fetchVoicesInternal(baseUrl).getOrElse { return@withContext Result.failure(it) }
+            Result.success(
+                PiperHealthStatus(
+                    engine = "piper",
+                    installedVoices = voices.size,
+                    activeVoice = voices.firstOrNull()?.voiceKey.orEmpty()
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
     suspend fun listVoices(rawBaseUrl: String): Result<List<PiperVoiceOption>> = withContext(Dispatchers.IO) {
-        val baseUrl = validateAndNormalizeBaseUrl(rawBaseUrl)
-            .getOrElse { return@withContext Result.failure(it) }
-
-        runCatching {
-            val request = Request.Builder()
-                .url("$baseUrl/api/voices")
-                .get()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                val body = readBoundedBytes(response, MAX_JSON_BYTES).toString(Charsets.UTF_8)
-                if (!response.isSuccessful) {
-                    throw IOException("Piper /api/voices returned HTTP ${response.code}")
-                }
-                val list = listOfMapsAdapter.fromJson(body).orEmpty()
-                list.mapNotNull { obj ->
-                    val key = (obj["voice_key"] as? String)?.trim().orEmpty()
-                    if (key.isEmpty()) return@mapNotNull null
-                    PiperVoiceOption(
-                        voiceKey = key,
-                        name = (obj["name"] as? String).orEmpty().ifBlank { key },
-                        language = (obj["language"] as? String).orEmpty(),
-                        quality = (obj["quality"] as? String).orEmpty()
-                    )
-                }
-            }
-        }
+        val baseUrl = resolveBaseUrl(rawBaseUrl).getOrElse { return@withContext Result.failure(it) }
+        fetchVoicesInternal(baseUrl)
     }
 
     suspend fun synthesizeWav(
@@ -125,101 +113,185 @@ class PiperTtsClient(
         voiceKey: String? = null,
         lengthScale: Float = 1.0f
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        val baseUrl = validateAndNormalizeBaseUrl(rawBaseUrl)
-            .getOrElse { return@withContext Result.failure(it) }
-
-        val trimmedText = text.trim()
-        if (trimmedText.isEmpty()) {
+        val baseUrl = resolveBaseUrl(rawBaseUrl).getOrElse { return@withContext Result.failure(it) }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("TTS text cannot be empty."))
         }
 
-        runCatching {
-            val payloadMap = linkedMapOf<String, Any?>(
-                "text" to trimmedText,
-                "length_scale" to lengthScale.coerceIn(0.5f, 2.0f).toDouble()
-            )
-            val cleanVoice = voiceKey?.trim().orEmpty()
-            if (cleanVoice.isNotEmpty()) {
-                payloadMap["voice"] = cleanVoice
+        val clampedScale = lengthScale.coerceIn(0.5f, 2.0f)
+        val payload = buildMap<String, Any> {
+            put("text", cleanText)
+            put("length_scale", clampedScale)
+            if (!voiceKey.isNullOrBlank()) {
+                put("voice", voiceKey.trim())
             }
-            val payload = mapAdapter.toJson(payloadMap)
+        }
+        val payloadJson = mapAdapter.toJson(payload)
 
-            val request = Request.Builder()
-                .url("$baseUrl/api/tts")
-                .post(payload.toRequestBody(jsonMediaType))
-                .header("Accept", "audio/wav")
-                .build()
+        try {
+            // Try custom REST wrapper `/tts` first; fall back to standard Piper HTTP server root `/`
+            val candidateUrls = listOf("$baseUrl/tts", "$baseUrl/")
+            var lastHttpCode = -1
+            for ((index, url) in candidateUrls.withIndex()) {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "audio/wav, application/octet-stream")
+                    .post(payloadJson.toRequestBody(jsonMediaType))
+                    .build()
 
-            httpClient.newCall(request).execute().use { response ->
-                val bytes = readBoundedBytes(response, MAX_WAV_BYTES)
-                if (!response.isSuccessful) {
-                    val detail = bytes.toString(Charsets.UTF_8).take(180)
-                    throw IOException("Piper /api/tts returned HTTP ${response.code}: $detail")
+                httpClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val stream = res.body?.byteStream()
+                            ?: return@withContext Result.failure(IllegalStateException("Piper returned an empty response."))
+                        val bytes = readBoundedWav(stream)
+                        if (bytes.isEmpty()) {
+                            return@withContext Result.failure(IllegalStateException("Piper returned empty audio."))
+                        }
+                        return@withContext Result.success(bytes)
+                    }
+                    lastHttpCode = res.code
+                    val canFallback = index == 0 && (res.code == 404 || res.code == 405)
+                    if (!canFallback) {
+                        return@withContext Result.failure(IllegalStateException("Piper TTS HTTP ${res.code}"))
+                    }
                 }
-                if (!isValidWavHeader(bytes)) {
-                    throw IOException("Piper server did not return valid WAV audio (${bytes.size} bytes).")
-                }
-                bytes
             }
+            Result.failure(IllegalStateException("Piper TTS HTTP $lastHttpCode"))
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
-    private fun readBoundedBytes(response: okhttp3.Response, maxBytes: Int): ByteArray {
-        val body = response.body ?: return ByteArray(0)
-        val declaredLen = body.contentLength()
-        if (declaredLen > maxBytes) {
-            throw IOException("Piper response exceeds ${maxBytes / (1024 * 1024)} MiB safety limit.")
-        }
-        body.byteStream().use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            var total = 0
-            while (true) {
-                val n = input.read(buf)
-                if (n == -1) break
-                total += n
-                if (total > maxBytes) {
-                    throw IOException("Piper response exceeded ${maxBytes / (1024 * 1024)} MiB safety limit.")
+    private fun fetchVoicesInternal(baseUrl: String): Result<List<PiperVoiceOption>> {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/voices")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    return Result.failure(IllegalStateException("Piper voices HTTP ${res.code}"))
                 }
-                out.write(buf, 0, n)
+                val raw = res.body?.string().orEmpty().trim()
+                if (raw.isEmpty()) return Result.success(emptyList())
+                Result.success(parseVoicesJson(raw))
             }
-            return out.toByteArray()
+        } catch (e: Exception) {
+            Result.failure(e)
         }
+    }
+
+    private fun parseVoicesJson(raw: String): List<PiperVoiceOption> {
+        val options = linkedMapOf<String, PiperVoiceOption>()
+
+        fun addVoice(key: String?, explicitLabel: String? = null) {
+            val cleanKey = key?.trim().orEmpty()
+            if (cleanKey.isEmpty()) return
+            val label = explicitLabel?.trim()?.takeIf { it.isNotEmpty() } ?: formatVoiceLabel(cleanKey)
+            options.putIfAbsent(cleanKey, PiperVoiceOption(voiceKey = cleanKey, label = label))
+        }
+
+        fun consumeCollection(items: List<*>) {
+            for (item in items) {
+                when (item) {
+                    is String -> addVoice(item)
+                    is Map<*, *> -> {
+                        val key = item.stringOf("voiceKey", "voice_key", "key", "id", "voice", "name")
+                        val label = item.stringOf("label", "display_name", "displayName", "name")
+                        addVoice(key, label)
+                    }
+                }
+            }
+        }
+
+        if (raw.startsWith("[")) {
+            val arr = runCatching { listAdapter.fromJson(raw) }.getOrNull().orEmpty()
+            consumeCollection(arr)
+            return options.values.toList()
+        }
+
+        val obj = runCatching { mapAdapter.fromJson(raw) }.getOrNull() ?: return emptyList()
+        val nestedVoices = obj["voices"]
+        when (nestedVoices) {
+            is List<*> -> consumeCollection(nestedVoices)
+            is Map<*, *> -> {
+                for ((k, v) in nestedVoices) {
+                    val key = k?.toString()
+                    val label = (v as? Map<*, *>)?.stringOf("label", "display_name", "name")
+                    addVoice(key, label)
+                }
+            }
+            else -> {
+                // Standard `piper.http_server` returns `{ "<voice_key>": { ...metadata... }, ... }`
+                for ((k, v) in obj) {
+                    val meta = v as? Map<*, *>
+                    val label = meta?.stringOf("label", "display_name", "name")
+                    addVoice(k, label)
+                }
+            }
+        }
+        return options.values.toList()
+    }
+
+    private fun resolveBaseUrl(rawBaseUrl: String): Result<String> {
+        return when (val v = EndpointValidator.validateEndpointUrl(rawBaseUrl)) {
+            is ValidationResult.Valid -> Result.success(v.normalized.trimEnd('/'))
+            is ValidationResult.Invalid -> Result.failure(IllegalArgumentException(v.reason))
+        }
+    }
+
+    private fun readBoundedWav(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buf)
+            if (read == -1) break
+            total += read
+            if (total > MAX_WAV_BYTES) {
+                throw IllegalStateException("Piper audio response exceeded maximum size (10 MB).")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun Map<*, *>.stringOf(vararg keys: String): String? {
+        for (k in keys) {
+            val value = this[k]?.toString()?.trim()
+            if (!value.isNullOrEmpty()) return value
+        }
+        return null
+    }
+
+    private fun Map<*, *>.intOf(vararg keys: String): Int? {
+        for (k in keys) {
+            val raw = this[k] ?: continue
+            when (raw) {
+                is Number -> return raw.toInt()
+                is String -> raw.trim().toIntOrNull()?.let { return it }
+            }
+        }
+        return null
     }
 
     companion object {
-        const val MAX_WAV_BYTES = 15 * 1024 * 1024
-        const val MAX_JSON_BYTES = 2 * 1024 * 1024
+        const val MAX_WAV_BYTES: Long = 10L * 1024L * 1024L
 
-        fun normalizeBaseUrl(raw: String): String {
-            var cleaned = raw.trim().trimEnd('/')
-            for (suffix in listOf("/api/tts", "/synthesize", "/api/voices", "/health")) {
-                if (cleaned.endsWith(suffix, ignoreCase = true)) {
-                    cleaned = cleaned.dropLast(suffix.length).trimEnd('/')
-                    break
-                }
+        fun formatVoiceLabel(voiceKey: String): String {
+            val parts = voiceKey.trim().split('-').filter { it.isNotEmpty() }
+            if (parts.size >= 3) {
+                val locale = parts[0]
+                val speaker = parts.subList(1, parts.lastIndex).joinToString(" ")
+                    .replace('_', ' ')
+                    .replaceFirstChar { it.uppercase() }
+                val quality = parts.last()
+                return "$speaker ($quality · $locale)"
             }
-            return cleaned
-        }
-
-        fun validateAndNormalizeBaseUrl(raw: String): Result<String> {
-            val normalized = normalizeBaseUrl(raw)
-            return when (val v = EndpointValidator.validateEndpointUrl(normalized)) {
-                is ValidationResult.Valid -> Result.success(v.normalized.trimEnd('/'))
-                is ValidationResult.Invalid -> Result.failure(IllegalArgumentException(v.reason))
-            }
-        }
-
-        fun isValidWavHeader(bytes: ByteArray): Boolean {
-            if (bytes.size < 44) return false
-            return bytes[0] == 'R'.code.toByte() &&
-                bytes[1] == 'I'.code.toByte() &&
-                bytes[2] == 'F'.code.toByte() &&
-                bytes[3] == 'F'.code.toByte() &&
-                bytes[8] == 'W'.code.toByte() &&
-                bytes[9] == 'A'.code.toByte() &&
-                bytes[10] == 'V'.code.toByte() &&
-                bytes[11] == 'E'.code.toByte()
+            return voiceKey.trim()
         }
     }
 }
