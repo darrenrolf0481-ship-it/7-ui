@@ -50,8 +50,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.R
+import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.security.AppSettingsSnapshot
+import com.seven.companion.security.WebSearchProvider
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
 import com.seven.companion.ui.components.PigeonCrestEmblem
@@ -678,47 +680,125 @@ fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
 
                 ToggleRow(
-                    title = "Perplexity Web Search",
-                    subtitle = "Switch-gated HTTPS calls to Agent API api.perplexity.ai/v1/responses.",
+                    title = "Web Search",
+                    subtitle = "Switch-gated live web search & URL lookup (${settings.webSearchProvider.displayLabel}).",
                     checked = settings.perplexityEnabled,
                     onCheckedChange = { enabled ->
-                        viewModel.savePerplexityConfig(enabled, perplexityModel, perplexityKeyInput.takeIf { it.isNotBlank() })
+                        viewModel.savePerplexityConfig(
+                            enabled = enabled,
+                            model = perplexityModel,
+                            apiKey = perplexityKeyInput.takeIf { it.isNotBlank() },
+                            provider = settings.webSearchProvider
+                        )
                         perplexityKeyInput = ""
                     },
                     testTag = "toggle_tool_perplexity"
                 )
-                OutlinedTextField(
-                    value = perplexityModel,
-                    onValueChange = { perplexityModel = it },
-                    label = { Text("Perplexity Effort or Model (default: fast)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    "Web Search Provider",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = perplexityKeyInput,
-                    onValueChange = { perplexityKeyInput = it },
-                    label = {
-                        Text(
-                            if (settings.hasPerplexityKey) "Perplexity Key (${settings.maskedPerplexityKey})"
-                            else "Perplexity API Key"
-                        )
-                    },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = {
-                        viewModel.savePerplexityConfig(settings.perplexityEnabled, perplexityModel, perplexityKeyInput.takeIf { it.isNotBlank() })
-                        perplexityKeyInput = ""
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WebSearchProvider.entries.chunked(2).forEach { rowProviders ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowProviders.forEach { option ->
+                                FilterChip(
+                                    selected = settings.webSearchProvider == option,
+                                    onClick = {
+                                        viewModel.savePerplexityConfig(
+                                            enabled = settings.perplexityEnabled,
+                                            model = perplexityModel,
+                                            apiKey = perplexityKeyInput.takeIf { it.isNotBlank() },
+                                            provider = option
+                                        )
+                                        perplexityKeyInput = ""
+                                    },
+                                    label = { Text(option.shortLabel, maxLines = 1) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("tool_web_provider_${option.wireName}")
+                                )
+                            }
+                        }
                     }
-                ) { Text("Save Perplexity") }
-                if (settings.hasPerplexityKey) {
-                    TextButton(
-                        onClick = viewModel::clearPerplexityApiKey,
-                        modifier = Modifier.testTag("clear_perplexity_key_button")
-                    ) {
-                        Text("Remove saved Perplexity key", color = colors.error)
+                }
+                Text(
+                    text = when (settings.webSearchProvider) {
+                        WebSearchProvider.FREE_WEB ->
+                            "No API key required — directly fetches public HTTPS links and searches DuckDuckGo."
+                        WebSearchProvider.OPENROUTER_SONAR ->
+                            "Routes web search via OpenRouter (${ExternalToolClients.resolveOpenRouterSearchModel(settings.perplexityModel)}) using your saved LLM API key."
+                        WebSearchProvider.PERPLEXITY_SEARCH ->
+                            "Calls api.perplexity.ai/search (raw snippets; no Agent API paid-credit gate)."
+                        WebSearchProvider.PERPLEXITY_AGENT ->
+                            "Calls api.perplexity.ai/v1/responses (requires paid Perplexity API credits)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+                if (settings.webSearchProvider == WebSearchProvider.OPENROUTER_SONAR ||
+                    settings.webSearchProvider == WebSearchProvider.PERPLEXITY_AGENT
+                ) {
+                    OutlinedTextField(
+                        value = perplexityModel,
+                        onValueChange = { perplexityModel = it },
+                        label = {
+                            Text(
+                                if (settings.webSearchProvider == WebSearchProvider.OPENROUTER_SONAR) {
+                                    "OpenRouter Search Model (default: perplexity/sonar)"
+                                } else {
+                                    "Perplexity Effort or Model (default: fast)"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (settings.webSearchProvider != WebSearchProvider.FREE_WEB) {
+                    OutlinedTextField(
+                        value = perplexityKeyInput,
+                        onValueChange = { perplexityKeyInput = it },
+                        label = {
+                            Text(
+                                when {
+                                    settings.webSearchProvider == WebSearchProvider.OPENROUTER_SONAR && settings.hasPerplexityKey ->
+                                        "OpenRouter Override Key (${settings.maskedPerplexityKey})"
+                                    settings.webSearchProvider == WebSearchProvider.OPENROUTER_SONAR ->
+                                        "OpenRouter Key Override (optional — reuses LLM key)"
+                                    settings.hasPerplexityKey ->
+                                        "Perplexity Key (${settings.maskedPerplexityKey})"
+                                    else ->
+                                        "Perplexity API Key"
+                                }
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.savePerplexityConfig(
+                                enabled = settings.perplexityEnabled,
+                                model = perplexityModel,
+                                apiKey = perplexityKeyInput.takeIf { it.isNotBlank() },
+                                provider = settings.webSearchProvider
+                            )
+                            perplexityKeyInput = ""
+                        }
+                    ) { Text("Save Web Search") }
+                    if (settings.hasPerplexityKey) {
+                        TextButton(
+                            onClick = viewModel::clearPerplexityApiKey,
+                            modifier = Modifier.testTag("clear_perplexity_key_button")
+                        ) {
+                            Text("Remove saved search key", color = colors.error)
+                        }
                     }
                 }
 

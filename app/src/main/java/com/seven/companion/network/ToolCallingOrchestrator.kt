@@ -216,9 +216,9 @@ class ToolCallingOrchestrator(
         if (settings.perplexityEnabled) {
             list += LlmToolDefinition(
                 name = TOOL_PERPLEXITY_SEARCH,
-                description = "Search the web using Perplexity API.",
+                description = "Search the live web or fetch a public HTTPS URL using ${settings.webSearchProvider.displayLabel}.",
                 parametersSchema = objectSchema(
-                    properties = mapOf("query" to stringProp("Search query")),
+                    properties = mapOf("query" to stringProp("Web search query or public HTTPS URL")),
                     required = listOf("query")
                 )
             )

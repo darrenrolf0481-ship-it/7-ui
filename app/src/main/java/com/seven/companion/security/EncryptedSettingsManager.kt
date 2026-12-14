@@ -59,6 +59,45 @@ class AndroidEncryptedKeyValueStore(context: Context) : SecureKeyValueStore {
     }
 }
 
+enum class WebSearchProvider(
+    val wireName: String,
+    val displayLabel: String,
+    val shortLabel: String,
+    val requiresPerplexityKey: Boolean
+) {
+    FREE_WEB(
+        wireName = "free_web",
+        displayLabel = "Free Web (DuckDuckGo + URL Fetch)",
+        shortLabel = "Free Web",
+        requiresPerplexityKey = false
+    ),
+    OPENROUTER_SONAR(
+        wireName = "openrouter_sonar",
+        displayLabel = "OpenRouter (perplexity/sonar)",
+        shortLabel = "OpenRouter",
+        requiresPerplexityKey = false
+    ),
+    PERPLEXITY_SEARCH(
+        wireName = "perplexity_search",
+        displayLabel = "Perplexity Search API (/search)",
+        shortLabel = "Pplx /search",
+        requiresPerplexityKey = true
+    ),
+    PERPLEXITY_AGENT(
+        wireName = "perplexity_agent",
+        displayLabel = "Perplexity Agent API (/v1/responses)",
+        shortLabel = "Pplx Agent",
+        requiresPerplexityKey = true
+    );
+
+    companion object {
+        fun fromWireOrDefault(raw: String?): WebSearchProvider {
+            val cleaned = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireName == cleaned } ?: FREE_WEB
+        }
+    }
+}
+
 data class AppSettingsSnapshot(
     val llmEndpoint: String = DEFAULT_LLM_ENDPOINT,
     val llmModel: String = DEFAULT_LLM_MODEL,
@@ -90,6 +129,7 @@ data class AppSettingsSnapshot(
     val maskedSupermemoryKey: String = "",
 
     val perplexityEnabled: Boolean = false,
+    val webSearchProvider: WebSearchProvider = DEFAULT_WEB_SEARCH_PROVIDER,
     val perplexityModel: String = DEFAULT_PERPLEXITY_MODEL,
     val hasPerplexityKey: Boolean = false,
     val maskedPerplexityKey: String = "",
@@ -121,6 +161,11 @@ data class AppSettingsSnapshot(
         const val SUPERMEMORY_API_BASE_URL = "https://api.supermemory.ai"
         const val DEFAULT_SUPERMEMORY_NAMESPACE = "sage-7"
         const val DEFAULT_PERPLEXITY_MODEL = "fast"
+        const val DEFAULT_OPENROUTER_SEARCH_MODEL = "perplexity/sonar"
+        const val OPENROUTER_CHAT_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+        const val PERPLEXITY_SEARCH_ENDPOINT = "https://api.perplexity.ai/search"
+        const val PERPLEXITY_AGENT_ENDPOINT = "https://api.perplexity.ai/v1/responses"
+        val DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.FREE_WEB
         const val DEFAULT_PIPER_TTS_ENDPOINT = "http://127.0.0.1:5000"
         const val DEFAULT_PIPER_LENGTH_SCALE = 1.0f
     }
@@ -182,6 +227,9 @@ class EncryptedSettingsManager(
             maskedSupermemoryKey = DiagnosticRedactor.maskSecret(supermemoryKey),
 
             perplexityEnabled = store.getBoolean(KEY_PERPLEXITY_ENABLED, false),
+            webSearchProvider = WebSearchProvider.fromWireOrDefault(
+                store.getString(KEY_WEB_SEARCH_PROVIDER, AppSettingsSnapshot.DEFAULT_WEB_SEARCH_PROVIDER.wireName)
+            ),
             perplexityModel = store.getString(KEY_PERPLEXITY_MODEL, AppSettingsSnapshot.DEFAULT_PERPLEXITY_MODEL),
             hasPerplexityKey = pplxKey.isNotBlank(),
             maskedPerplexityKey = DiagnosticRedactor.maskSecret(pplxKey),
@@ -331,8 +379,14 @@ class EncryptedSettingsManager(
         return validation
     }
 
-    fun savePerplexityConfig(enabled: Boolean, model: String, apiKey: String?) {
+    fun savePerplexityConfig(
+        enabled: Boolean,
+        model: String,
+        apiKey: String?,
+        provider: WebSearchProvider = _state.value.webSearchProvider
+    ) {
         store.putBoolean(KEY_PERPLEXITY_ENABLED, enabled)
+        store.putString(KEY_WEB_SEARCH_PROVIDER, provider.wireName)
         store.putString(KEY_PERPLEXITY_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_PERPLEXITY_MODEL })
         if (!apiKey.isNullOrBlank()) {
             store.putString(KEY_PERPLEXITY_API_KEY, apiKey.trim())
@@ -494,6 +548,7 @@ class EncryptedSettingsManager(
         private const val KEY_SUPERMEMORY_API_KEY = "secret_supermemory_api_key"
 
         private const val KEY_PERPLEXITY_ENABLED = "tool_perplexity_enabled"
+        private const val KEY_WEB_SEARCH_PROVIDER = "tool_web_search_provider"
         private const val KEY_PERPLEXITY_MODEL = "tool_perplexity_model"
         private const val KEY_PERPLEXITY_API_KEY = "secret_perplexity_api_key"
 

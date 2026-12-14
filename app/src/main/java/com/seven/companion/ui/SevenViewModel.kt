@@ -23,6 +23,7 @@ import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticEntry
 import com.seven.companion.security.ValidationResult
+import com.seven.companion.security.WebSearchProvider
 import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.sensors.HapticPulsePolicy
 import com.seven.companion.sensors.InMemoryCameraSnapshot
@@ -743,9 +744,14 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
-    fun savePerplexityConfig(enabled: Boolean, model: String, apiKey: String?) {
-        app.settingsManager.savePerplexityConfig(enabled, model, apiKey)
-        _settingsBanner.value = "Perplexity settings updated."
+    fun savePerplexityConfig(
+        enabled: Boolean,
+        model: String,
+        apiKey: String?,
+        provider: WebSearchProvider = app.settingsManager.state.value.webSearchProvider
+    ) {
+        app.settingsManager.savePerplexityConfig(enabled, model, apiKey, provider)
+        _settingsBanner.value = "Web search settings updated (${provider.shortLabel})."
     }
 
     fun saveGithubConfig(enabled: Boolean, defaultRepo: String, pat: String?) {
