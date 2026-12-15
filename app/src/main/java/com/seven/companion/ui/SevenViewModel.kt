@@ -1,6 +1,8 @@
 package com.seven.companion.ui
 
 import android.net.Uri
+import android.os.PowerManager
+import com.seven.companion.bio.SevenBrain
 import androidx.camera.core.ImageCapture
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
@@ -53,6 +55,8 @@ private data class WidgetSyncCounts(
 )
 
 class SevenViewModel(private val app: SevenApplication) : ViewModel() {
+
+    internal val brain = SevenBrain(viewModelScope, app.getSystemService(PowerManager::class.java))
 
     val chatMessages: StateFlow<List<ChatMessageEntity>> = app.repository.chatMessages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -331,6 +335,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             return false
         }
 
+        brain.onChatMessage(text.length, snapshot != null || attachments.isNotEmpty())
         _isSending.value = true
         _agentProgress.value = null
         activeChatJob = viewModelScope.launch {

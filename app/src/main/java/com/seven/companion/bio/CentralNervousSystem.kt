@@ -1,30 +1,19 @@
 package com.seven.companion.bio
 
-import android.content.Context
-import android.os.Build
 import android.os.PowerManager
-import android.util.Log
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.lifecycleScope
+import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
@@ -122,7 +111,6 @@ class ConditionActionEngine(
     private val parentScope: CoroutineScope
 ) {
     private val rules = mutableListOf<Rule>()
-    private val ruleMutex = Mutex()
 
     class Rule(
         val id: String,
@@ -153,7 +141,13 @@ class ConditionActionEngine(
     }
 
     suspend fun evaluate(perception: SensoryPerception, hormones: HormonalProfile, phi: Float): EvaluationReport {
-        val sorted = ruleMutex.withLock { rules.sortedByDescending { it.priority } }
+        return synchronized(rules) {
+            evaluateRules(perception, hormones, phi)
+        }
+    }
+
+    private fun evaluateRules(perception: SensoryPerception, hormones: HormonalProfile, phi: Float): EvaluationReport {
+        val sorted = rules.sortedByDescending { it.priority }
         val errors = mutableListOf<String>()
         val triggered = mutableListOf<String>()
 
@@ -164,7 +158,7 @@ class ConditionActionEngine(
                     parentScope.launch(dispatcher) { rule.action() }
                     triggered += rule.id
                     rule.onExecuted()
-                    if (rule.oneShot) ruleMutex.withLock { rules.remove(rule) }
+                    if (rule.oneShot) rules.remove(rule)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     errors += "${rule.id}: ${e.message}"
@@ -186,37 +180,23 @@ class ConditionActionEngine(
 
 // ── CentralNervousSystem (FULL EXPANDED, adapted for Seven companion) ──
 class CentralNervousSystem(
-    private val context: Context,
+    private val scope: CoroutineScope,
+    private val powerManager: PowerManager?,
     private val endocrine: EndocrineSystem,
     private val memory: MemoryEngine,
     private val cortex: CognitiveCore,
     private val pythonBridge: PythonBridge? = null,
     private val config: CnsConfiguration = CnsConfiguration(),
-    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val serialDispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1)
-) : DefaultLifecycleObserver {
+) {
 
     companion object {
-        private const val TAG = "CentralNervousSystem"
+        private val logger = Logger.getLogger(CentralNervousSystem::class.java.name)
     }
 
-    private val appContext = context.applicationContext
-    private val lifecycleOwner: LifecycleOwner? = context as? LifecycleOwner
-    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
-    private val thermalManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        appContext.getSystemService(Context.THERMAL_SERVICE) as? android.os.thermal.ThermalManager
-    } else null
-
-    private val scope = lifecycleOwner?.let { owner ->
-        owner.lifecycleScope + SupervisorJob(owner.lifecycleScope.coroutineContext[Job])
-    } ?: CoroutineScope(defaultDispatcher + SupervisorJob())
-
-    private val isShuttingDown = AtomicBoolean(false)
-
     private val _operatingMode = MutableStateFlow(OperatingMode.RELAXED)
-    val operatingMode: StateFlow<OperatingMode> = _operatingMode.asStateFlow().distinctUntilChanged()
+    val operatingMode: StateFlow<OperatingMode> = _operatingMode.asStateFlow()
 
     private val reflexCount = AtomicInteger(0)
     private val processedCount = AtomicInteger(0)
@@ -226,7 +206,6 @@ class CentralNervousSystem(
     private val logicEngine = ConditionActionEngine(defaultDispatcher, scope)
 
     init {
-        lifecycleOwner?.lifecycle?.addObserver(this)
         initRules()
     }
 
@@ -243,7 +222,7 @@ class CentralNervousSystem(
                         perception.intensity in 0.4f..0.7f &&
                         phi < 0.65f
                 }
-                action = { Log.d(TAG, "Cumulative pain observed (sub-reflex)") }
+                action = { logger.fine("Cumulative pain observed (sub-reflex)") }
             }
             rule {
                 id = "high_coherence_approach"
@@ -253,54 +232,34 @@ class CentralNervousSystem(
                 condition = { _, hormones, phi ->
                     hormones.dopamine > 0.6f && phi > 0.6f
                 }
-                action = { Log.d(TAG, "High-coherence approach window") }
+                action = { logger.fine("High-coherence approach window") }
             }
         }
     }
 
-    override fun onDestroy(owner: LifecycleOwner) = shutdown()
-
-    /** Direct processing path. Reflex check happens before the serial queue. */
+    /** Include dispatcher wait in the deadline. Caller cancellation must still propagate. */
     suspend fun processAndReturn(sensorInput: RawStimulus): CognitiveResponse {
         val startTime = System.currentTimeMillis()
-        return try {
+        val response = withTimeoutOrNull(config.processingTimeoutMs) {
             if (shouldTriggerReflex(sensorInput)) {
-                withContext(serialDispatcher) {
-                    withTimeout(config.processingTimeoutMs) {
-                        processReflex(sensorInput, startTime)
-                    }
-                }
+                withContext(defaultDispatcher) { processReflex(sensorInput, startTime) }
             } else {
-                withContext(serialDispatcher) {
-                    withTimeout(config.processingTimeoutMs) {
-                        processStimulus(sensorInput)
-                    }
-                }
+                withContext(serialDispatcher) { processStimulus(sensorInput) }
             }
-        } catch (e: TimeoutCancellationException) {
-            timeoutCount.incrementAndGet()
-            CognitiveResponse(
-                decision = MotorResponse.FREEZE,
-                confidence = 0.0,
-                processingTimeMs = System.currentTimeMillis() - startTime,
-                hormonalState = endocrine.currentProfile(),
-                reasoning = "timeout"
-            )
         }
+        if (response != null) return response
+        timeoutCount.incrementAndGet()
+        return CognitiveResponse(
+            decision = MotorResponse.FREEZE,
+            confidence = 0.0,
+            processingTimeMs = System.currentTimeMillis() - startTime,
+            hormonalState = endocrine.currentProfile(),
+            reasoning = "timeout"
+        )
     }
 
-    suspend fun pulse(sensorInput: RawStimulus): CognitiveResponse = processAndReturn(sensorInput)
-
-    /** Explicit mode control. SLEEP is sticky until an explicit non-SLEEP set. */
     fun setOperatingMode(mode: OperatingMode) {
         _operatingMode.value = mode
-    }
-
-    /** Non-blocking; launches processing and returns whether the job was accepted. */
-    fun tryPulse(sensorInput: RawStimulus): Boolean {
-        if (isShuttingDown.get()) return false
-        scope.launch { processAndReturn(sensorInput) }
-        return true
     }
 
     private suspend fun processReflex(raw: RawStimulus, startTime: Long): CognitiveResponse {
@@ -308,7 +267,6 @@ class CentralNervousSystem(
             reflexCount.incrementAndGet()
             val emotionalContext = endocrine.evaluate(raw)
             val response = executeReflex(raw, startTime, emotionalContext.hormonalProfile)
-            // Correctness-preserving work stays on the serial slot
             memory.store(raw, emotionalContext.valence)
             updateOperatingMode(emotionalContext)
             // Observability only: rules do not affect the returned response
@@ -321,22 +279,22 @@ class CentralNervousSystem(
                     continuityDrift = raw.magnitude * 0.2
                 )
                 val report = logicEngine.evaluate(perception, emotionalContext.hormonalProfile, phiResult.value.toFloat())
-                report.errors.forEach { Log.e(TAG, "Rule error: $it") }
+                report.errors.forEach { logger.warning("Rule error: $it") }
             }
             response
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleProcessingError(e, raw, startTime)
+            handleProcessingError(e, startTime)
         }
     }
 
     private suspend fun processStimulus(raw: RawStimulus): CognitiveResponse {
         val startTime = System.currentTimeMillis()
 
-        if (shouldThrottle()) delay(throttleDelayMs())
-
         return try {
+            val throttle = throttleDelayMs()
+            if (throttle > 0) delay(throttle)
             val emotionalContext = endocrine.evaluate(raw)
             updateOperatingMode(emotionalContext)
 
@@ -353,7 +311,7 @@ class CentralNervousSystem(
             )
             val phi = phiResult.value.toFloat()
             val report = logicEngine.evaluate(perception, emotionalContext.hormonalProfile, phi)
-            report.errors.forEach { Log.e(TAG, "Rule error: $it") }
+            report.errors.forEach { logger.warning("Rule error: $it") }
 
             val memoryState = memory.currentState()
             val decision = cortex.process(raw, emotionalContext, memoryState)
@@ -378,7 +336,7 @@ class CentralNervousSystem(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleProcessingError(e, raw, startTime)
+            handleProcessingError(e, startTime)
         }
     }
 
@@ -427,56 +385,36 @@ class CentralNervousSystem(
 
     private fun updateOperatingMode(context: EmotionalContext) {
         // SLEEP is sticky regardless of how it was entered (force, error, or deep relaxation)
-        if (_operatingMode.value == OperatingMode.SLEEP) return
-        _operatingMode.value = when {
+        val next = when {
             context.arousal > 0.8 -> OperatingMode.PANIC
             context.arousal > 0.6 -> OperatingMode.STRESS
             context.arousal > 0.4 -> OperatingMode.ALERT
             context.arousal < 0.1 -> OperatingMode.SLEEP
             else -> OperatingMode.RELAXED
         }
+        _operatingMode.update { if (it == OperatingMode.SLEEP) it else next }
     }
 
     private suspend fun enrichWithPythonAnalysis(decision: CognitiveDecision, stimulus: RawStimulus): CognitiveDecision {
-        return pythonBridge?.let { bridge ->
-            try {
-                withTimeout(config.processingTimeoutMs) {
-                    val result = bridge.execute(
-                        "analyze_stimulus.py",
-                        mapOf("type" to stimulus.type.name, "magnitude" to stimulus.magnitude)
-                    )
-                    decision.copy(reasoning = "${decision.reasoning} | Python: ${result.getOrNull() ?: "timeout"}")
-                }
-            } catch (e: TimeoutCancellationException) {
-                decision.copy(reasoning = "${decision.reasoning} | Python timeout")
-            }
-        } ?: decision
+        val bridge = pythonBridge ?: return decision
+        val result = bridge.execute(
+            "analyze_stimulus.py",
+            mapOf("type" to stimulus.type.name, "magnitude" to stimulus.magnitude)
+        )
+        return decision.copy(reasoning = "${decision.reasoning} | Python: ${result.getOrNull() ?: "unavailable"}")
     }
 
-    private fun shouldThrottle(): Boolean = isThermalThrottled() || isBatterySaverOn()
-
     private fun throttleDelayMs(): Long {
+        val power = powerManager ?: return 0L
         var delay = 0L
-        if (isThermalThrottled()) delay += (config.thermalThrottleFactor * 10).toLong()
-        if (isBatterySaverOn()) delay += (config.batterySaverFactor * 10).toLong()
+        if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+            delay += (config.thermalThrottleFactor * 10).toLong()
+        }
+        if (power.isPowerSaveMode) delay += (config.batterySaverFactor * 10).toLong()
         return min(delay, 500L)
     }
 
-    private fun isThermalThrottled(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            (thermalManager?.currentThermalStatus?.thermalStatus ?: 0) >=
-                    android.os.thermal.ThermalStatus.THERMAL_STATUS_SEVERE
-        } else false
-    }
-
-    private fun isBatterySaverOn(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            powerManager.isPowerSaveMode
-        } else false
-    }
-
-    private fun handleProcessingError(e: Exception, stimulus: RawStimulus, startTime: Long): CognitiveResponse {
-        Log.e(TAG, "Error processing stimulus $stimulus", e)
+    private fun handleProcessingError(e: Exception, startTime: Long): CognitiveResponse {
         val count = consecutiveErrors.incrementAndGet()
         if (count >= 3) setOperatingMode(OperatingMode.SLEEP)
         return CognitiveResponse(
@@ -494,11 +432,4 @@ class CentralNervousSystem(
         "timeouts" to timeoutCount.get(),
         "current_mode" to _operatingMode.value.ordinal
     )
-
-    fun shutdown() {
-        if (isShuttingDown.compareAndSet(false, true)) {
-            lifecycleOwner?.lifecycle?.removeObserver(this)
-            scope.cancel()
-        }
-    }
 }

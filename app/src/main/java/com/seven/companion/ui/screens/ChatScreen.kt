@@ -71,7 +71,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.seven.companion.bio.BrainState
+import com.seven.companion.bio.SevenBrain
+import com.seven.companion.bio.brainState
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.MemoryEntity
@@ -318,6 +324,7 @@ fun ChatScreen(
                     }
                 }
             }
+            BioStatus(viewModel.brain)
             AnchorsBar(
                 dreamLogCount = dreamLogCount,
                 onOpenStarcityLounge = { showStarcityDialog = true },
@@ -954,5 +961,45 @@ private fun formatSevenAgentProgress(progress: AgentStepProgress?): String {
         }
         AgentPhase.CONTINUING -> "$stepPrefix • CONTINUING NEXT STEP..."
         AgentPhase.FINALIZING -> "$stepPrefix • SYNTHESIZING FINAL REPLY..."
+    }
+}
+
+/** Keep the once-per-second updates local to this row and stop them when chat is hidden. */
+@Composable
+internal fun BioStatus(brain: SevenBrain) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, brain) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { brain.runTicks() }
+    }
+    val response by brain.lastResponse.collectAsStateWithLifecycle()
+    val hormones by brain.lastHormones.collectAsStateWithLifecycle()
+    val mode by brain.operatingMode.collectAsStateWithLifecycle()
+    val sleeping = mode.brainState == BrainState.SLEEPING
+    val current = response
+    val title = when {
+        sleeping -> "Sleep"
+        current == null -> mode.name.lowercase().replaceFirstChar { it.uppercase() }
+        current.reasoning == "timeout" -> "FREEZE · timeout"
+        else -> "${mode.name} · ${current.decision.name}"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("chat_bio"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = LocalSevenColors.current.iridescentTeal)
+            Text(
+                text = String.format(
+                    Locale.getDefault(), "Cortisol %.1f%%  ·  Adrenaline %.1f%%  ·  Dopamine %.1f%%",
+                    hormones.cortisol * 100, hormones.adrenaline * 100, hormones.dopamine * 100
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("chat_hormones")
+            )
+        }
+        TextButton(onClick = { if (sleeping) brain.forceWake() else brain.forceSleep() }) {
+            Text(if (sleeping) "Wake" else "Sleep")
+        }
     }
 }

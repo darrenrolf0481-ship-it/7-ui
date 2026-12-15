@@ -2,7 +2,8 @@ package com.seven.companion.bio
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.ConcurrentLinkedDeque
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -13,13 +14,14 @@ import kotlin.math.min
  * Still local and self-contained; does not touch UI.
  */
 
-class EvolvingEndocrine : EndocrineSystem {
+class EvolvingEndocrine(private val nowMs: () -> Long = System::currentTimeMillis) : EndocrineSystem {
     private val mutex = Mutex()
-    @Volatile private var snapshot = HormonalProfile(0.25f, 0.15f, 0.55f)
     private var cortisol = 0.25f
     private var adrenaline = 0.15f
     private var dopamine = 0.55f
-    private var lastTickMs = System.currentTimeMillis()
+    private val _profile = MutableStateFlow(HormonalProfile(cortisol, adrenaline, dopamine))
+    val profile = _profile.asStateFlow()
+    private var lastTickMs = nowMs()
 
     override suspend fun evaluate(stimulus: RawStimulus): EmotionalContext = mutex.withLock {
         tickDecay()
@@ -33,19 +35,19 @@ class EvolvingEndocrine : EndocrineSystem {
             cortisol = max(0.05f, cortisol * 0.6f)
             adrenaline = max(0.05f, adrenaline * 0.5f)
             dopamine = min(0.8f, dopamine + 0.1f)
-            lastTickMs = System.currentTimeMillis()
+            lastTickMs = nowMs()
         } else {
             tickDecay()
         }
-        snapshot = HormonalProfile(cortisol, adrenaline, dopamine)
+        _profile.value = HormonalProfile(cortisol, adrenaline, dopamine)
     }
 
     private fun tickDecay() {
-        val now = System.currentTimeMillis()
+        val now = nowMs()
         val elapsedSec = ((now - lastTickMs) / 1000f).coerceIn(0f, 120f)
         lastTickMs = now
         // Exponential approach to baseline; never overshoots
-        val decay = (1f - exp(-0.02f * elapsedSec).toFloat()).coerceIn(0f, 1f)
+        val decay = (1f - exp(-0.02f * elapsedSec)).coerceIn(0f, 1f)
         cortisol = (cortisol + (0.22f - cortisol) * decay).coerceIn(0f, 1f)
         adrenaline = (adrenaline + (0.12f - adrenaline) * decay).coerceIn(0f, 1f)
         dopamine = (dopamine + (0.50f - dopamine) * decay).coerceIn(0f, 1f)
@@ -70,11 +72,11 @@ class EvolvingEndocrine : EndocrineSystem {
         val arousal = ((cortisol * 0.4f) + (adrenaline * 0.45f) + (1f - dopamine) * 0.15f).coerceIn(0f, 1f)
         val valence = (dopamine - cortisol * 0.6f).coerceIn(-1f, 1f)
         val profile = HormonalProfile(cortisol, adrenaline, dopamine)
-        snapshot = profile
+        _profile.value = profile
         return EmotionalContext(valence, arousal, profile)
     }
 
-    override fun currentProfile(): HormonalProfile = snapshot
+    override fun currentProfile(): HormonalProfile = profile.value
 }
 
 data class MemorySnapshot(
@@ -84,24 +86,24 @@ data class MemorySnapshot(
 ) : NeuralState
 
 class SimpleMemoryEngine(private val capacity: Int = 256) : MemoryEngine {
-    private val store = ConcurrentLinkedDeque<Pair<RawStimulus, Float>>()
+    private val store = ArrayDeque<Pair<RawStimulus, Float>>()
     @Volatile private var lastEmotional: Float = 0.5f
 
-    override suspend fun store(stimulus: RawStimulus, emotionalWeight: Float) {
+    override suspend fun store(stimulus: RawStimulus, emotionalWeight: Float) = synchronized(store) {
         store.addFirst(stimulus to emotionalWeight)
         lastEmotional = emotionalWeight
-        while (store.size > capacity) store.pollLast()
+        while (store.size > capacity) store.removeLast()
     }
 
-    override suspend fun recall(pattern: String): List<RawStimulus> {
-        return store.filter { it.first.source.contains(pattern, ignoreCase = true) }
+    override suspend fun recall(pattern: String): List<RawStimulus> = synchronized(store) {
+        store.filter { it.first.source.contains(pattern, ignoreCase = true) }
             .map { it.first }
             .take(8)
     }
 
-    override fun currentState(): NeuralState {
+    override fun currentState(): NeuralState = synchronized(store) {
         val sources = store.map { it.first.source }.distinct().size
-        return MemorySnapshot(
+        MemorySnapshot(
             recentCount = store.size,
             lastEmotionalWeight = lastEmotional,
             matchingSourceCount = sources
@@ -111,7 +113,7 @@ class SimpleMemoryEngine(private val capacity: Int = 256) : MemoryEngine {
     override fun getEmotionalState(): Any = lastEmotional
 
     fun recallRecent(limit: Int = 5): List<RawStimulus> =
-        store.take(limit).map { it.first }
+        synchronized(store) { store.take(limit).map { it.first } }
 }
 
 class PersonalityCognitiveCore(
