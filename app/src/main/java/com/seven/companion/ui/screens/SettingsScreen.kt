@@ -924,6 +924,42 @@ fun SettingsScreen(
             }
         }
 
+        // 6b. Agentic Multi-Step Execution
+        item {
+            SettingsPanel("AGENTIC MULTI-STEP EXECUTION", colors.primary) {
+                ToggleRow(
+                    title = "Auto-continue stalled steps",
+                    subtitle = "Automatically nudge Seven to execute promised next tool steps without waiting for 'okay' (max 2 nudges/turn).",
+                    checked = settings.agenticAutoContinue,
+                    onCheckedChange = { enabled ->
+                        viewModel.saveAgenticConfig(settings.agenticMaxRounds, enabled)
+                    },
+                    testTag = "toggle_agentic_auto_continue"
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Max tool rounds per turn (Discord stays capped at 4):",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(4, 8, 12, 16).forEach { rounds ->
+                        FilterChip(
+                            selected = settings.agenticMaxRounds == rounds,
+                            onClick = { viewModel.saveAgenticConfig(rounds, settings.agenticAutoContinue) },
+                            label = { Text("$rounds") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("agentic_rounds_$rounds")
+                        )
+                    }
+                }
+            }
+        }
+
         // 7. Optional Discord Bridge (OFF by default, no auto-start at boot)
         item {
             SettingsPanel("OPTIONAL DISCORD BRIDGE (OFF BY DEFAULT)", colors.secondary) {

@@ -96,7 +96,9 @@ class DiscordBridgeService : Service() {
                     apiKey = llmKey,
                     historyMessages = emptyList(),
                     userMessage = promptText,
-                    attachments = mediaAttachments
+                    attachments = mediaAttachments,
+                    maxToolRoundsOverride = 4,
+                    allowAutoContinueOverride = false
                 )
                 res.fold(
                     onSuccess = { it.finalText },

@@ -76,6 +76,8 @@ import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.data.PreparedMediaPayload
+import com.seven.companion.network.AgentPhase
+import com.seven.companion.network.AgentStepProgress
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.avatar.AvatarCustomizerDialog
 import com.seven.companion.ui.avatar.ChatAvatarCanvas
@@ -110,6 +112,7 @@ fun ChatScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val avatarConfig by viewModel.avatarConfig.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
+    val agentProgress by viewModel.agentProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.chatStatusMessage.collectAsStateWithLifecycle()
     val pendingSnapshot by viewModel.pendingSnapshot.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
@@ -491,8 +494,11 @@ fun ChatScreen(
 
             if (isSending) {
                 item {
+                    val progressLabel = formatSevenAgentProgress(agentProgress)
                     Row(
-                        modifier = Modifier.padding(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -502,10 +508,20 @@ fun ChatScreen(
                             color = colors.primary
                         )
                         Text(
-                            text = "SYNTHESIZING RESPONSE...",
+                            text = progressLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.primary
+                            color = colors.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        TextButton(
+                            onClick = { viewModel.cancelActiveChatTurn() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("chat_stop_agent_button")
+                        ) {
+                            Text("Stop", color = colors.error, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -924,5 +940,19 @@ private fun ChatBubble(
                 color = colors.onSurface
             )
         }
+    }
+}
+
+private fun formatSevenAgentProgress(progress: AgentStepProgress?): String {
+    if (progress == null) return "SYNTHESIZING RESPONSE..."
+    val stepPrefix = "STEP ${progress.currentRound}/${progress.maxRounds}"
+    return when (progress.phase) {
+        AgentPhase.THINKING -> "$stepPrefix • THINKING..."
+        AgentPhase.RUNNING_TOOLS -> {
+            val tools = progress.activeToolNames.take(3).joinToString(", ").ifEmpty { "tools" }
+            "$stepPrefix • RUNNING $tools..."
+        }
+        AgentPhase.CONTINUING -> "$stepPrefix • CONTINUING NEXT STEP..."
+        AgentPhase.FINALIZING -> "$stepPrefix • SYNTHESIZING FINAL REPLY..."
     }
 }

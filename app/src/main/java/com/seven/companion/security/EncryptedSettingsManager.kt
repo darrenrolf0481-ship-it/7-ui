@@ -163,6 +163,9 @@ data class AppSettingsSnapshot(
     val hasMcpToken: Boolean = false,
     val maskedMcpToken: String = "",
 
+    val agenticMaxRounds: Int = DEFAULT_AGENTIC_MAX_ROUNDS,
+    val agenticAutoContinue: Boolean = true,
+
     val discordEnabled: Boolean = false,
     val hasDiscordBotToken: Boolean = false,
     val maskedDiscordBotToken: String = "",
@@ -187,6 +190,9 @@ data class AppSettingsSnapshot(
         val DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.FREE_WEB
         const val DEFAULT_PIPER_TTS_ENDPOINT = "http://127.0.0.1:5000"
         const val DEFAULT_PIPER_LENGTH_SCALE = 1.0f
+        const val DEFAULT_AGENTIC_MAX_ROUNDS = 12
+        const val MIN_AGENTIC_MAX_ROUNDS = 4
+        const val MAX_AGENTIC_MAX_ROUNDS = 16
     }
 }
 
@@ -262,6 +268,12 @@ class EncryptedSettingsManager(
             mcpEndpointUrl = store.getString(KEY_MCP_ENDPOINT_URL, ""),
             hasMcpToken = mcpTok.isNotBlank(),
             maskedMcpToken = DiagnosticRedactor.maskSecret(mcpTok),
+
+            agenticMaxRounds = store.getString(KEY_AGENTIC_MAX_ROUNDS, AppSettingsSnapshot.DEFAULT_AGENTIC_MAX_ROUNDS.toString())
+                .toIntOrNull()
+                ?.coerceIn(AppSettingsSnapshot.MIN_AGENTIC_MAX_ROUNDS, AppSettingsSnapshot.MAX_AGENTIC_MAX_ROUNDS)
+                ?: AppSettingsSnapshot.DEFAULT_AGENTIC_MAX_ROUNDS,
+            agenticAutoContinue = store.getBoolean(KEY_AGENTIC_AUTO_CONTINUE, true),
 
             discordEnabled = store.getBoolean(KEY_DISCORD_ENABLED, false),
             hasDiscordBotToken = discordTok.isNotBlank(),
@@ -447,6 +459,16 @@ class EncryptedSettingsManager(
         return ValidationResult.Valid(trimmed)
     }
 
+    fun saveAgenticConfig(maxRounds: Int, autoContinue: Boolean) {
+        val clamped = maxRounds.coerceIn(
+            AppSettingsSnapshot.MIN_AGENTIC_MAX_ROUNDS,
+            AppSettingsSnapshot.MAX_AGENTIC_MAX_ROUNDS
+        )
+        store.putString(KEY_AGENTIC_MAX_ROUNDS, clamped.toString())
+        store.putBoolean(KEY_AGENTIC_AUTO_CONTINUE, autoContinue)
+        refresh()
+    }
+
     fun saveDiscordConfig(
         enabled: Boolean,
         botToken: String?,
@@ -580,6 +602,9 @@ class EncryptedSettingsManager(
         private const val KEY_MCP_ENABLED = "tool_mcp_enabled"
         private const val KEY_MCP_ENDPOINT_URL = "tool_mcp_endpoint_url"
         private const val KEY_MCP_AUTH_TOKEN = "secret_mcp_auth_token"
+
+        private const val KEY_AGENTIC_MAX_ROUNDS = "agentic_max_rounds"
+        private const val KEY_AGENTIC_AUTO_CONTINUE = "agentic_auto_continue"
 
         private const val KEY_DISCORD_ENABLED = "discord_enabled"
         private const val KEY_DISCORD_BOT_TOKEN = "secret_discord_bot_token"

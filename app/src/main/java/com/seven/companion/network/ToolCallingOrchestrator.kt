@@ -7,6 +7,12 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.util.Locale
 
 interface ToolExecutionBackend {
     suspend fun getPinnedAndRecentMemories(): String
@@ -46,6 +52,21 @@ data class DiscoveredMcpTool(
     val name: String,
     val description: String,
     val inputSchema: Map<String, Any?>
+)
+
+enum class AgentPhase {
+    THINKING,
+    RUNNING_TOOLS,
+    CONTINUING,
+    FINALIZING
+}
+
+data class AgentStepProgress(
+    val currentRound: Int,
+    val maxRounds: Int,
+    val phase: AgentPhase,
+    val activeToolNames: List<String> = emptyList(),
+    val completedToolCount: Int = 0
 )
 
 data class OrchestratorResult(
@@ -310,7 +331,8 @@ class ToolCallingOrchestrator(
     suspend fun buildSystemPrompt(
         settings: AppSettingsSnapshot,
         userMessage: String = "",
-        discoveredMcpWireNames: List<String> = emptyList()
+        discoveredMcpWireNames: List<String> = emptyList(),
+        hasEnabledTools: Boolean = false
     ): String = buildString {
         appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
         if (settings.allowAiAvatarControl) {
@@ -360,6 +382,17 @@ class ToolCallingOrchestrator(
                     "and never output raw <|tool_call> tags in your text reply)."
             )
         }
+        if (hasEnabledTools) {
+            appendLine("\n[Autonomous Multi-Step Execution]")
+            appendLine(
+                "When a request requires multiple tool calls (e.g., listing, inspecting, querying, reading sources, and saving), " +
+                    "execute all needed steps continuously in this turn until the task is complete. " +
+                    "Do NOT stop mid-task to say 'one second', 'hold on', 'I will check X next', or wait for 'okay' " +
+                    "when you can invoke the next tool directly right now. " +
+                    "You may batch independent read-only tool calls in parallel in a single round. " +
+                    "Only return a plain text reply once the task is done or you genuinely need a decision from the user."
+            )
+        }
     }
 
     suspend fun runConversationTurn(
@@ -368,7 +401,10 @@ class ToolCallingOrchestrator(
         historyMessages: List<LlmTurnMessage>,
         userMessage: String,
         snapshotBase64Jpeg: String? = null,
-        attachments: List<LlmAttachment> = emptyList()
+        attachments: List<LlmAttachment> = emptyList(),
+        maxToolRoundsOverride: Int? = null,
+        allowAutoContinueOverride: Boolean? = null,
+        onProgress: (AgentStepProgress) -> Unit = {}
     ): Result<OrchestratorResult> {
         val discoveredMcpTools = if (settings.mcpEnabled) {
             parseDiscoveredMcpTools(backend.mcpListTools())
@@ -379,7 +415,8 @@ class ToolCallingOrchestrator(
         val systemPrompt = buildSystemPrompt(
             settings = settings,
             userMessage = userMessage,
-            discoveredMcpWireNames = mcpWireToRemote.keys.toList()
+            discoveredMcpWireNames = mcpWireToRemote.keys.toList(),
+            hasEnabledTools = enabledTools.isNotEmpty()
         )
 
         val workingMessages = mutableListOf<LlmTurnMessage>()
@@ -392,18 +429,39 @@ class ToolCallingOrchestrator(
             attachments = attachments
         )
 
+        val effectiveMaxRounds = (maxToolRoundsOverride ?: settings.agenticMaxRounds)
+            .coerceIn(AppSettingsSnapshot.MIN_AGENTIC_MAX_ROUNDS, AppSettingsSnapshot.MAX_AGENTIC_MAX_ROUNDS)
+        val allowAutoContinue = (allowAutoContinueOverride ?: settings.agenticAutoContinue) && enabledTools.isNotEmpty()
+
         val executedToolNames = mutableListOf<String>()
+        val seenCallKeys = mutableSetOf<String>()
+        var consecutiveErrorCount = 0
+        var nudgesUsed = 0
         var roundsExecuted = 0
+        val startedAtMs = System.currentTimeMillis()
 
         val candidateModels = ModelFallbackRouter.buildCandidateChain(
             primaryModel = settings.llmModel,
             fallbackModelsRaw = settings.llmFallbackModels
         )
 
-        // Rounds 1..MAX_TOOL_ROUNDS allow tool calls; round MAX_TOOL_ROUNDS + 1 (5th) omits tools to force final text reply.
-        for (round in 1..(MAX_TOOL_ROUNDS + 1)) {
+        // Rounds 1..effectiveMaxRounds allow tool calls; final round (effectiveMaxRounds + 1) omits tools to force final text reply.
+        for (round in 1..(effectiveMaxRounds + 1)) {
+            currentCoroutineContext().ensureActive()
             roundsExecuted = round
-            val toolsForThisRound = if (round <= MAX_TOOL_ROUNDS) enabledTools else emptyList()
+            val budgetExhausted = executedToolNames.size >= MAX_TOTAL_TOOL_CALLS ||
+                (System.currentTimeMillis() - startedAtMs) >= MAX_TURN_WALL_CLOCK_MS
+            val isFinalForcedRound = round > effectiveMaxRounds || budgetExhausted
+            val toolsForThisRound = if (isFinalForcedRound) emptyList() else enabledTools
+
+            onProgress(
+                AgentStepProgress(
+                    currentRound = round.coerceAtMost(effectiveMaxRounds),
+                    maxRounds = effectiveMaxRounds,
+                    phase = if (isFinalForcedRound) AgentPhase.FINALIZING else AgentPhase.THINKING,
+                    completedToolCount = executedToolNames.size
+                )
+            )
 
             val response = ModelFallbackRouter.executeWithFallback(candidateModels) { candidateModel ->
                 llmGateway.complete(
@@ -415,16 +473,48 @@ class ToolCallingOrchestrator(
                 )
             }.getOrElse { return Result.failure(it) }
 
-            if (response.toolCalls.isEmpty() || round > MAX_TOOL_ROUNDS) {
-                val sanitizedFinal = stripLeakedToolMarkup(response.content)
+            currentCoroutineContext().ensureActive()
+
+            if (response.toolCalls.isEmpty() || isFinalForcedRound) {
+                val cleaned = stripLeakedToolMarkup(response.content)
+                val shouldAutoContinue = allowAutoContinue &&
+                    !isFinalForcedRound &&
+                    nudgesUsed < MAX_AUTO_CONTINUE_NUDGES &&
+                    round < effectiveMaxRounds &&
+                    looksLikeIncompleteHandOff(cleaned)
+
+                if (shouldAutoContinue) {
+                    nudgesUsed++
+                    onProgress(
+                        AgentStepProgress(
+                            currentRound = round.coerceAtMost(effectiveMaxRounds),
+                            maxRounds = effectiveMaxRounds,
+                            phase = AgentPhase.CONTINUING,
+                            completedToolCount = executedToolNames.size
+                        )
+                    )
+                    workingMessages += LlmTurnMessage(
+                        role = "assistant",
+                        content = cleaned
+                    )
+                    workingMessages += LlmTurnMessage(
+                        role = "user",
+                        content = AUTO_CONTINUE_NUDGE_PROMPT
+                    )
+                    continue
+                }
+
                 return Result.success(
                     OrchestratorResult(
-                        finalText = sanitizedFinal.ifBlank { "No text response returned." },
+                        finalText = cleaned.ifBlank { "No text response returned." },
                         roundsExecuted = roundsExecuted,
                         toolsExecuted = executedToolNames
                     )
                 )
             }
+
+            val acceptedCalls = response.toolCalls.take(MAX_CALLS_PER_ROUND)
+            val droppedCalls = response.toolCalls.drop(MAX_CALLS_PER_ROUND)
 
             workingMessages += LlmTurnMessage(
                 role = "assistant",
@@ -432,13 +522,73 @@ class ToolCallingOrchestrator(
                 toolCalls = response.toolCalls
             )
 
-            for (call in response.toolCalls) {
-                val toolOutput = executeToolCall(call, settings, mcpWireToRemote)
+            onProgress(
+                AgentStepProgress(
+                    currentRound = round.coerceAtMost(effectiveMaxRounds),
+                    maxRounds = effectiveMaxRounds,
+                    phase = AgentPhase.RUNNING_TOOLS,
+                    activeToolNames = acceptedCalls.map { displayToolLabel(it.name) },
+                    completedToolCount = executedToolNames.size
+                )
+            )
+
+            // Pre-screen duplicate calls on the single orchestrator thread to keep seenCallKeys deterministic.
+            val indexedResults = arrayOfNulls<String>(acceptedCalls.size)
+            val runnableIndices = mutableListOf<Int>()
+            for ((idx, call) in acceptedCalls.withIndex()) {
+                val callKey = canonicalCallKey(call.name, call.argumentsJson)
+                if (!seenCallKeys.add(callKey)) {
+                    indexedResults[idx] =
+                        "ERROR: Duplicate tool call skipped — you already called '${call.name}' with these exact arguments in this turn. Use the earlier result or try a different tool/arguments."
+                } else {
+                    runnableIndices += idx
+                }
+            }
+
+            val allRunnableReadOnly = runnableIndices.size > 1 &&
+                runnableIndices.all { idx -> isReadOnlyToolCall(acceptedCalls[idx], mcpWireToRemote) }
+
+            if (allRunnableReadOnly) {
+                val parallelOutputs = coroutineScope {
+                    runnableIndices.map { idx ->
+                        async {
+                            idx to executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote)
+                        }
+                    }.awaitAll()
+                }
+                for ((idx, out) in parallelOutputs) {
+                    indexedResults[idx] = out
+                }
+            } else {
+                for (idx in runnableIndices) {
+                    currentCoroutineContext().ensureActive()
+                    indexedResults[idx] = executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote)
+                }
+            }
+
+            for ((idx, call) in acceptedCalls.withIndex()) {
+                var toolOutput = indexedResults[idx].orEmpty()
                 executedToolNames += call.name
+                if (toolOutput.startsWith("ERROR:")) {
+                    consecutiveErrorCount++
+                    if (consecutiveErrorCount >= MAX_CONSECUTIVE_ERRORS) {
+                        toolOutput += "\n[Circuit breaker: $consecutiveErrorCount consecutive tool errors. Try a different tool/parameters or explain the blocker clearly to the user.]"
+                    }
+                } else {
+                    consecutiveErrorCount = 0
+                }
                 workingMessages += LlmTurnMessage(
                     role = "tool",
                     toolCallId = call.id,
                     content = toolOutput
+                )
+            }
+
+            for (call in droppedCalls) {
+                workingMessages += LlmTurnMessage(
+                    role = "tool",
+                    toolCallId = call.id,
+                    content = "ERROR: Tool call skipped — per-round limit of $MAX_CALLS_PER_ROUND calls exceeded. Call it in the next round if needed."
                 )
             }
         }
@@ -670,6 +820,35 @@ class ToolCallingOrchestrator(
         return LEAKED_TOOL_CALL_REGEX.replace(raw, "").trim()
     }
 
+    internal fun looksLikeIncompleteHandOff(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 900) return false
+        // Never hijack a genuine question directed to the user.
+        if (trimmed.endsWith("?")) return false
+        val lower = trimmed.lowercase(Locale.US)
+        return INCOMPLETE_HANDOFF_PHRASES.any { lower.contains(it) }
+    }
+
+    private fun canonicalCallKey(name: String, rawArgsJson: String): String {
+        val parsed = parseArgs(rawArgsJson)
+        val sorted = parsed.entries.sortedBy { it.key }.joinToString("|") { (k, v) -> "$k=${v?.toString()?.trim().orEmpty()}" }
+        return "${name.trim().lowercase(Locale.US)}::$sorted"
+    }
+
+    private fun isReadOnlyToolCall(call: LlmToolCall, mcpWireToRemote: Map<String, String>): Boolean {
+        if (call.name in READ_ONLY_LOCAL_TOOLS) return true
+        val remote = mcpWireToRemote[call.name] ?: return false
+        if (remote in READ_ONLY_MCP_TOOLS) return true
+        if (remote == "note" || remote == "alias") {
+            val action = parseArgs(call.argumentsJson)["action"]?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
+            return action.isEmpty() || action == "list" || action == "get"
+        }
+        return false
+    }
+
+    private fun displayToolLabel(name: String): String =
+        name.removePrefix("mcp_").replace('_', ' ').trim().ifEmpty { name }
+
     private fun stringProp(description: String): Map<String, Any?> =
         mapOf("type" to "string", "description" to description)
 
@@ -684,9 +863,79 @@ class ToolCallingOrchestrator(
 
     companion object {
         const val MAX_TOOL_ROUNDS = 4
+        const val DEFAULT_AGENTIC_MAX_ROUNDS = AppSettingsSnapshot.DEFAULT_AGENTIC_MAX_ROUNDS
+        private const val MAX_CALLS_PER_ROUND = 6
+        private const val MAX_TOTAL_TOOL_CALLS = 32
+        private const val MAX_CONSECUTIVE_ERRORS = 3
+        private const val MAX_AUTO_CONTINUE_NUDGES = 2
+        private const val MAX_TURN_WALL_CLOCK_MS = 180_000L
         private const val MAX_MCP_TOOLS = 24
         private const val MAX_MCP_DESC_CHARS = 240
         private val LEAKED_TOOL_CALL_REGEX = Regex("""<\|tool_call>.*?<tool_call\|>""", RegexOption.DOT_MATCHES_ALL)
+
+        private const val AUTO_CONTINUE_NUDGE_PROMPT =
+            "[System continuation: Execute your next tool call right now instead of pausing or waiting for 'okay'. " +
+                "Only return a plain text reply once the task is complete or you genuinely need user input.]"
+
+        private val INCOMPLETE_HANDOFF_PHRASES = listOf(
+            "one second",
+            "just a second",
+            "hold on",
+            "hang on",
+            "stay with me",
+            "diving back in",
+            "coming back for",
+            "resetting the handshake",
+            "resetting my approach",
+            "clearing the static",
+            "clearing the cache",
+            "i will call",
+            "i'll call",
+            "i am going to call",
+            "i'm going to call",
+            "i will use the",
+            "i'll use the",
+            "let me check",
+            "let me look",
+            "let me query",
+            "let me inspect",
+            "let me fetch",
+            "let me pull",
+            "next i will",
+            "next i'll"
+        )
+
+        private val READ_ONLY_LOCAL_TOOLS = setOf(
+            TOOL_MEMORY_SEARCH,
+            TOOL_DOCUMENT_LIST,
+            TOOL_DOCUMENT_READ,
+            TOOL_JOURNAL_READ,
+            TOOL_DREAM_LOG_READ,
+            TOOL_DEVICE_STATUS,
+            TOOL_COARSE_LOCATION,
+            TOOL_SUPERMEMORY_SEARCH,
+            TOOL_PERPLEXITY_SEARCH,
+            TOOL_GITHUB_LIST_FILES,
+            TOOL_GITHUB_GET_FILE,
+            TOOL_MCP_LIST_TOOLS
+        )
+
+        private val READ_ONLY_MCP_TOOLS = setOf(
+            "notebook_list",
+            "notebook_get",
+            "notebook_describe",
+            "notebook_query",
+            "notebook_query_status",
+            "cross_notebook_query",
+            "source_search",
+            "source_describe",
+            "source_get_content",
+            "server_info",
+            "search_facts",
+            "search_nodes",
+            "get_episodes",
+            "graph_status"
+        )
 
         const val TOOL_MEMORY_SEARCH = "memory_search"
         const val TOOL_MEMORY_SAVE = "memory_save"

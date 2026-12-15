@@ -18,6 +18,7 @@ import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.data.PreparedMediaPayload
 import com.seven.companion.discord.DiscordBridgeService
+import com.seven.companion.network.AgentStepProgress
 import com.seven.companion.network.LlmTurnMessage
 import com.seven.companion.network.PiperVoiceOption
 import com.seven.companion.security.AppSettingsSnapshot
@@ -30,6 +31,7 @@ import com.seven.companion.sensors.HapticPulsePolicy
 import com.seven.companion.sensors.InMemoryCameraSnapshot
 import com.seven.companion.ui.theme.AppThemeMode
 import com.seven.companion.widget.SevenWidgetUpdater
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +96,11 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
+
+    private val _agentProgress = MutableStateFlow<AgentStepProgress?>(null)
+    val agentProgress: StateFlow<AgentStepProgress?> = _agentProgress.asStateFlow()
+
+    private var activeChatJob: Job? = null
 
     private val _chatStatusMessage = MutableStateFlow<String?>(null)
     val chatStatusMessage: StateFlow<String?> = _chatStatusMessage.asStateFlow()
@@ -325,8 +332,10 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
 
         _isSending.value = true
-        viewModelScope.launch {
+        _agentProgress.value = null
+        activeChatJob = viewModelScope.launch {
             var userMessageId: Long? = null
+            var anyToolsCompleted = 0
             try {
                 _chatStatusMessage.value = null
                 _pendingSnapshot.value = null
@@ -373,7 +382,11 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     historyMessages = priorMessages,
                     userMessage = llmPrompt,
                     snapshotBase64Jpeg = snapshot?.base64Jpeg,
-                    attachments = llmAttachments
+                    attachments = llmAttachments,
+                    onProgress = { progress ->
+                        anyToolsCompleted = progress.completedToolCount
+                        _agentProgress.value = progress
+                    }
                 )
 
                 result.fold(
@@ -415,6 +428,15 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     }
                 )
             } catch (err: kotlinx.coroutines.CancellationException) {
+                if (anyToolsCompleted == 0) {
+                    userMessageId?.let { runCatching { app.repository.deleteChatMessage(it) } }
+                    if (text.isNotEmpty() && _pendingChatDraft.value.isNullOrBlank()) {
+                        _pendingChatDraft.value = text
+                    }
+                    _chatStatusMessage.value = "Stopped."
+                } else {
+                    _chatStatusMessage.value = "Stopped after $anyToolsCompleted tool step(s)."
+                }
                 throw err
             } catch (err: Exception) {
                 userMessageId?.let { runCatching { app.repository.deleteChatMessage(it) } }
@@ -425,10 +447,16 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 }
                 _chatStatusMessage.value = err.message ?: "Request failed."
             } finally {
+                _agentProgress.value = null
                 _isSending.value = false
+                activeChatJob = null
             }
         }
         return true
+    }
+
+    fun cancelActiveChatTurn() {
+        activeChatJob?.cancel()
     }
 
     private fun isLoopbackHttpEndpoint(endpoint: String): Boolean = try {
@@ -821,6 +849,11 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             is ValidationResult.Valid -> _settingsBanner.value = "MCP client settings updated."
             is ValidationResult.Invalid -> _settingsBanner.value = res.reason
         }
+    }
+
+    fun saveAgenticConfig(maxRounds: Int, autoContinue: Boolean) {
+        app.settingsManager.saveAgenticConfig(maxRounds, autoContinue)
+        _settingsBanner.value = "Agentic mode updated (max $maxRounds rounds, auto-continue ${if (autoContinue) "ON" else "OFF"})."
     }
 
     fun saveDiscordConfig(

@@ -1,5 +1,7 @@
 package com.seven.companion
 
+import com.seven.companion.network.AgentPhase
+import com.seven.companion.network.AgentStepProgress
 import com.seven.companion.network.LlmAttachment
 import com.seven.companion.network.LlmAttachmentType
 import com.seven.companion.network.LlmCompletionResponse
@@ -11,7 +13,11 @@ import com.seven.companion.network.ToolCallingOrchestrator
 import com.seven.companion.network.ToolExecutionBackend
 import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.DiagnosticLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -253,7 +259,7 @@ class ToolCallingOrchestratorTest {
         }
 
         val orchestrator = ToolCallingOrchestrator(endlessToolGateway, backend, log)
-        val settings = AppSettingsSnapshot(sensorDeviceStatusEnabled = true)
+        val settings = AppSettingsSnapshot(sensorDeviceStatusEnabled = true, agenticMaxRounds = 4)
 
         val result = orchestrator.runConversationTurn(
             settings = settings,
@@ -396,5 +402,207 @@ class ToolCallingOrchestratorTest {
         assertTrue(capturedSystemPrompt.contains("mcp_notebook_get"))
         assertEquals(listOf("notebook_get" to mapOf("notebook_id" to "5462a0b9")), called)
         assertEquals("Found Substrate Dominance.", outcome.finalText)
+    }
+
+    @Test
+    fun runsAutonomousMultiRoundWorkflowUpToConfiguredBudget() = runTest {
+        val backend = StubBackend()
+        val log = DiagnosticLog()
+        val progressEvents = mutableListOf<AgentStepProgress>()
+        var callNum = 0
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> {
+                callNum++
+                return if (callNum <= 6) {
+                    Result.success(
+                        LlmCompletionResponse(
+                            content = "",
+                            toolCalls = listOf(
+                                LlmToolCall("c$callNum", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, """{"query":"step_$callNum"}""")
+                            )
+                        )
+                    )
+                } else {
+                    Result.success(LlmCompletionResponse("Completed all 6 steps autonomously."))
+                }
+            }
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val settings = AppSettingsSnapshot(includeMemoryContext = true, agenticMaxRounds = 12)
+        val outcome = orchestrator.runConversationTurn(
+            settings = settings,
+            apiKey = "test-key",
+            historyMessages = emptyList(),
+            userMessage = "Run a 6-step research task",
+            onProgress = { progressEvents += it }
+        ).getOrThrow()
+
+        assertEquals("Completed all 6 steps autonomously.", outcome.finalText)
+        assertEquals(7, outcome.roundsExecuted)
+        assertEquals(6, outcome.toolsExecuted.size)
+        assertTrue(progressEvents.any { it.phase == AgentPhase.RUNNING_TOOLS && it.maxRounds == 12 })
+    }
+
+    @Test
+    fun autoContinuesStalledPromiseWithoutWaitingForOkayAndRespectsQuestions() = runTest {
+        val backend = StubBackend()
+        val log = DiagnosticLog()
+        var turn = 0
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> {
+                turn++
+                return when (turn) {
+                    1 -> Result.success(LlmCompletionResponse("One second... I will call memory_search to check your vault."))
+                    2 -> Result.success(
+                        LlmCompletionResponse(
+                            content = "",
+                            toolCalls = listOf(
+                                LlmToolCall("t1", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, """{"query":"roost"}""")
+                            )
+                        )
+                    )
+                    else -> Result.success(LlmCompletionResponse("Found it in your vault: mem_hit."))
+                }
+            }
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val settings = AppSettingsSnapshot(includeMemoryContext = true, agenticAutoContinue = true)
+        val outcome = orchestrator.runConversationTurn(
+            settings = settings,
+            apiKey = "test-key",
+            historyMessages = emptyList(),
+            userMessage = "Check my vault for roost"
+        ).getOrThrow()
+
+        assertEquals("Found it in your vault: mem_hit.", outcome.finalText)
+        assertEquals(1, backend.memorySearchCalls)
+        // Questions ending in '?' must never be auto-nudged.
+        assertFalse(orchestrator.looksLikeIncompleteHandOff("One second — which notebook did you mean?"))
+    }
+
+    @Test
+    fun executesIndependentReadOnlyToolsInParallelAndBreaksDuplicateLoops() = runTest {
+        val active = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override suspend fun memorySearch(query: String): String {
+                val now = active.incrementAndGet()
+                maxConcurrent.accumulateAndGet(now, ::maxOf)
+                delay(40)
+                active.decrementAndGet()
+                return "res:$query"
+            }
+        }
+        val log = DiagnosticLog()
+        val toolMessagesSeen = mutableListOf<LlmTurnMessage>()
+        var round = 0
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> {
+                round++
+                return when (round) {
+                    1 -> Result.success(
+                        LlmCompletionResponse(
+                            content = "",
+                            toolCalls = listOf(
+                                LlmToolCall("p1", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, """{"query":"alpha"}"""),
+                                LlmToolCall("p2", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, """{"query":"beta"}""")
+                            )
+                        )
+                    )
+                    2 -> {
+                        toolMessagesSeen += messages.filter { it.role == "tool" }
+                        // Repeat exact same call to verify duplicate circuit breaker
+                        Result.success(
+                            LlmCompletionResponse(
+                                content = "",
+                                toolCalls = listOf(
+                                    LlmToolCall("p3", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, """{"query":"alpha"}""")
+                                )
+                            )
+                        )
+                    }
+                    else -> {
+                        toolMessagesSeen.clear()
+                        toolMessagesSeen += messages.filter { it.role == "tool" }
+                        Result.success(LlmCompletionResponse("All parallel reads done."))
+                    }
+                }
+            }
+        }
+
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val outcome = orchestrator.runConversationTurn(
+            settings = AppSettingsSnapshot(includeMemoryContext = true),
+            apiKey = "test-key",
+            historyMessages = emptyList(),
+            userMessage = "Search alpha and beta"
+        ).getOrThrow()
+
+        assertEquals("All parallel reads done.", outcome.finalText)
+        assertTrue("Expected concurrent read execution, maxConcurrent=${maxConcurrent.get()}", maxConcurrent.get() >= 2)
+        assertEquals("res:alpha", toolMessagesSeen[0].content)
+        assertEquals("res:beta", toolMessagesSeen[1].content)
+        assertTrue(toolMessagesSeen[2].content.orEmpty().contains("Duplicate tool call skipped"))
+    }
+
+    @Test
+    fun cancelsCleanlyMidAgenticRun() = runTest {
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override suspend fun memorySearch(query: String): String {
+                delay(500)
+                return "slow"
+            }
+        }
+        val log = DiagnosticLog()
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = Result.success(
+                LlmCompletionResponse(
+                    content = "",
+                    toolCalls = listOf(LlmToolCall("c1", ToolCallingOrchestrator.TOOL_MEMORY_SEARCH, """{"query":"slow"}"""))
+                )
+            )
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        var cancelled = false
+        val job = launch {
+            try {
+                orchestrator.runConversationTurn(
+                    settings = AppSettingsSnapshot(includeMemoryContext = true),
+                    apiKey = "test-key",
+                    historyMessages = emptyList(),
+                    userMessage = "Start slow work"
+                )
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+        }
+        delay(50)
+        job.cancel()
+        job.join()
+        assertTrue(cancelled)
     }
 }
