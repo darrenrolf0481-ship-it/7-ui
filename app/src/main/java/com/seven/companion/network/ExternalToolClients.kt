@@ -1015,7 +1015,21 @@ class ExternalToolClients(
                     diagnosticLog.record(action, false)
                     return@withContext Result.failure(IllegalStateException("MCP HTTP ${res.code}"))
                 }
-                val text = res.body?.string().orEmpty().take(12_000)
+                val raw = res.body?.string().orEmpty()
+                if (method == "tools/call") {
+                    val unwrapped = extractMcpCallResult(raw)
+                    return@withContext unwrapped.fold(
+                        onSuccess = { cleanText ->
+                            diagnosticLog.record(action, true)
+                            Result.success(cleanText.take(12_000))
+                        },
+                        onFailure = { err ->
+                            diagnosticLog.record(action, false)
+                            Result.failure(err)
+                        }
+                    )
+                }
+                val text = raw.take(24_000)
                 diagnosticLog.record(action, true)
                 Result.success(text)
             }
@@ -1024,6 +1038,37 @@ class ExternalToolClients(
         } catch (e: Exception) {
             diagnosticLog.record(action, false)
             Result.failure(e)
+        }
+    }
+
+    private fun extractMcpCallResult(rawJson: String): Result<String> {
+        val parsed = try {
+            mapAdapter.fromJson(rawJson)
+        } catch (_: Exception) {
+            null
+        } ?: return Result.success(rawJson)
+
+        val rpcError = parsed["error"] as? Map<*, *>
+        if (rpcError != null) {
+            val errMsg = (rpcError["message"] as? String)?.trim().orEmpty().ifEmpty { "MCP JSON-RPC error" }
+            return Result.failure(IllegalStateException(errMsg.take(300)))
+        }
+
+        val resultObj = parsed["result"] as? Map<*, *> ?: return Result.success(rawJson)
+        val isError = resultObj["isError"] as? Boolean ?: false
+        val contentList = resultObj["content"] as? List<*>
+        val extracted = if (contentList != null) {
+            contentList.mapNotNull { block ->
+                (block as? Map<*, *>)?.get("text") as? String
+            }.joinToString("\n").trim()
+        } else {
+            (resultObj["output"] as? String)?.trim().orEmpty()
+        }
+        val finalText = extracted.ifEmpty { rawJson }
+        return if (isError) {
+            Result.failure(IllegalStateException(finalText.take(300)))
+        } else {
+            Result.success(finalText)
         }
     }
 

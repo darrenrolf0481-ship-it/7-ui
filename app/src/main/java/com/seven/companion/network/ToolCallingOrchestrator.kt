@@ -42,6 +42,12 @@ interface ToolExecutionBackend {
     suspend fun mcpCallTool(name: String, arguments: Map<String, Any?>): String
 }
 
+data class DiscoveredMcpTool(
+    val name: String,
+    val description: String,
+    val inputSchema: Map<String, Any?>
+)
+
 data class OrchestratorResult(
     val finalText: String,
     val roundsExecuted: Int,
@@ -65,8 +71,19 @@ class ToolCallingOrchestrator(
     private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
 
-    fun buildEnabledTools(settings: AppSettingsSnapshot): List<LlmToolDefinition> {
+    fun buildEnabledTools(
+        settings: AppSettingsSnapshot,
+        discoveredMcpTools: List<DiscoveredMcpTool> = emptyList()
+    ): List<LlmToolDefinition> {
+        return buildEnabledToolsWithMcpMap(settings, discoveredMcpTools).first
+    }
+
+    private fun buildEnabledToolsWithMcpMap(
+        settings: AppSettingsSnapshot,
+        discoveredMcpTools: List<DiscoveredMcpTool> = emptyList()
+    ): Pair<List<LlmToolDefinition>, Map<String, String>> {
         val list = mutableListOf<LlmToolDefinition>()
+        val mcpWireToRemote = linkedMapOf<String, String>()
 
         // Strict Memory OFF gate
         if (settings.includeMemoryContext) {
@@ -248,30 +265,52 @@ class ToolCallingOrchestrator(
             )
         }
         if (settings.mcpEnabled) {
-            list += LlmToolDefinition(
-                name = TOOL_MCP_LIST_TOOLS,
-                description = "List tools from the user-configured HTTP JSON-RPC MCP server.",
-                parametersSchema = objectSchema(emptyMap(), emptyList())
-            )
-            list += LlmToolDefinition(
-                name = TOOL_MCP_CALL_TOOL,
-                description = "Invoke a named tool on the user-configured HTTP JSON-RPC MCP server.",
-                parametersSchema = objectSchema(
-                    properties = mapOf(
-                        "name" to stringProp("MCP tool name"),
-                        "arguments" to mapOf("type" to "object", "description" to "Tool arguments object")
-                    ),
-                    required = listOf("name")
+            if (discoveredMcpTools.isNotEmpty()) {
+                val builtInNames = list.map { it.name }.toSet()
+                discoveredMcpTools.take(MAX_MCP_TOOLS).forEach { remote ->
+                    val sanitized = remote.name.replace(Regex("[^A-Za-z0-9_-]"), "_").take(48)
+                    if (sanitized.isEmpty()) return@forEach
+                    val wireName = "mcp_$sanitized"
+                    if (wireName !in builtInNames && wireName !in mcpWireToRemote) {
+                        mcpWireToRemote[wireName] = remote.name
+                        list += LlmToolDefinition(
+                            name = wireName,
+                            description = "[MCP] ${remote.description.take(MAX_MCP_DESC_CHARS)}",
+                            parametersSchema = normalizeObjectSchema(remote.inputSchema)
+                        )
+                    }
+                }
+            } else {
+                list += LlmToolDefinition(
+                    name = TOOL_MCP_LIST_TOOLS,
+                    description = "List tools from the user-configured HTTP JSON-RPC MCP server.",
+                    parametersSchema = objectSchema(emptyMap(), emptyList())
                 )
-            )
+                list += LlmToolDefinition(
+                    name = TOOL_MCP_CALL_TOOL,
+                    description = "Invoke a named tool on the user-configured HTTP JSON-RPC MCP server.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "name" to stringProp("MCP tool name"),
+                            "arguments" to mapOf(
+                                "type" to "object",
+                                "description" to "Tool arguments object",
+                                "properties" to emptyMap<String, Any?>()
+                            )
+                        ),
+                        required = listOf("name")
+                    )
+                )
+            }
         }
 
-        return list
+        return list to mcpWireToRemote
     }
 
     suspend fun buildSystemPrompt(
         settings: AppSettingsSnapshot,
-        userMessage: String = ""
+        userMessage: String = "",
+        discoveredMcpWireNames: List<String> = emptyList()
     ): String = buildString {
         appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
         if (settings.allowAiAvatarControl) {
@@ -313,6 +352,14 @@ class ToolCallingOrchestrator(
                 appendLine(dreamLogs)
             }
         }
+        if (settings.mcpEnabled && discoveredMcpWireNames.isNotEmpty()) {
+            appendLine("\n[Active MCP Tools]")
+            appendLine(
+                "You have direct first-class MCP tools enabled: ${discoveredMcpWireNames.joinToString(", ")}. " +
+                    "Call these tool names directly using native function calling (never wrap them inside mcp_call_tool, " +
+                    "and never output raw <|tool_call> tags in your text reply)."
+            )
+        }
     }
 
     suspend fun runConversationTurn(
@@ -323,8 +370,17 @@ class ToolCallingOrchestrator(
         snapshotBase64Jpeg: String? = null,
         attachments: List<LlmAttachment> = emptyList()
     ): Result<OrchestratorResult> {
-        val systemPrompt = buildSystemPrompt(settings, userMessage)
-        val enabledTools = buildEnabledTools(settings)
+        val discoveredMcpTools = if (settings.mcpEnabled) {
+            parseDiscoveredMcpTools(backend.mcpListTools())
+        } else {
+            emptyList()
+        }
+        val (enabledTools, mcpWireToRemote) = buildEnabledToolsWithMcpMap(settings, discoveredMcpTools)
+        val systemPrompt = buildSystemPrompt(
+            settings = settings,
+            userMessage = userMessage,
+            discoveredMcpWireNames = mcpWireToRemote.keys.toList()
+        )
 
         val workingMessages = mutableListOf<LlmTurnMessage>()
         workingMessages += LlmTurnMessage(role = "system", content = systemPrompt)
@@ -360,9 +416,10 @@ class ToolCallingOrchestrator(
             }.getOrElse { return Result.failure(it) }
 
             if (response.toolCalls.isEmpty() || round > MAX_TOOL_ROUNDS) {
+                val sanitizedFinal = stripLeakedToolMarkup(response.content)
                 return Result.success(
                     OrchestratorResult(
-                        finalText = response.content.ifBlank { "No text response returned." },
+                        finalText = sanitizedFinal.ifBlank { "No text response returned." },
                         roundsExecuted = roundsExecuted,
                         toolsExecuted = executedToolNames
                     )
@@ -376,7 +433,7 @@ class ToolCallingOrchestrator(
             )
 
             for (call in response.toolCalls) {
-                val toolOutput = executeToolCall(call, settings)
+                val toolOutput = executeToolCall(call, settings, mcpWireToRemote)
                 executedToolNames += call.name
                 workingMessages += LlmTurnMessage(
                     role = "tool",
@@ -389,7 +446,11 @@ class ToolCallingOrchestrator(
         return Result.failure(IllegalStateException("Tool-calling loop terminated unexpectedly."))
     }
 
-    suspend fun executeToolCall(call: LlmToolCall, settings: AppSettingsSnapshot): String {
+    suspend fun executeToolCall(
+        call: LlmToolCall,
+        settings: AppSettingsSnapshot,
+        mcpWireToRemote: Map<String, String> = emptyMap()
+    ): String {
         val args = parseArgs(call.argumentsJson)
 
         // Camera is strictly user-button-triggered only — NEVER permitted via model tool calls.
@@ -513,13 +574,22 @@ class ToolCallingOrchestrator(
                 TOOL_MCP_CALL_TOOL -> {
                     if (!settings.mcpEnabled) return blocked("MCP client is OFF.")
                     val mcpArgs = try {
-                                parseMcpArguments(args["arguments"])
-                            } catch (_: NumberFormatException) {
-                                emptyMap()
-                            }
-                                backend.mcpCallTool(args["name"]?.toString().orEmpty(), mcpArgs)
+                        parseMcpArguments(args["arguments"])
+                    } catch (_: NumberFormatException) {
+                        emptyMap()
+                    }
+                    backend.mcpCallTool(args["name"]?.toString().orEmpty(), mcpArgs)
                 }
-                else -> blocked("Unknown or unauthorized tool '${call.name}'.")
+                else -> {
+                    val mappedRemote = mcpWireToRemote[call.name]
+                        ?: mcpWireToRemote.values.firstOrNull { it == call.name }
+                    if (mappedRemote != null) {
+                        if (!settings.mcpEnabled) return blocked("MCP client is OFF.")
+                        backend.mcpCallTool(mappedRemote, args)
+                    } else {
+                        blocked("Unknown or unauthorized tool '${call.name}'.")
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -556,6 +626,50 @@ class ToolCallingOrchestrator(
         }
     }
 
+    private fun parseDiscoveredMcpTools(rawJson: String): List<DiscoveredMcpTool> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || trimmed == "[]" || trimmed.startsWith("ERROR:")) return emptyList()
+        val parsed = try {
+            mapAdapter.fromJson(trimmed)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        val resultObj = parsed["result"] as? Map<*, *> ?: parsed
+        val rawTools = resultObj["tools"] as? List<*> ?: return emptyList()
+        return rawTools.mapNotNull { entry ->
+            val map = entry as? Map<*, *> ?: return@mapNotNull null
+            val name = (map["name"] as? String)?.trim().orEmpty()
+            if (name.isEmpty()) return@mapNotNull null
+            val description = (map["description"] as? String)?.trim().orEmpty()
+                .ifEmpty { "MCP tool: $name" }
+            @Suppress("UNCHECKED_CAST")
+            val schema = (map["inputSchema"] as? Map<String, Any?>)
+                ?: mapOf("type" to "object", "properties" to emptyMap<String, Any?>())
+            DiscoveredMcpTool(
+                name = name,
+                description = description.take(MAX_MCP_DESC_CHARS),
+                inputSchema = schema
+            )
+        }.take(MAX_MCP_TOOLS)
+    }
+
+    private fun normalizeObjectSchema(schema: Map<String, Any?>): Map<String, Any?> {
+        val props = (schema["properties"] as? Map<*, *>)?.entries
+            ?.associate { it.key.toString() to it.value }
+            ?: emptyMap<String, Any?>()
+        val req = (schema["required"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        return buildMap {
+            put("type", "object")
+            put("properties", props)
+            if (req.isNotEmpty()) put("required", req)
+        }
+    }
+
+    private fun stripLeakedToolMarkup(raw: String): String {
+        if (raw.isBlank()) return raw
+        return LEAKED_TOOL_CALL_REGEX.replace(raw, "").trim()
+    }
+
     private fun stringProp(description: String): Map<String, Any?> =
         mapOf("type" to "string", "description" to description)
 
@@ -570,6 +684,9 @@ class ToolCallingOrchestrator(
 
     companion object {
         const val MAX_TOOL_ROUNDS = 4
+        private const val MAX_MCP_TOOLS = 24
+        private const val MAX_MCP_DESC_CHARS = 240
+        private val LEAKED_TOOL_CALL_REGEX = Regex("""<\|tool_call>.*?<tool_call\|>""", RegexOption.DOT_MATCHES_ALL)
 
         const val TOOL_MEMORY_SEARCH = "memory_search"
         const val TOOL_MEMORY_SAVE = "memory_save"

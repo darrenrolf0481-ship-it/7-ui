@@ -313,4 +313,88 @@ class ToolCallingOrchestratorTest {
         assertEquals("ogg", capturedAttachments[0].audioFormat)
         assertEquals(LlmAttachmentType.IMAGE, capturedAttachments[1].type)
     }
+
+    @Test
+    fun autoDiscoversFirstClassMcpToolsAndRoutesDirectCalls() = runTest {
+        val called = mutableListOf<Pair<String, Map<String, Any?>>>()
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override suspend fun mcpListTools(): String = """
+                {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "result": {
+                    "tools": [
+                      {
+                        "name": "notebook_list",
+                        "description": "List all NotebookLM notebooks",
+                        "inputSchema": {"type": "object", "properties": {}}
+                      },
+                      {
+                        "name": "notebook_get",
+                        "description": "Get notebook details",
+                        "inputSchema": {
+                          "type": "object",
+                          "properties": {"notebook_id": {"type": "string"}},
+                          "required": ["notebook_id"]
+                        }
+                      }
+                    ]
+                  }
+                }
+            """.trimIndent()
+
+            override suspend fun mcpCallTool(name: String, arguments: Map<String, Any?>): String {
+                called += name to arguments
+                return """{"status":"success","title":"Substrate Dominance"}"""
+            }
+        }
+        val log = DiagnosticLog()
+        var offeredToolNames: List<String> = emptyList()
+        var capturedSystemPrompt = ""
+        var round = 0
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> {
+                round++
+                if (round == 1) {
+                    offeredToolNames = tools.map { it.name }
+                    capturedSystemPrompt = messages.first().content.orEmpty()
+                    return Result.success(
+                        LlmCompletionResponse(
+                            content = "",
+                            toolCalls = listOf(
+                                LlmToolCall("tc1", "mcp_notebook_get", """{"notebook_id":"5462a0b9"}""")
+                            )
+                        )
+                    )
+                }
+                return Result.success(
+                    LlmCompletionResponse(
+                        content = "Found Substrate Dominance.<|tool_call>call:mcp_call_tool{}<tool_call|>"
+                    )
+                )
+            }
+        }
+
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val outcome = orchestrator.runConversationTurn(
+            settings = AppSettingsSnapshot(mcpEnabled = true, mcpEndpointUrl = "http://127.0.0.1:8766/mcp"),
+            apiKey = "test-key",
+            historyMessages = emptyList(),
+            userMessage = "Check Substrate Dominance"
+        ).getOrThrow()
+
+        assertTrue("mcp_notebook_list" in offeredToolNames)
+        assertTrue("mcp_notebook_get" in offeredToolNames)
+        assertFalse(ToolCallingOrchestrator.TOOL_MCP_CALL_TOOL in offeredToolNames)
+        assertTrue(capturedSystemPrompt.contains("[Active MCP Tools]"))
+        assertTrue(capturedSystemPrompt.contains("mcp_notebook_get"))
+        assertEquals(listOf("notebook_get" to mapOf("notebook_id" to "5462a0b9")), called)
+        assertEquals("Found Substrate Dominance.", outcome.finalText)
+    }
 }
