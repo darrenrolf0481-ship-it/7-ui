@@ -22,6 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seven.companion.R
+import com.seven.companion.background.SevenBackgroundPolicy
 import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.security.AppSettingsSnapshot
@@ -60,6 +65,13 @@ import com.seven.companion.ui.components.FeatherDivider
 import com.seven.companion.ui.components.PigeonCrestEmblem
 import com.seven.companion.ui.theme.AppThemeMode
 import com.seven.companion.ui.theme.LocalSevenColors
+
+private enum class PendingNotificationAction {
+    ENABLE_ALWAYS_ON,
+    ENABLE_PUSH,
+    SEND_TEST,
+    CHECK_IN_NOW
+}
 
 @Composable
 fun SettingsScreen(
@@ -78,6 +90,8 @@ fun SettingsScreen(
     val piperStatus by viewModel.piperStatusMessage.collectAsStateWithLifecycle()
     val isTestingPiper by viewModel.isTestingPiper.collectAsStateWithLifecycle()
     val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
+    val presenceRunning by viewModel.presenceRunning.collectAsStateWithLifecycle()
+    val presenceStatus by viewModel.presenceStatus.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.colorScheme
     val successColor = LocalSevenColors.current.success
@@ -112,6 +126,7 @@ fun SettingsScreen(
     var piperFallback by remember(settings.piperTtsFallbackToDevice) { mutableStateOf(settings.piperTtsFallbackToDevice) }
 
     var showClearSecretsDialog by remember { mutableStateOf(false) }
+    var pendingNotificationAction by remember { mutableStateOf<PendingNotificationAction?>(null) }
 
     // Runtime permission launchers — requested ONLY when corresponding switch is toggled ON
     val coarseLocationLauncher = rememberLauncherForActivityResult(
@@ -143,6 +158,35 @@ fun SettingsScreen(
             allowedChannelId = discordChannelId
         )
         discordTokenInput = ""
+    }
+
+    val companionNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingNotificationAction
+        pendingNotificationAction = null
+        if (!granted) {
+            viewModel.showSettingsBanner(
+                "Notification permission denied. Allow notifications in Android Settings to use Always-On presence and push alerts."
+            )
+            return@rememberLauncherForActivityResult
+        }
+        when (action) {
+            PendingNotificationAction.ENABLE_ALWAYS_ON -> viewModel.setAlwaysOnBackground(true)
+            PendingNotificationAction.ENABLE_PUSH -> viewModel.setPushNotificationsEnabled(true)
+            PendingNotificationAction.SEND_TEST -> viewModel.sendTestNotification()
+            PendingNotificationAction.CHECK_IN_NOW -> viewModel.triggerCompanionCheckInNow()
+            null -> Unit
+        }
+    }
+
+    fun runWithNotificationPermission(action: PendingNotificationAction, block: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pendingNotificationAction = action
+            companionNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            block()
+        }
     }
 
     LazyColumn(
@@ -272,6 +316,150 @@ fun SettingsScreen(
                     onCheckedChange = viewModel::setDynamicColorEnabled,
                     testTag = "toggle_dynamic_color"
                 )
+            }
+        }
+
+        // 2b. Always-On Background Presence & Push Notifications
+        item {
+            SettingsPanel(stringResource(R.string.bg_panel_title), colors.primary) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (presenceRunning || settings.pushNotificationsEnabled) {
+                            Icons.Default.NotificationsActive
+                        } else {
+                            Icons.Default.NotificationsOff
+                        },
+                        contentDescription = "Background presence status",
+                        tint = if (presenceRunning) successColor else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = buildString {
+                            append("Presence: ")
+                            append(if (presenceRunning) "ACTIVE" else presenceStatus)
+                            append(" · Push: ")
+                            append(if (settings.pushNotificationsEnabled) "ON" else "OFF")
+                            if (settings.fcmTokenRegistered) {
+                                append(" · FCM Ready")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (presenceRunning) successColor else colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                ToggleRow(
+                    title = stringResource(R.string.bg_always_on_title),
+                    subtitle = stringResource(R.string.bg_always_on_desc),
+                    checked = settings.alwaysOnBackgroundEnabled,
+                    onCheckedChange = { wantOn ->
+                        if (wantOn) {
+                            runWithNotificationPermission(PendingNotificationAction.ENABLE_ALWAYS_ON) {
+                                viewModel.setAlwaysOnBackground(true)
+                            }
+                        } else {
+                            viewModel.setAlwaysOnBackground(false)
+                        }
+                    },
+                    testTag = "toggle_always_on_background"
+                )
+
+                ToggleRow(
+                    title = stringResource(R.string.bg_push_title),
+                    subtitle = stringResource(R.string.bg_push_desc),
+                    checked = settings.pushNotificationsEnabled,
+                    onCheckedChange = { wantOn ->
+                        if (wantOn) {
+                            runWithNotificationPermission(PendingNotificationAction.ENABLE_PUSH) {
+                                viewModel.setPushNotificationsEnabled(true)
+                            }
+                        } else {
+                            viewModel.setPushNotificationsEnabled(false)
+                        }
+                    },
+                    testTag = "toggle_push_notifications"
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = colors.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Check-In Cadence",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SevenBackgroundPolicy.ALLOWED_INTERVAL_MINUTES.forEach { minutes ->
+                        val label = SevenBackgroundPolicy.formatIntervalLabel(minutes)
+                        FilterChip(
+                            selected = settings.checkInIntervalMinutes == minutes,
+                            onClick = { viewModel.setCheckInIntervalMinutes(minutes) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("check_in_interval_$minutes")
+                        )
+                    }
+                }
+
+                ToggleRow(
+                    title = stringResource(R.string.bg_boot_title),
+                    subtitle = stringResource(R.string.bg_boot_desc),
+                    checked = settings.restartOnBootEnabled,
+                    onCheckedChange = viewModel::setRestartOnBootEnabled,
+                    testTag = "toggle_restart_on_boot"
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            runWithNotificationPermission(PendingNotificationAction.SEND_TEST) {
+                                viewModel.sendTestNotification()
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("send_test_notification_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(stringResource(R.string.bg_send_test_button), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runWithNotificationPermission(PendingNotificationAction.CHECK_IN_NOW) {
+                                viewModel.triggerCompanionCheckInNow()
+                            }
+                        },
+                        modifier = Modifier.testTag("trigger_check_in_now_button")
+                    ) {
+                        Text(stringResource(R.string.bg_check_in_now_button), maxLines = 1)
+                    }
+                }
             }
         }
 

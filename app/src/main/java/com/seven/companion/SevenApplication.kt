@@ -1,6 +1,8 @@
 package com.seven.companion
 
 import android.app.Application
+import com.seven.companion.background.SevenBackgroundScheduler
+import com.seven.companion.background.SevenNotificationManager
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.SafBackupManager
 import com.seven.companion.data.SevenDatabase
@@ -76,6 +78,9 @@ class SevenApplication : Application() {
         )
         orchestrator = ToolCallingOrchestrator(llmClient, backend, diagnosticLog)
         safBackupManager = SafBackupManager(this, repository, diagnosticLog, documentStorageManager)
+
+        SevenNotificationManager.ensureChannels(this)
+        SevenBackgroundScheduler.syncWorkManagerFromSettings(this, settingsManager.state.value)
 
         diagnosticLog.record(DiagnosticAction.APP_INIT, true)
     }

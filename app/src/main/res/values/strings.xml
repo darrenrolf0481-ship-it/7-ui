@@ -51,4 +51,20 @@
     <string name="studio_tab_docs">Docs</string>
     <string name="studio_tab_audio">Audio</string>
     <string name="studio_tab_3d">3D Roost</string>
+    <string name="presence_channel_name">Seven Background Presence</string>
+    <string name="presence_channel_desc">Silent status notification while Seven stays active in the background.</string>
+    <string name="presence_notif_title">Seven Companion Active</string>
+    <string name="presence_action_check_in">Check In</string>
+    <string name="presence_action_stop">Stop</string>
+    <string name="alerts_channel_name">Seven Push &amp; Check-In Alerts</string>
+    <string name="alerts_channel_desc">Scheduled companion check-ins, dream-log reminders, and push notifications from Seven.</string>
+    <string name="bg_panel_title">ALWAYS-ON BACKGROUND &amp; PUSH NOTIFICATIONS</string>
+    <string name="bg_always_on_title">Always-On Background Presence</string>
+    <string name="bg_always_on_desc">Runs a silent dataSync foreground service to keep Seven synchronized, refresh widgets, and show quick Check-In / Stop controls.</string>
+    <string name="bg_push_title">Push &amp; Check-In Notifications</string>
+    <string name="bg_push_desc">Receive periodic companion check-ins, dream-log prompts, and Firebase Cloud Messaging alerts.</string>
+    <string name="bg_boot_title">Resume After Device Reboot</string>
+    <string name="bg_boot_desc">Automatically re-schedule background check-ins when your phone restarts.</string>
+    <string name="bg_send_test_button">Send Test Notification</string>
+    <string name="bg_check_in_now_button">Check In Now</string>
 </resources>

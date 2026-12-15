@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.seven.companion.background.SevenBackgroundPolicy
 import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,6 +174,12 @@ data class AppSettingsSnapshot(
     val discordAllowedBotIds: String = "",
     val discordAllowedChannelId: String = "",
 
+    val alwaysOnBackgroundEnabled: Boolean = false,
+    val pushNotificationsEnabled: Boolean = false,
+    val checkInIntervalMinutes: Int = DEFAULT_CHECK_IN_INTERVAL_MINUTES,
+    val restartOnBootEnabled: Boolean = false,
+    val fcmTokenRegistered: Boolean = false,
+
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColorEnabled: Boolean = false
 ) {
@@ -193,6 +200,7 @@ data class AppSettingsSnapshot(
         const val DEFAULT_AGENTIC_MAX_ROUNDS = 12
         const val MIN_AGENTIC_MAX_ROUNDS = 4
         const val MAX_AGENTIC_MAX_ROUNDS = 16
+        const val DEFAULT_CHECK_IN_INTERVAL_MINUTES = SevenBackgroundPolicy.DEFAULT_CHECK_IN_INTERVAL_MINUTES
     }
 }
 
@@ -281,6 +289,17 @@ class EncryptedSettingsManager(
             discordOwnerId = store.getString(KEY_DISCORD_OWNER_ID, ""),
             discordAllowedBotIds = store.getString(KEY_DISCORD_ALLOWED_BOT_IDS, ""),
             discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, ""),
+
+            alwaysOnBackgroundEnabled = store.getBoolean(KEY_ALWAYS_ON_BACKGROUND, false),
+            pushNotificationsEnabled = store.getBoolean(KEY_PUSH_NOTIFICATIONS_ENABLED, false),
+            checkInIntervalMinutes = SevenBackgroundPolicy.normalizeIntervalMinutes(
+                store.getString(
+                    KEY_CHECK_IN_INTERVAL_MINUTES,
+                    AppSettingsSnapshot.DEFAULT_CHECK_IN_INTERVAL_MINUTES.toString()
+                ).toIntOrNull() ?: AppSettingsSnapshot.DEFAULT_CHECK_IN_INTERVAL_MINUTES
+            ),
+            restartOnBootEnabled = store.getBoolean(KEY_RESTART_ON_BOOT, false),
+            fcmTokenRegistered = store.getBoolean(KEY_FCM_TOKEN_REGISTERED, false),
 
             themeMode = runCatching {
                 AppThemeMode.valueOf(store.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name))
@@ -509,6 +528,32 @@ class EncryptedSettingsManager(
         refresh()
     }
 
+    fun setAlwaysOnBackgroundEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_ALWAYS_ON_BACKGROUND, enabled)
+        refresh()
+    }
+
+    fun setPushNotificationsEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_PUSH_NOTIFICATIONS_ENABLED, enabled)
+        refresh()
+    }
+
+    fun setCheckInIntervalMinutes(minutes: Int) {
+        val normalized = SevenBackgroundPolicy.normalizeIntervalMinutes(minutes)
+        store.putString(KEY_CHECK_IN_INTERVAL_MINUTES, normalized.toString())
+        refresh()
+    }
+
+    fun setRestartOnBootEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_RESTART_ON_BOOT, enabled)
+        refresh()
+    }
+
+    fun setFcmTokenRegistered(registered: Boolean) {
+        store.putBoolean(KEY_FCM_TOKEN_REGISTERED, registered)
+        refresh()
+    }
+
     fun setThemeMode(mode: AppThemeMode) {
         store.putString(KEY_THEME_MODE, mode.name)
         refresh()
@@ -611,6 +656,12 @@ class EncryptedSettingsManager(
         private const val KEY_DISCORD_OWNER_ID = "discord_owner_id"
         private const val KEY_DISCORD_ALLOWED_BOT_IDS = "discord_allowed_bot_ids"
         private const val KEY_DISCORD_ALLOWED_CHANNEL_ID = "discord_allowed_channel_id"
+
+        private const val KEY_ALWAYS_ON_BACKGROUND = "bg_always_on_enabled"
+        private const val KEY_PUSH_NOTIFICATIONS_ENABLED = "bg_push_notifications_enabled"
+        private const val KEY_CHECK_IN_INTERVAL_MINUTES = "bg_check_in_interval_minutes"
+        private const val KEY_RESTART_ON_BOOT = "bg_restart_on_boot"
+        private const val KEY_FCM_TOKEN_REGISTERED = "bg_fcm_token_registered"
 
         private const val KEY_THEME_MODE = "ui_theme_mode"
         private const val KEY_DYNAMIC_COLOR_ENABLED = "ui_dynamic_color_enabled"

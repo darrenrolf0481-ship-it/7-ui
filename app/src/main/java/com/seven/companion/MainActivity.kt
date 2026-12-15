@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.seven.companion.ai.configureAppCheck
+import com.seven.companion.background.SevenBackgroundScheduler
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.navigation.SevenMainScaffold
 import com.seven.companion.ui.theme.SevenTheme
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         captureWidgetDestination(intent)
         val app = application as SevenApplication
+        SevenBackgroundScheduler.syncAllFromForeground(this, app.settingsManager.state.value)
 
         setContent {
             val vm: SevenViewModel = viewModel(factory = SevenViewModel.Factory(app))

@@ -8,9 +8,14 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.messaging.FirebaseMessaging
 import com.seven.companion.SevenApplication
 import com.seven.companion.avatar.AvatarConfig
 import com.seven.companion.avatar.AvatarDirectiveParser
+import com.seven.companion.background.SevenBackgroundPolicy
+import com.seven.companion.background.SevenBackgroundScheduler
+import com.seven.companion.background.SevenNotificationManager
+import com.seven.companion.background.SevenPresenceService
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.DocumentEntity
 import com.seven.companion.data.DocumentFolderRequired
@@ -32,6 +37,7 @@ import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.sensors.HapticPulsePolicy
 import com.seven.companion.sensors.InMemoryCameraSnapshot
 import com.seven.companion.ui.theme.AppThemeMode
+import com.seven.companion.widget.SevenWidgetStatsLoader
 import com.seven.companion.widget.SevenWidgetUpdater
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +98,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     val diagnosticEntries: StateFlow<List<DiagnosticEntry>> = app.diagnosticLog.entries
     val discordBridgeStatus: StateFlow<String> = DiscordBridgeService.bridgeStatus
     val discordBridgeRunning: StateFlow<Boolean> = DiscordBridgeService.isRunning
+    val presenceRunning: StateFlow<Boolean> = SevenPresenceService.isRunning
+    val presenceStatus: StateFlow<String> = SevenPresenceService.statusText
 
     private val _avatarConfig = MutableStateFlow(
         AvatarConfig.fromJson(app.settingsManager.state.value.avatarConfigJson)
@@ -897,6 +905,117 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     _settingsBanner.value = "Discord bridge saved (OFF)."
                 }
             }
+        }
+    }
+
+    fun setAlwaysOnBackground(enabled: Boolean) {
+        if (enabled && !SevenNotificationManager.hasNotificationPermission(app)) {
+            app.settingsManager.setAlwaysOnBackgroundEnabled(false)
+            _settingsBanner.value = "Grant notification permission so Seven can show its background presence indicator."
+            return
+        }
+        app.settingsManager.setAlwaysOnBackgroundEnabled(enabled)
+        if (enabled) {
+            val started = SevenPresenceService.start(app)
+            SevenBackgroundScheduler.syncWorkManagerFromSettings(app, app.settingsManager.state.value)
+            if (started) {
+                _settingsBanner.value = "Always-on background presence is active."
+            } else {
+                app.settingsManager.setAlwaysOnBackgroundEnabled(false)
+                _settingsBanner.value = "Could not start background presence right now. Try again while the app is open."
+            }
+        } else {
+            SevenPresenceService.stop(app)
+            SevenBackgroundScheduler.syncWorkManagerFromSettings(app, app.settingsManager.state.value)
+            _settingsBanner.value = "Always-on background presence stopped."
+        }
+    }
+
+    fun setPushNotificationsEnabled(enabled: Boolean) {
+        if (enabled && !SevenNotificationManager.hasNotificationPermission(app)) {
+            app.settingsManager.setPushNotificationsEnabled(false)
+            _settingsBanner.value = "Grant notification permission to enable push and check-in alerts."
+            return
+        }
+        app.settingsManager.setPushNotificationsEnabled(enabled)
+        SevenBackgroundScheduler.syncWorkManagerFromSettings(app, app.settingsManager.state.value)
+        if (enabled) {
+            refreshFcmRegistrationStatus()
+            val label = SevenBackgroundPolicy.formatIntervalLabel(app.settingsManager.state.value.checkInIntervalMinutes)
+            _settingsBanner.value = "Push & check-in notifications enabled (every $label)."
+        } else {
+            _settingsBanner.value = "Push & check-in notifications turned OFF."
+        }
+    }
+
+    fun setCheckInIntervalMinutes(minutes: Int) {
+        app.settingsManager.setCheckInIntervalMinutes(minutes)
+        val snap = app.settingsManager.state.value
+        SevenBackgroundScheduler.syncWorkManagerFromSettings(app, snap)
+        val label = SevenBackgroundPolicy.formatIntervalLabel(snap.checkInIntervalMinutes)
+        _settingsBanner.value = "Companion check-in interval set to $label."
+    }
+
+    fun setRestartOnBootEnabled(enabled: Boolean) {
+        app.settingsManager.setRestartOnBootEnabled(enabled)
+        _settingsBanner.value = if (enabled) {
+            "Seven will re-schedule background check-ins after device reboot."
+        } else {
+            "Post-reboot background recovery turned OFF."
+        }
+    }
+
+    fun sendTestNotification() {
+        viewModelScope.launch {
+            val stats = SevenWidgetStatsLoader.load(app)
+            val payload = SevenBackgroundPolicy.buildTestNotification(stats)
+            val posted = SevenNotificationManager.postCompanionNotification(
+                context = app,
+                payload = payload,
+                notificationId = SevenNotificationManager.TEST_NOTIFICATION_ID
+            )
+            app.diagnosticLog.record(DiagnosticAction.PUSH_NOTIFICATION_SENT, posted)
+            _settingsBanner.value = if (posted) {
+                "Test notification sent — tap it in your shade to jump into Chat."
+            } else {
+                "Notifications are blocked by Android settings. Grant permission to receive alerts."
+            }
+        }
+    }
+
+    fun triggerCompanionCheckInNow() {
+        viewModelScope.launch {
+            val stats = SevenWidgetStatsLoader.load(app)
+            val payload = SevenBackgroundPolicy.buildCheckInNotification(
+                stats = stats,
+                hourOfDay = java.time.LocalTime.now().hour
+            )
+            val posted = SevenNotificationManager.postCompanionNotification(
+                context = app,
+                payload = payload,
+                notificationId = SevenNotificationManager.CHECK_IN_NOTIFICATION_ID
+            )
+            app.diagnosticLog.record(DiagnosticAction.PUSH_NOTIFICATION_SENT, posted)
+            SevenWidgetUpdater.refreshAll(app)
+            _settingsBanner.value = if (posted) {
+                "Companion check-in notification sent."
+            } else {
+                "Enable notification permission first to receive check-ins."
+            }
+        }
+    }
+
+    private fun refreshFcmRegistrationStatus() {
+        runCatching {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    val ok = !token.isNullOrBlank()
+                    app.settingsManager.setFcmTokenRegistered(ok)
+                    app.diagnosticLog.record(DiagnosticAction.FCM_TOKEN_REFRESH, ok)
+                }
+                .addOnFailureListener {
+                    app.settingsManager.setFcmTokenRegistered(false)
+                }
         }
     }
 
