@@ -216,7 +216,7 @@ class OpenAiCompatibleLlmClient(
                         )
                     )
                 }
-                val raw = response.body?.string().orEmpty()
+                val raw = response.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "LLM").orEmpty()
                 val parsed = parseResponse(raw)
                 if (parsed.content.isBlank() && parsed.toolCalls.isEmpty()) {
                     diagnosticLog.record(DiagnosticAction.LLM_RESPONSE, false)

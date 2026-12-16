@@ -118,7 +118,7 @@ class ExternalToolClients(
                     diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, false)
                     return@withContext Result.failure(IllegalStateException("Supermemory HTTP ${res.code}"))
                 }
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 val hits = parseSupermemoryResults(raw)
                 diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, true)
                 if (hits.isEmpty()) {
@@ -230,15 +230,11 @@ class ExternalToolClients(
         result
     }
 
-    private fun resolveOpenRouterSearchKey(): String {
-        val searchKey = settings.getPerplexityApiKey().trim()
-        val llmKey = settings.getLlmApiKey().trim()
-        return when {
-            searchKey.startsWith("sk-or-") -> searchKey
-            llmKey.isNotBlank() -> llmKey
-            else -> searchKey
-        }
-    }
+    private fun resolveOpenRouterSearchKey(): String = resolveOpenRouterSearchKey(
+        searchKey = settings.getPerplexityApiKey().trim(),
+        llmKey = settings.getLlmApiKey().trim(),
+        llmEndpoint = settings.state.value.llmEndpoint
+    )
 
     private fun runPerplexityAgentApi(query: String, modelOrEffort: String): Result<String> {
         val apiKey = settings.getPerplexityApiKey().trim()
@@ -258,7 +254,7 @@ class ExternalToolClients(
                 .build()
 
             noRedirectClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 if (!res.isSuccessful) {
                     val detail = extractPerplexityError(body)
                     val msg = if (detail.isNullOrBlank()) "Perplexity Agent HTTP ${res.code}" else "Perplexity Agent error: $detail"
@@ -292,7 +288,7 @@ class ExternalToolClients(
                 .build()
 
             noRedirectClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 if (!res.isSuccessful) {
                     val detail = extractPerplexityError(body)
                     val msg = if (detail.isNullOrBlank()) "Perplexity Search API HTTP ${res.code}" else "Perplexity Search API error: $detail"
@@ -312,7 +308,11 @@ class ExternalToolClients(
     private fun runOpenRouterSearch(query: String, modelOrEffort: String): Result<String> {
         val apiKey = resolveOpenRouterSearchKey()
         if (apiKey.isBlank()) {
-            return Result.failure(IllegalStateException("OpenRouter API key is not configured (set your LLM key or a Web Search key)."))
+            return Result.failure(
+                IllegalStateException(
+                    "OpenRouter API key is not configured (set an sk-or- Web Search override key, or use an OpenRouter LLM endpoint with an sk-or- LLM key)."
+                )
+            )
         }
         return try {
             val payload = mapOf(
@@ -332,7 +332,7 @@ class ExternalToolClients(
                 .build()
 
             noRedirectClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 if (!res.isSuccessful) {
                     val detail = extractPerplexityError(body)
                     val msg = if (detail.isNullOrBlank()) "OpenRouter web search HTTP ${res.code}" else "OpenRouter web search error: $detail"
@@ -869,7 +869,7 @@ class ExternalToolClients(
                     diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
                     return@withContext Result.failure(IllegalStateException("GitHub HTTP ${res.code}"))
                 }
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 val parsedAny = anyAdapter.fromJson(raw)
                 val items: List<*> = when (parsedAny) {
                     is List<*> -> parsedAny
@@ -936,7 +936,7 @@ class ExternalToolClients(
                     diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
                     return@withContext Result.failure(IllegalStateException("GitHub HTTP ${res.code}"))
                 }
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 val parsedAny = anyAdapter.fromJson(raw)
                 if (parsedAny is List<*>) {
                     diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, false)
@@ -1015,7 +1015,7 @@ class ExternalToolClients(
                     diagnosticLog.record(action, false)
                     return@withContext Result.failure(IllegalStateException("MCP HTTP ${res.code}"))
                 }
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
                 if (method == "tools/call") {
                     val unwrapped = extractMcpCallResult(raw)
                     return@withContext unwrapped.fold(
@@ -1121,6 +1121,18 @@ class ExternalToolClients(
             """<td[^>]*class=['"]result-snippet['"][^>]*>(.*?)</td>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
+
+        internal fun resolveOpenRouterSearchKey(
+            searchKey: String,
+            llmKey: String,
+            llmEndpoint: String
+        ): String {
+            if (searchKey.startsWith("sk-or-")) return searchKey
+            val endpoint = runCatching { URI(llmEndpoint.trim()) }.getOrNull()
+            val isOpenRouterEndpoint = endpoint?.scheme?.equals("https", ignoreCase = true) == true &&
+                endpoint?.host?.equals("openrouter.ai", ignoreCase = true) == true
+            return if (isOpenRouterEndpoint && llmKey.startsWith("sk-or-")) llmKey else ""
+        }
 
         fun resolveOpenRouterSearchModel(rawModelOrEffort: String): String {
             val cleaned = rawModelOrEffort.trim()

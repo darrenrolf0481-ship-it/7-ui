@@ -862,7 +862,6 @@ class ToolCallingOrchestrator(
     )
 
     companion object {
-        const val MAX_TOOL_ROUNDS = 4
         const val DEFAULT_AGENTIC_MAX_ROUNDS = AppSettingsSnapshot.DEFAULT_AGENTIC_MAX_ROUNDS
         private const val MAX_CALLS_PER_ROUND = 6
         private const val MAX_TOTAL_TOOL_CALLS = 32

@@ -945,7 +945,7 @@ fun SettingsScreen(
                         WebSearchProvider.FREE_WEB ->
                             "No API key required — directly fetches public HTTPS links and searches DuckDuckGo."
                         WebSearchProvider.OPENROUTER_SONAR ->
-                            "Routes web search via OpenRouter (${ExternalToolClients.resolveOpenRouterSearchModel(settings.perplexityModel)}) using your saved LLM API key."
+                            "Routes web search via OpenRouter (${ExternalToolClients.resolveOpenRouterSearchModel(settings.perplexityModel)}) using an sk-or- override key, or your saved LLM key only when the LLM endpoint is OpenRouter."
                         WebSearchProvider.PERPLEXITY_SEARCH ->
                             "Calls api.perplexity.ai/search (raw snippets; no Agent API paid-credit gate)."
                         WebSearchProvider.PERPLEXITY_AGENT ->
@@ -983,7 +983,7 @@ fun SettingsScreen(
                                     settings.webSearchProvider == WebSearchProvider.OPENROUTER_SONAR && settings.hasPerplexityKey ->
                                         "OpenRouter Override Key (${settings.maskedPerplexityKey})"
                                     settings.webSearchProvider == WebSearchProvider.OPENROUTER_SONAR ->
-                                        "OpenRouter Key Override (optional — reuses LLM key)"
+                                        "OpenRouter Key Override (optional — reuses OpenRouter LLM key)"
                                     settings.hasPerplexityKey ->
                                         "Perplexity Key (${settings.maskedPerplexityKey})"
                                     else ->

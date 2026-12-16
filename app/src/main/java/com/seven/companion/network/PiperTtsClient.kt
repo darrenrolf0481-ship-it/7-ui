@@ -55,7 +55,7 @@ class PiperTtsClient(
 
             httpClient.newCall(healthReq).execute().use { res ->
                 if (res.isSuccessful) {
-                    val body = res.body?.string().orEmpty()
+                    val body = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "Piper health").orEmpty()
                     val parsed = runCatching { mapAdapter.fromJson(body) }.getOrNull()
                     val engine = parsed?.stringOf("engine", "service", "name")
                         ?.ifBlank { "piper" } ?: "piper"
@@ -180,7 +180,7 @@ class PiperTtsClient(
                 if (!res.isSuccessful) {
                     return Result.failure(IllegalStateException("Piper voices HTTP ${res.code}"))
                 }
-                val raw = res.body?.string().orEmpty().trim()
+                val raw = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "Piper voices").orEmpty().trim()
                 if (raw.isEmpty()) return Result.success(emptyList())
                 Result.success(parseVoicesJson(raw))
             }

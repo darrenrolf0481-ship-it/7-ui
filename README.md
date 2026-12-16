@@ -12,8 +12,12 @@ Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack
    - HTTPS-only (or `http://127.0.0.1` loopback) OpenAI-compatible LLM endpoint, Model ID, and Android Keystore `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`) secret storage with one-tap **Clear Secrets**.
    - Strict OFF enforcement for Memory Vault & Journal context toggles (blocking both system-prompt injection and local tools when OFF).
    - 4 OFF-by-default phone sensors: Device Status, Coarse Location (`ACCESS_COARSE_LOCATION` only, 2-decimal ~1 km rounding, 10 s timeout), Speech/TTS (1–400 chars), and user-button-only in-memory Camera Snapshot (`<= 1024 px` long side, zero disk writes, never exposed as a model tool) with an interactive CameraX preview & capture screen (`CameraCaptureRoute`) offering live viewfinder, tap-to-focus, flash/lens controls, and in-memory Retake/Attach review.
-   - 4 OFF-by-default external tools: Supermemory v5 Cloud Graph (`https://api.supermemory.ai`, pre-configured isolated namespace `sage-7`, `searchMode = "memories"`, `threshold = 0.6`, `rerank = "order"`, `dreaming = "instant"`), Perplexity Search, Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only), with a hard 4-round tool-calling cap (5th round omits `tools`).
+   - OFF-by-default external tools: Supermemory v5 Cloud Graph (`https://api.supermemory.ai`, pre-configured isolated namespace `sage-7`, `searchMode = "memories"`, `threshold = 0.6`, `rerank = "order"`, `dreaming = "instant"`), Web Search (Free Web direct public HTTPS fetch + DuckDuckGo, OpenRouter `perplexity/sonar`, Perplexity Search API, or Perplexity Agent API), Read-Only GitHub (`listFiles`/`getFile`), and HTTP JSON-RPC MCP (`tools/list`/`tools/call`, HTTPS or `127.0.0.1` only).
+   - **Agentic multi-step execution**: configurable 4, 8, 12, or 16 tool rounds per turn (default 12, clamped 4–16) with auto-continue up to 2 nudges; after the configured budget one final round omits `tools`. Discord turns are capped at 4 tool rounds.
+   - Optional OFF-by-default local/HTTPS Piper TTS (default `http://127.0.0.1:5000`) with fallback to Android device TTS.
    - Optional OFF-by-default Discord Bridge (`DiscordBridgeService`, non-exported `dataSync`, `START_NOT_STICKY`, one-tap Stop notification, allowlist + 6-turn bot circuit breaker, reply sanitizer/chunker).
+   - **Studio workspace**: user-selected document analysis/Q&A and audio transcription using Firebase AI Logic (`gemini-4-hydrogen`, with `gemini-3.5-flash-lite` fallback), up to 18 MB per file. Uploaded content is sent to Firebase/Google and requires Firebase project configuration.
+   - **Background companion**: OFF-by-default push notifications, WorkManager periodic check-ins (15 min–6 h), Always-On `SevenPresenceService` (`dataSync`, 5-minute heartbeat, Android 15 `onTimeout` handoff), Glance home-screen stats widget, and opt-in Resume After Reboot (reschedules WorkManager only).
    - Closed-action-code Diagnostic Log (last 100 entries of `timestamp | action_code | OK/FAIL`, zero content or secrets).
 
 ## Restoring a Vault backup
@@ -40,8 +44,9 @@ The JSON limit is 10 MiB and each document can be up to 5 MiB. If the text and m
 | `android.permission.INTERNET` | Install-time | On install | User-initiated LLM chat and switch-gated external tools / Discord bridge |
 | `android.permission.CAMERA` | Runtime | ONLY when **Camera Snapshot** toggle is turned ON | User-button-triggered in-memory CameraX capture (`<= 1024 px`), never written to disk |
 | `android.permission.ACCESS_COARSE_LOCATION` | Runtime | ONLY when **Coarse Location** toggle is turned ON | One-shot coarse fix rounded to 2 decimal places (~1 km), 10 s timeout |
-| `android.permission.POST_NOTIFICATIONS` | Runtime (API 33+) | ONLY when **Discord Bridge** toggle is turned ON | Ongoing foreground service status notification with one-tap Stop action |
-| `android.permission.FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Install-time | On install | Non-exported `DiscordBridgeService` (`dataSync`, `START_NOT_STICKY`) |
+| `android.permission.POST_NOTIFICATIONS` | Runtime (API 33+) | ONLY when **Discord Bridge**, **Push Notifications**, or **Always-On Background** is turned ON | Service/presence status notification with Stop action, remote/check-in notifications |
+| `android.permission.FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Install-time | On install | Non-exported `DiscordBridgeService` (`START_NOT_STICKY`) and opt-in `SevenPresenceService` (`dataSync`) |
+| `android.permission.RECEIVE_BOOT_COMPLETED` | Install-time | On install | Opt-in `SevenBootReceiver`: reschedules WorkManager after reboot/update only when **Resume After Reboot** and Push/Always-On are enabled |
 | `android.permission.VIBRATE` | Install-time | On install | Switch-gated (OFF by default) sensory haptic waveforms (`heartbeat`, `nudge`, `spark`) via `HapticFeedbackManager` |
 
 ## Dependencies
@@ -61,22 +66,46 @@ The JSON limit is 10 MiB and each document can be up to 5 MiB. If the text and m
 | `androidx.navigation:navigation-compose` | `2.8.9` | Jetpack Compose navigation graph & backstack management |
 | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.8.0` | Type-safe `@Serializable` Compose navigation route keys |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.10.1` | Structured asynchronous execution |
+| `androidx.work:work-runtime-ktx` | `2.10.0` | Periodic background check-ins and boot rescheduling |
+| `androidx.glance:glance-appwidget`, `glance-material3` | `1.1.1` | Home-screen Seven stats widget |
+| `com.google.firebase:firebase-bom` (`firebase-ai`, `firebase-messaging`, `firebase-appcheck-recaptcha`, `firebase-appcheck-debug`) | `35.2.0` | Gemini document/audio Studio features, opt-in FCM push, and App Check |
 | `junit:junit` (test) | `4.13.2` | JVM unit testing |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test` (test) | `1.10.1` | Coroutine unit testing |
 
-Excluded by design: Firebase, Google Play Services, Retrofit, Accompanist, HTTP logging interceptors, Discord SDKs, ads, analytics, and WebView.
+Firebase AI Logic, Firebase Messaging, and Firebase App Check are included; the Google Services Gradle plugin is applied only when `google-services.json` is present. LLM chat still uses the user-configured OpenAI-compatible endpoint, while Firebase supports user-initiated Studio document/audio analysis and opt-in push notifications. Excluded by design: Retrofit, Accompanist, HTTP logging interceptors, Discord SDKs, ads, analytics, crash reporting, and WebView.
 
 ## What This App Cannot Do
 
 - Cannot read SMS, call logs, contacts, email, calendar, clipboard, or other apps' content.
 - Cannot use Accessibility services, screen capture, background audio/video recording, `RECORD_AUDIO`, or `ACCESS_FINE_LOCATION` / background location.
-- Cannot scan Bluetooth or Wi-Fi, install packages, or start automatically at boot (`BOOT_COMPLETED` is absent).
-- Cannot follow HTTP/SSL redirects (`followRedirects(false)`, `followSslRedirects(false)`) or connect over cleartext HTTP to any host other than `127.0.0.1`.
-- Cannot upload memories to GitHub or expose the camera as an LLM tool, and never contacts Supermemory or any cloud memory service while Supermemory is OFF (only when explicitly enabled with a user-supplied API key does it query/save to `https://api.supermemory.ai/ns/{namespace}`, default `sage-7`).
-- Cannot log user chat messages, memories, journals, Discord messages/usernames, sensor readings, coordinates, images, or API keys.
-- Cannot fall back to plaintext `SharedPreferences` or allow Android Auto Backup (`android:allowBackup="false"`).
+- Cannot scan Bluetooth or Wi-Fi or install packages. It does not auto-start without the user enabling **Resume After Reboot** together with Push Notifications or Always-On Background; `SevenBootReceiver` only reschedules WorkManager and never starts a foreground service from `BOOT_COMPLETED`.
+- Cannot follow HTTP/SSL redirects (`followRedirects(false)`, `followSslRedirects(false)`) or connect over cleartext HTTP to any host other than `127.0.0.1`. When Web Search is explicitly enabled in Free Web mode, it can fetch arbitrary public HTTPS hosts and query DuckDuckGo; other providers contact only their configured/documented endpoints (OpenRouter, Perplexity, Supermemory, GitHub, MCP, Discord, Piper TTS, and Firebase AI/Messaging).
+- Cannot upload memories to GitHub or expose the camera as an LLM tool. It never contacts Supermemory while Supermemory is OFF; when explicitly enabled with a user-supplied API key it queries/saves to `https://api.supermemory.ai/ns/{namespace}` (default `sage-7`).
+- Cannot log user chat messages, memories, journals, Discord messages/usernames, sensor readings, coordinates, images, or API keys via the closed-code diagnostic log.
+- App settings, API keys, PATs, and tokens never use plaintext `SharedPreferences` and Android Auto Backup is disabled (`android:allowBackup="false"`). Debug builds only: a `FIREBASE_APPCHECK_DEBUG_TOKEN` launch Intent extra is persisted by Firebase's debug App Check provider in its own SharedPreferences.
+- Does not persist or transmit the FCM registration token to a server; it only records whether Firebase generated one.
 
 ## Recent Changes
+
+### 2026-12-16 — Security Hardening & Documentation Sync
+- **Files changed:**
+  - `app/src/main/java/com/seven/companion/network/HttpResponseBounds.kt` *(new)*
+  - `app/src/main/java/com/seven/companion/network/ExternalToolClients.kt`
+  - `app/src/main/java/com/seven/companion/network/LlmChatClient.kt`
+  - `app/src/main/java/com/seven/companion/network/PiperTtsClient.kt`
+  - `app/src/main/java/com/seven/companion/network/ToolCallingOrchestrator.kt`
+  - `app/src/main/java/com/seven/companion/ui/screens/SettingsScreen.kt`
+  - `app/src/test/java/com/seven/companion/WebSearchProvidersTest.kt`
+  - `README.md`
+  - `GOOGLE_AI_STUDIO_INSTRUCTIONS.md`
+- **What changed:**
+  - OpenRouter Web Search now only accepts an `sk-or-` override key or reuses the saved LLM key when the configured LLM endpoint is `https://openrouter.ai`; non-OpenRouter provider credentials are never sent to OpenRouter.
+  - API/LLM/Piper JSON response reads are bounded to 2 MiB, failing cleanly instead of allocating unbounded response bodies.
+  - Removed the unused `MAX_TOOL_ROUNDS = 4` constant and documented the actual configurable 4–16 round budget (default 12) with the forced final no-tools round; Discord remains capped at 4 rounds.
+  - Reconciled README and AI Studio instructions with current Firebase/background/Web Search/Supermemory behavior, permissions, and dependencies.
+- **Permissions added/removed:** none.
+- **Dependencies added/removed:** none.
+- **Security, network, storage, or logging changes:** prevents cross-provider API key leakage; caps structured HTTP response bodies; docs now accurately disclose existing outbound hosts and Firebase/debug token behavior.
 
 ### 2026-12-13 — Persistent SAF Document Uploads (Text, PDF, Image, Audio, Video) + External SAF Backup
 - **Files changed:**

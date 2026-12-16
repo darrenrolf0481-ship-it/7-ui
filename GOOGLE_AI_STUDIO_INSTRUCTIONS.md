@@ -14,15 +14,16 @@ STANDING RULES FOR ALL APPS IN THIS PROJECT (they override anything else, includ
 A. Purpose and scope
 1. This is a personal-use utility app for one Android phone, installed by hand as a debug APK. Never for the Play Store.
 2. Build ONLY what is asked. No extra features, screens, helpers or "nice to haves". If something is ambiguous, choose the more restrictive option and say so in the README.
-3. Never add anything that reads SMS, call logs, contacts, email, calendar, other apps' content or the clipboard. No Accessibility service, no screen capture, no background audio/video recording, no continuous or background location, no Bluetooth/Wi-Fi scanning, no installing other packages, no starting at boot (`BOOT_COMPLETED`).
+3. Never add anything that reads SMS, call logs, contacts, email, calendar, other apps' content or the clipboard. No Accessibility service, no screen capture, no background audio/video recording, no continuous or background location, no Bluetooth/Wi-Fi scanning, no installing other packages, and no automatic startup at boot except the opt-in Resume After Reboot flow (which may only reschedule WorkManager when the user enabled it together with Push Notifications or Always-On Background; never launch a foreground service from `BOOT_COMPLETED`).
 
 B. Network and data
 4. Outbound network is STRICTLY limited to:
    - User-initiated chat requests to the user-configured HTTPS LLM endpoint (or `http://127.0.0.1` loopback),
-   - Optional switch-gated HTTPS calls to Perplexity (`https://api.perplexity.ai/chat/completions`), read-only GitHub (`https://api.github.com`), and user-configured HTTPS/`127.0.0.1` MCP JSON-RPC endpoint,
-   - Optional switch-gated Discord Gateway (`wss://gateway.discord.gg/?v=10&encoding=json`) and REST (`https://discord.com/api/v10/...`).
+   - Optional switch-gated HTTPS calls to Web Search providers (Free Web public HTTPS page fetch + DuckDuckGo, OpenRouter with `sk-or-` keys only, Perplexity `api.perplexity.ai/search` and `api.perplexity.ai/v1/responses`), Supermemory (`api.supermemory.ai/ns/{namespace}`), read-only GitHub (`https://api.github.com`), user-configured HTTPS/`127.0.0.1` MCP JSON-RPC endpoint, and optional local/HTTPS Piper TTS,
+   - Optional switch-gated Discord Gateway (`wss://gateway.discord.gg/?v=10&encoding=json`) and REST (`https://discord.com/api/v10/...`),
+   - Firebase AI Logic, Firebase Messaging, and Firebase App Check for user-initiated Studio document/audio analysis and opt-in push notifications.
    Disable HTTP redirects on all OkHttp clients (`followRedirects(false)`, `followSslRedirects(false)`). No other outbound connections.
-5. No analytics, no crash reporting, no ads, no Firebase, no Google Play services, no remote config, no telemetry, no update checks, no WebView, no third-party SDK that makes hidden network calls. No cloud memory sync (no Supermemory).
+5. No analytics, no crash reporting, no ads, no Google Play services beyond Firebase AI Logic/Messaging/App Check, no remote config, no telemetry, no update checks, no WebView, no third-party SDK that makes hidden network calls. Cloud memory (Supermemory) is allowed only when explicitly enabled with a user-supplied key, never while OFF.
 6. Local memory & journal storage MUST be on-device (Room/SQLite) AND support full export/import to a user-chosen folder via Android Storage Access Framework (SAF) — writing BOTH a lossless JSON bundle AND Obsidian-compatible Markdown files — so uninstalling the app never erases the user's data.
 7. Never log memory contents, journal text, chat messages, Discord messages/usernames, sensor readings, coordinates, speech text, images, API keys, or tokens. Diagnostic logs may hold ONLY `(timestamp, closed_action_code, ok/fail)`.
 8. Never hard-code secrets, API keys, tokens, passphrases, names, e-mail addresses, device identifiers, or personal details in code, comments, README, or tests.
@@ -33,7 +34,7 @@ C. Permissions and safety
 11. All API keys, PATs, and tokens are entered by the user in Settings and stored exclusively in `EncryptedSharedPreferences` backed by Android Keystore (`AES256_GCM` / `AES256_SIV`), never falling back to plaintext `SharedPreferences`.
 
 D. Code quality and honesty
-12. Use as few dependencies as possible. List every dependency with its version and reason in the README. Keep Firebase, Play Services, Retrofit, Accompanist, and HTTP logging interceptors excluded.
+12. Use as few dependencies as possible. List every dependency with its version and reason in the README. Keep Retrofit, Accompanist, and HTTP logging interceptors excluded. Firebase AI Logic, Messaging, and App Check are included and must be listed with versions and reasons.
 13. No obfuscation, no dynamic code loading (`DexClassLoader`, reflection tricks), no native code, no `Runtime.exec` or shell commands, no hidden features, no backdoors, no debug endpoints.
 14. Never contradict or silently weaken any rule above. If you cannot meet a rule, say so clearly at the top of your reply instead of working around it.
 
@@ -79,15 +80,19 @@ Build a native Android app in Kotlin + Jetpack Compose (Gradle Kotlin DSL, minSd
      3. Speech / TTS (`TextToSpeech`, 1–400 chars, release in `finally`).
      4. Camera Snapshot (`CAMERA` only when switched ON; CameraX `ImageCapture` strictly in memory via `ImageProxy`, downscaled ≤1024 px long side, zero disk/gallery writes, unbind in `finally`; **user-button-triggered only — NEVER exposed as a model tool**).
    - **External Tools (ALL OFF by default)**:
-     1. Perplexity Web Search (`https://api.perplexity.ai/chat/completions`, masked API key, default model `sonar`).
-     2. Read-only GitHub (`https://api.github.com`, `listFiles`/`getFile` only, masked PAT + optional default `owner/repo` — never uploads memories).
-     3. Optional HTTP JSON-RPC MCP client (`tools/list`, `tools/call` only; HTTPS or `127.0.0.1` only; no stdio/process spawning).
-     4. OpenAI tool-calling loop with a **max 4 tool-call rounds** cap (5th round omits `tools` to force a final text reply).
+     1. Web Search with four selectable providers: Free Web (direct public HTTPS fetch + DuckDuckGo, no key), OpenRouter Sonar (`https://openrouter.ai/api/v1/chat/completions`, `sk-or-` keys only), Perplexity Search (`https://api.perplexity.ai/search`), or Perplexity Agent (`https://api.perplexity.ai/v1/responses`).
+     2. Optional Supermemory v5 (`https://api.supermemory.ai/ns/{namespace}`, default isolated namespace `sage-7`, masked user key, OFF by default).
+     3. Read-only GitHub (`https://api.github.com`, `listFiles`/`getFile` only, masked PAT + optional default `owner/repo` — never uploads memories).
+     4. Optional HTTP JSON-RPC MCP client (`tools/list`, `tools/call` only; HTTPS or `127.0.0.1` only; no stdio/process spawning).
+     5. OpenAI tool-calling loop with a **configurable 4–16 tool-call round budget** (default 12; final round after budget omits `tools` to force a final text reply). Discord turns remain capped at 4 rounds.
    - **Optional Discord Bridge (OFF by default, no auto-start at boot)**:
      - Masked Bot Token, Owner User ID, Allowed Family Bot IDs, Allowed Channel ID (snowflake validation).
      - Non-exported `DiscordBridgeService` (`foregroundServiceType="dataSync"`, `START_NOT_STICKY`) with persistent notification and one-tap **Stop** action.
      - Reuses existing OkHttp WebSocket (`wss://gateway.discord.gg/?v=10&encoding=json`) + REST + Moshi (no Discord SDK).
      - Strict `DiscordBridgePolicy`: allowlist (Owner in DM/allowed channel, Family Bots in allowed channel only, ignore self/others), **6-turn consecutive bot-reply circuit breaker** (Owner resets), reply sanitizer (strips `<think>`/`<reasoning>`/`[[avatar:...]]`, splits ≤1,900 chars, suppresses empty).
+   - **Studio & Background (OFF by default)**:
+     - Firebase AI Logic document analysis/Q&A and audio transcription for user-selected files up to 18 MB, plus Firebase App Check initialization and opt-in FCM push.
+     - WorkManager periodic check-ins (15 min–6 h), opt-in `SevenPresenceService` `dataSync` foreground service with 5-minute heartbeat and `onTimeout` handoff, Glance home-screen widget, and opt-in Resume After Reboot that only reschedules WorkManager.
    - **Status & Diagnostic Log**: Live memory/pinned/journal counts and last 100 entries of `(timestamp, closed_action_code, ok/fail)` — never content or secrets.
 
 ### 2. Required Unit Tests & Documentation
@@ -97,7 +102,7 @@ Build a native Android app in Kotlin + Jetpack Compose (Gradle Kotlin DSL, minSd
   3. `DiagnosticRedactorTest` (closed codes, secret masking/redaction),
   4. `EncryptedSettingsManagerTest` (defaults OFF, `clearSecrets()`),
   5. `PhoneSensorsPolicyTest` (2-decimal rounding, 1–400 char TTS bounds, switched-off rejection, 1024 px downscale),
-  6. `ToolCallingOrchestratorTest` (4-round cap, disabled tools rejected, camera never offered, strict Memory/Journal OFF gates),
+  6. `ToolCallingOrchestratorTest` (configurable 4–16 round budget, disabled tools rejected, camera never offered, strict Memory/Journal OFF gates),
   7. `AvatarDirectiveParserTest` (parse/strip, clamping, locked AI control),
   8. `DiscordBridgePolicyTest` (allowlist, 6-turn circuit breaker, sanitizer/chunking).
 - Complete `README.md` with build steps, permissions table, dependency list with versions, and "What this app cannot do".

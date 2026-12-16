@@ -1,6 +1,7 @@
 package com.seven.companion
 
 import com.seven.companion.network.ExternalToolClients
+import com.seven.companion.network.readStringBounded
 import com.seven.companion.security.DiagnosticLog
 import com.seven.companion.security.EncryptedSettingsManager
 import com.seven.companion.security.EndpointValidator
@@ -8,8 +9,11 @@ import com.seven.companion.security.SecureKeyValueStore
 import com.seven.companion.security.ValidationResult
 import com.seven.companion.security.WebSearchProvider
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class WebSearchProvidersTest {
@@ -45,6 +49,53 @@ class WebSearchProvidersTest {
         )
         assertEquals(WebSearchProvider.PERPLEXITY_SEARCH, mgr.state.value.webSearchProvider)
         assertTrue(mgr.state.value.hasPerplexityKey)
+    }
+
+    @Test
+    fun openRouterSearchKeyNeverLeaksOtherProviderCredentials() {
+        assertEquals(
+            "sk-or-search",
+            ExternalToolClients.resolveOpenRouterSearchKey(
+                searchKey = "sk-or-search",
+                llmKey = "sk-or-llm",
+                llmEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+            )
+        )
+        assertEquals(
+            "sk-or-llm",
+            ExternalToolClients.resolveOpenRouterSearchKey(
+                searchKey = "pplx-secret",
+                llmKey = "sk-or-llm",
+                llmEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+            )
+        )
+        assertEquals(
+            "",
+            ExternalToolClients.resolveOpenRouterSearchKey(
+                searchKey = "pplx-secret",
+                llmKey = "sk-or-llm",
+                llmEndpoint = "https://api.example.com/v1/chat/completions"
+            )
+        )
+        assertEquals(
+            "",
+            ExternalToolClients.resolveOpenRouterSearchKey(
+                searchKey = "pplx-secret",
+                llmKey = "sk-custom-provider",
+                llmEndpoint = "https://openrouter.ai/api/v1/chat/completions"
+            )
+        )
+    }
+
+    @Test
+    fun boundedResponseReaderRejectsOversizedBodies() {
+        assertEquals("ok", "ok".toResponseBody().readStringBounded(10, "Test"))
+        try {
+            "01234567890".toResponseBody().readStringBounded(10, "Test")
+            fail("Expected oversized response to be rejected")
+        } catch (e: IOException) {
+            assertTrue(e.message.orEmpty().contains("Test response exceeds"))
+        }
     }
 
     @Test
