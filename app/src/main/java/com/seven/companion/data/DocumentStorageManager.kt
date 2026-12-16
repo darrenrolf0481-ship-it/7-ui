@@ -134,6 +134,30 @@ class DocumentStorageManager(private val context: Context) {
         runCatching { file.readBytes() }.getOrNull()
     }
 
+    /**
+     * Reads full text content directly from the stored file on disk (up to [MAX_FULL_TEXT_READ_CHARS])
+     * so previously imported text/DOCX documents are not restricted to older DB preview caps.
+     */
+    suspend fun readFullText(document: DocumentEntity): String = withContext(Dispatchers.IO) {
+        val bytes = readBytes(document.storageFileName)
+        if (bytes != null && bytes.isNotEmpty()) {
+            when {
+                isDocxFile(document.mimeType, document.fileName) -> {
+                    val docx = extractDocxText(bytes, maxChars = MAX_FULL_TEXT_READ_CHARS)
+                    if (docx.isNotEmpty()) return@withContext docx
+                }
+                document.category == CATEGORY_TEXT || looksLikeUtf8Text(bytes) -> {
+                    val text = bytes.toString(Charsets.UTF_8)
+                        .replace("\u0000", "")
+                        .trim()
+                        .take(MAX_FULL_TEXT_READ_CHARS)
+                    if (text.isNotEmpty()) return@withContext text
+                }
+            }
+        }
+        document.extractedText
+    }
+
     suspend fun deleteFile(storageFileName: String) = withContext(Dispatchers.IO) {
         runCatching {
             val file = resolveSafeFile(storageFileName)
@@ -386,7 +410,8 @@ class DocumentStorageManager(private val context: Context) {
                 }
 
                 isDocxFile(effectiveMime, safeName) -> {
-                    val docxText = extractDocxText(bytes).take(MAX_CHAT_TEXT_CHARS)
+                    val fullDocxText = extractDocxText(bytes, maxChars = MAX_FULL_TEXT_READ_CHARS)
+                    val docxText = truncateWithNotice(fullDocxText, MAX_CHAT_TEXT_CHARS)
                     val body = if (docxText.isNotEmpty()) {
                         "[Attached Document: $safeName (DOCX, $sizeLabel)]$notesLine\n\n$docxText"
                     } else {
@@ -405,10 +430,10 @@ class DocumentStorageManager(private val context: Context) {
                 }
 
                 category == CATEGORY_TEXT || looksLikeUtf8Text(bytes) -> {
-                    val text = bytes.toString(Charsets.UTF_8)
+                    val fullText = bytes.toString(Charsets.UTF_8)
                         .replace("\u0000", "")
                         .trim()
-                        .take(MAX_CHAT_TEXT_CHARS)
+                    val text = truncateWithNotice(fullText, MAX_CHAT_TEXT_CHARS)
                     Result.success(
                         PreparedMediaPayload(
                             displayName = safeName,
@@ -681,14 +706,16 @@ class DocumentStorageManager(private val context: Context) {
         const val MAX_MEDIA_INPUT_BYTES = 15 * 1024 * 1024 // 15 MiB for direct chat/Discord processing
         const val MAX_INLINE_AUDIO_BYTES = 8 * 1024 * 1024 // 8 MiB max inline base64 audio
         const val MAX_INLINE_FILE_BYTES = 4 * 1024 * 1024 // 4 MiB max raw inline file fallback
-        const val MAX_EXTRACTED_TEXT_CHARS = 32_000
-        const val MAX_CHAT_TEXT_CHARS = 12_000
+        const val MAX_EXTRACTED_TEXT_CHARS = 200_000
+        const val MAX_CHAT_TEXT_CHARS = 120_000
+        const val MAX_DOCUMENT_READ_CHARS = 120_000
+        const val MAX_FULL_TEXT_READ_CHARS = 1_000_000
         private const val CHUNK_SIZE = 8 * 1024
         private const val MAX_CHAT_IMAGE_PX = 1024
         private const val MAX_VIDEO_FRAME_PX = 768
-        private const val MAX_PDF_RENDER_PAGES = 4
+        private const val MAX_PDF_RENDER_PAGES = 12
         private const val MAX_VIDEO_KEYFRAMES = 4
-        private const val MAX_DOCX_XML_BYTES = 2 * 1024 * 1024
+        private const val MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
         const val OVERSIZE_MESSAGE = "Document exceeds the 5 MB limit per file."
         const val MEDIA_OVERSIZE_MESSAGE = "Attachment exceeds the 15 MB processing limit."
 
@@ -794,7 +821,19 @@ class DocumentStorageManager(private val context: Context) {
             }
         }
 
-        fun extractDocxText(bytes: ByteArray): String {
+        fun truncateWithNotice(text: String, maxChars: Int): String {
+            if (text.length <= maxChars) return text
+            return buildString {
+                append(text.take(maxChars))
+                append("\n\n[Truncated at ")
+                append(maxChars)
+                append(" of ")
+                append(text.length)
+                append(" characters]")
+            }
+        }
+
+        fun extractDocxText(bytes: ByteArray, maxChars: Int = MAX_EXTRACTED_TEXT_CHARS): String {
             return runCatching {
                 ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
                     var entry = zis.nextEntry
@@ -815,7 +854,7 @@ class DocumentStorageManager(private val context: Context) {
                                 .replace(Regex("[ \\t]+\\n"), "\n")
                                 .replace(Regex("\\n{3,}"), "\n\n")
                                 .trim()
-                                .take(MAX_EXTRACTED_TEXT_CHARS)
+                                .take(maxChars)
                         }
                         zis.closeEntry()
                         entry = zis.nextEntry

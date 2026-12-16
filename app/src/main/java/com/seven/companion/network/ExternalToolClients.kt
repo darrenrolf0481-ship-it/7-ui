@@ -952,7 +952,12 @@ class ExternalToolClients(
                     raw
                 }
                 diagnosticLog.record(DiagnosticAction.TOOL_GITHUB, true)
-                Result.success(decoded.take(12_000))
+                val output = if (decoded.length <= 120_000) {
+                    decoded
+                } else {
+                    "${decoded.take(120_000)}\n\n[Truncated at 120000 of ${decoded.length} characters]"
+                }
+                Result.success(output)
             }
         } catch (e: CancellationException) {
             throw e
@@ -1021,7 +1026,12 @@ class ExternalToolClients(
                     return@withContext unwrapped.fold(
                         onSuccess = { cleanText ->
                             diagnosticLog.record(action, true)
-                            Result.success(cleanText.take(12_000))
+                            val output = if (cleanText.length <= 120_000) {
+                                cleanText
+                            } else {
+                                "${cleanText.take(120_000)}\n\n[Truncated at 120000 of ${cleanText.length} characters]"
+                            }
+                            Result.success(output)
                         },
                         onFailure = { err ->
                             diagnosticLog.record(action, false)
@@ -1029,7 +1039,7 @@ class ExternalToolClients(
                         }
                     )
                 }
-                val text = raw.take(24_000)
+                val text = raw.take(120_000)
                 diagnosticLog.record(action, true)
                 Result.success(text)
             }

@@ -32,8 +32,8 @@ object OfficeDocumentExtractor {
     )
 
     private const val MAX_ZIP_ENTRIES = 200
-    private const val MAX_ENTRY_BYTES = 4 * 1024 * 1024
-    private const val MAX_EXTRACTED_CHARS = 120_000
+    private const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
+    private const val MAX_EXTRACTED_CHARS = 250_000
 
     fun resolveDocumentKind(fileName: String, mimeType: String): DocumentKind {
         val ext = fileName.substringAfterLast('.', "").lowercase()

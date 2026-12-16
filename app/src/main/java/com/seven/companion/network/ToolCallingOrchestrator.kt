@@ -21,7 +21,11 @@ interface ToolExecutionBackend {
     suspend fun memorySearch(query: String): String
     suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String
     suspend fun documentList(query: String?): String = "No uploaded documents stored yet."
-    suspend fun documentRead(idOrName: String): String = "Document not found."
+    suspend fun documentRead(
+        idOrName: String,
+        offset: Int = 0,
+        maxChars: Int = com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS
+    ): String = "Document not found."
     suspend fun journalRead(date: String?): String
     suspend fun journalWrite(date: String?, title: String, body: String): String
     suspend fun dreamLogRead(query: String?): String
@@ -139,9 +143,13 @@ class ToolCallingOrchestrator(
             )
             list += LlmToolDefinition(
                 name = TOOL_DOCUMENT_READ,
-                description = "Read extracted text, notes, and metadata of a user-uploaded document by ID or filename.",
+                description = "Read extracted text, notes, and metadata of a user-uploaded document by ID or filename (up to 120,000 chars per call; pass offset to continue longer docs).",
                 parametersSchema = objectSchema(
-                    properties = mapOf("id_or_name" to stringProp("Document ID (or prefix) or filename")),
+                    properties = mapOf(
+                        "id_or_name" to stringProp("Document ID (or prefix) or filename"),
+                        "offset" to mapOf("type" to "integer", "description" to "Optional character offset to continue reading large documents (default 0)"),
+                        "max_chars" to mapOf("type" to "integer", "description" to "Optional max characters to return (up to 120000)")
+                    ),
                     required = listOf("id_or_name")
                 )
             )
@@ -633,7 +641,21 @@ class ToolCallingOrchestrator(
                 }
                 TOOL_DOCUMENT_READ -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
-                    finish(DiagnosticAction.TOOL_DOCUMENT_READ, backend.documentRead(args["id_or_name"]?.toString().orEmpty()))
+                    val offset = ((args["offset"] as? Number)?.toInt()
+                        ?: args["offset"]?.toString()?.toIntOrNull()
+                        ?: 0).coerceAtLeast(0)
+                    val maxChars = ((args["max_chars"] as? Number)?.toInt()
+                        ?: args["max_chars"]?.toString()?.toIntOrNull()
+                        ?: com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
+                        .coerceIn(1_000, com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
+                    finish(
+                        DiagnosticAction.TOOL_DOCUMENT_READ,
+                        backend.documentRead(
+                            idOrName = args["id_or_name"]?.toString().orEmpty(),
+                            offset = offset,
+                            maxChars = maxChars
+                        )
+                    )
                 }
                 TOOL_JOURNAL_READ -> {
                     if (!settings.includeJournalContext) return blocked("Journal context is OFF.")

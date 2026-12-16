@@ -12,7 +12,8 @@ class SevenToolExecutionBackend(
     private val repository: SevenRepository,
     private val sensorsManager: PhoneSensorsManager,
     private val hapticFeedbackManager: HapticFeedbackManager,
-    private val externalToolClients: ExternalToolClients
+    private val externalToolClients: ExternalToolClients,
+    private val documentStorageManager: DocumentStorageManager? = null
 ) : ToolExecutionBackend {
 
     override suspend fun getPinnedAndRecentMemories(): String {
@@ -72,18 +73,31 @@ class SevenToolExecutionBackend(
         }
     }
 
-    override suspend fun documentRead(idOrName: String): String {
+    override suspend fun documentRead(idOrName: String, offset: Int, maxChars: Int): String {
         val doc = repository.findDocumentByIdOrName(idOrName)
             ?: return "No uploaded document found matching '$idOrName'."
         val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
+        val fullText = (documentStorageManager?.readFullText(doc) ?: doc.extractedText)
+        val safeMax = maxChars.coerceIn(1_000, DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
+        val safeOffset = offset.coerceIn(0, fullText.length)
+        val endIndex = minOf(fullText.length, safeOffset + safeMax)
+        val slice = if (safeOffset < endIndex) fullText.substring(safeOffset, endIndex) else ""
+
         return buildString {
             appendLine("Document: ${doc.fileName}")
             appendLine("Category: ${doc.category} | MIME: ${doc.mimeType} | Size: $sizeLabel")
             if (doc.tags.isNotBlank()) appendLine("Tags: ${doc.tags}")
             if (doc.notes.isNotBlank()) appendLine("Notes: ${doc.notes}")
-            if (doc.extractedText.isNotBlank()) {
+            if (fullText.isNotBlank()) {
+                if (safeOffset > 0 || endIndex < fullText.length) {
+                    appendLine("Range: chars $safeOffset–$endIndex of ${fullText.length}")
+                }
                 appendLine()
-                appendLine(doc.extractedText.take(6000))
+                appendLine(slice)
+                if (endIndex < fullText.length) {
+                    appendLine()
+                    appendLine("[More content available — call document_read with offset=$endIndex to continue reading.]")
+                }
             }
         }.trim()
     }
