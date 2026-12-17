@@ -77,6 +77,7 @@ private enum class PendingNotificationAction {
 fun SettingsScreen(
     viewModel: SevenViewModel,
     onOpenCamera: () -> Unit = {},
+    agentGatewayPanel: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -241,6 +242,10 @@ fun SettingsScreen(
                     FeatherDivider()
                 }
             }
+        }
+
+        item {
+            agentGatewayPanel()
         }
 
         // Banner

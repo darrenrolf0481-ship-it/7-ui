@@ -472,6 +472,27 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         activeChatJob?.cancel()
     }
 
+    /** Submits a single-flight chat turn from the local agent gateway (never attaches sensors/camera). */
+    suspend fun sendGatewayChat(rawPrompt: String): Result<String> {
+        val text = rawPrompt.trim()
+        if (text.isEmpty()) return Result.failure(IllegalArgumentException("Prompt cannot be empty."))
+        if (_isSending.value) return Result.failure(IllegalStateException("Seven is already replying."))
+        val previousId = chatMessages.value.lastOrNull { it.role == "assistant" }?.id
+        val started = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            sendUserMessage(text)
+        }
+        if (!started) {
+            return Result.failure(IllegalStateException(_chatStatusMessage.value ?: "Chat request rejected."))
+        }
+        activeChatJob?.join()
+        val latest = chatMessages.value.lastOrNull { it.role == "assistant" }
+        return if (latest != null && latest.id != previousId) {
+            Result.success(latest.content)
+        } else {
+            Result.failure(IllegalStateException(_chatStatusMessage.value ?: "Chat turn failed."))
+        }
+    }
+
     private fun isLoopbackHttpEndpoint(endpoint: String): Boolean = try {
         val uri = java.net.URI(endpoint.trim())
         uri.scheme?.equals("http", ignoreCase = true) == true && uri.host == "127.0.0.1"

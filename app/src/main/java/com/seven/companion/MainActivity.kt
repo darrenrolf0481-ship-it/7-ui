@@ -68,9 +68,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun captureWidgetDestination(intent: Intent?) {
-        val dest = intent?.getStringExtra(SevenWidgetRoutes.EXTRA_WIDGET_DESTINATION)
-        if (!dest.isNullOrBlank()) {
-            pendingWidgetDestination.value = dest
+        val raw = intent?.getStringExtra(SevenWidgetRoutes.EXTRA_WIDGET_DESTINATION)?.trim() ?: return
+        // Security: strictly allowlist known widget/notification destinations on exported MainActivity.
+        val allowed = setOf(
+            SevenWidgetRoutes.DEST_CHAT,
+            SevenWidgetRoutes.DEST_MEMORY,
+            SevenWidgetRoutes.DEST_JOURNAL,
+            SevenWidgetRoutes.DEST_DREAM_LOG
+        )
+        if (raw in allowed) {
+            pendingWidgetDestination.value = raw
         }
     }
 }

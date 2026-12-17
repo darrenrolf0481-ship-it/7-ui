@@ -46,6 +46,7 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.seven.companion.agent.rememberSevenAgentSession
 import com.seven.companion.ui.JournalSection
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.theme.LocalSevenColors
@@ -84,6 +85,7 @@ fun SevenMainScaffold(
         }
     }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val agentSession = rememberSevenAgentSession(viewModel)
     val currentDestination = navBackStackEntry?.destination
     val showBottomBar = currentDestination?.hierarchy?.any {
         it.hasRoute(CameraCaptureRoute::class) || it.hasRoute(MemoryVisualizationRoute::class)
@@ -125,6 +127,7 @@ fun SevenMainScaffold(
         SevenNavHost(
             navController = navController,
             viewModel = viewModel,
+            agentGatewayPanel = { agentSession.Panel() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)

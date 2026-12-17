@@ -36,6 +36,7 @@ fun NavHostController.navigateToTopLevel(destination: SevenTopLevelDestination) 
 fun SevenNavHost(
     navController: NavHostController,
     viewModel: SevenViewModel,
+    agentGatewayPanel: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val openCamera: () -> Unit = {
@@ -102,7 +103,8 @@ fun SevenNavHost(
         composable<SettingsRoute> {
             SettingsScreen(
                 viewModel = viewModel,
-                onOpenCamera = openCamera
+                onOpenCamera = openCamera,
+                agentGatewayPanel = agentGatewayPanel
             )
         }
         composable<CameraCaptureRoute>(

@@ -155,14 +155,23 @@ fun ChatScreen(
         viewModel.consumeChatDraft()
     }
 
+    var didInitialScroll by rememberSaveable { mutableStateOf(false) }
+
     LaunchedEffect(messages.size, isSending) {
         if (messages.isEmpty() && !isSending) return@LaunchedEffect
+        val target = if (messages.isEmpty()) 1 else messages.lastIndex + if (isSending) 1 else 0
+        if (!didInitialScroll && messages.isNotEmpty()) {
+            didInitialScroll = true
+            if (target >= 0) {
+                listState.scrollToItem(target)
+            }
+            return@LaunchedEffect
+        }
         val layout = listState.layoutInfo
         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
         val total = layout.totalItemsCount
         val nearBottom = lastVisible < 0 || total == 0 || lastVisible >= total - 2
         if (!nearBottom) return@LaunchedEffect
-        val target = if (messages.isEmpty()) 1 else messages.lastIndex + if (isSending) 1 else 0
         if (target >= 0) {
             listState.animateScrollToItem(target)
         }
