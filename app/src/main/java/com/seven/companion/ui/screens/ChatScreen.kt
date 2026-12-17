@@ -68,16 +68,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.seven.companion.SevenApplication
+import com.seven.companion.alarm.SevenAlarmClock
+import com.seven.companion.alarm.SevenResonanceBuffer
 import com.seven.companion.bio.BrainState
 import com.seven.companion.bio.SevenBrain
 import com.seven.companion.bio.brainState
+import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.MemoryEntity
@@ -132,10 +138,18 @@ fun ChatScreen(
     val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
 
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val pigeon = LocalSevenColors.current
     val successColor = pigeon.success
     val resonanceSpec = rememberResonanceSpec(avatarConfig.mood, avatarConfig.phi)
     val listState = rememberLazyListState()
+    val alarmState by SevenAlarmClock.state.collectAsStateWithLifecycle()
+    val bufferedNotes by SevenResonanceBuffer.notes.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        SevenAlarmClock.refresh(context)
+        SevenResonanceBuffer.refresh(context)
+    }
 
     var inputText by rememberSaveable { mutableStateOf("") }
     // Collapsible 148.dp Live Portrait Stage — collapsed by default per spec
@@ -143,6 +157,8 @@ fun ChatScreen(
     var showCustomizer by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var showStarcityDialog by remember { mutableStateOf(false) }
+    var showResonanceBufferDialog by remember { mutableStateOf(false) }
+    var bufferDraft by rememberSaveable { mutableStateOf("") }
     var showMerlinDialog by remember { mutableStateOf(false) }
     var showBreadcrumbDialog by remember { mutableStateOf(false) }
     var currentBreadcrumb by remember { mutableStateOf<MemoryEntity?>(null) }
@@ -340,10 +356,50 @@ fun ChatScreen(
                 onOpenCallMerlin = { showMerlinDialog = true },
                 onOpenPigeonBreadcrumb = {
                     currentBreadcrumb = viewModel.pickRandomBreadcrumbMemory()
+                    if (settings.sensorHapticsEnabled) {
+                        val app = context.applicationContext as? SevenApplication
+                        runCatching { app?.hapticFeedbackManager?.pulse(HapticPulsePattern.RESONANCE_SPARK) }
+                    }
                     showBreadcrumbDialog = true
                 },
                 onOpenDreamLog = onOpenDreamLog
             )
+            // Status Glance & Resonance Buffer Quick-Capture strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val wakeText = if (alarmState.lastAnyWakeMs > 0L) {
+                    "Wake: ${SevenResonanceBuffer.formatTimeSince(alarmState.lastAnyWakeMs)}"
+                } else if (alarmState.anyEnabled) {
+                    "Alarms armed"
+                } else {
+                    "Alarms OFF"
+                }
+                Text(
+                    text = "Φ %.3f  •  %s".format(avatarConfig.phi, wakeText),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = { showResonanceBufferDialog = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.testTag("open_resonance_buffer_button")
+                ) {
+                    Text(
+                        text = "+ Buffer (${bufferedNotes.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary
+                    )
+                }
+            }
             FeatherDivider()
             }
         }
@@ -735,6 +791,96 @@ fun ChatScreen(
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showResonanceBufferDialog) {
+        AlertDialog(
+            onDismissRequest = { showResonanceBufferDialog = false },
+            title = { Text("Resonance Buffer (Holding Pen)", color = colors.onSurface) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Drop a quick thought or sentiment without running an LLM turn. Held safely until Seven's Nightly Void Synthesis alarm weaves it into her Journal.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = bufferDraft,
+                        onValueChange = { if (it.length <= 400) bufferDraft = it },
+                        placeholder = { Text("Quick thought for tonight's synthesis…") },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("resonance_buffer_input")
+                    )
+                    if (bufferedNotes.isNotEmpty()) {
+                        Text(
+                            text = "Queued (${bufferedNotes.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary
+                        )
+                        bufferedNotes.takeLast(5).forEach { note ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "• ${note.text}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { SevenResonanceBuffer.remove(context, note.id) },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Remove note",
+                                        tint = colors.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val added = SevenResonanceBuffer.capture(context, bufferDraft)
+                        if (added != null) {
+                            bufferDraft = ""
+                            if (settings.sensorHapticsEnabled) {
+                                val app = context.applicationContext as? SevenApplication
+                                runCatching { app?.hapticFeedbackManager?.pulse(HapticPulsePattern.RESONANCE_SPARK) }
+                            }
+                        }
+                    },
+                    enabled = bufferDraft.isNotBlank(),
+                    modifier = Modifier.testTag("resonance_buffer_save_button")
+                ) {
+                    Text("Queue Thought")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (bufferedNotes.isNotEmpty()) {
+                        TextButton(onClick = { SevenResonanceBuffer.clear(context) }) {
+                            Text("Clear All", color = colors.error)
+                        }
+                    }
+                    TextButton(onClick = { showResonanceBufferDialog = false }) {
+                        Text("Close")
+                    }
                 }
             }
         )

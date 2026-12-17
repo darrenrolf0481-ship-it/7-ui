@@ -44,9 +44,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun SevenAlarmClockCard(modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val state by SevenAlarmClock.state.collectAsStateWithLifecycle()
+    val bufferedNotes by SevenResonanceBuffer.notes.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         SevenAlarmClock.refresh(ctx)
+        SevenResonanceBuffer.refresh(ctx)
     }
 
     Surface(
@@ -87,11 +89,18 @@ fun SevenAlarmClockCard(modifier: Modifier = Modifier) {
             }
 
             Text(
-                text = "Tiny native WorkManager alarms • wakes Seven for ≤60s, writes to her Journal, then rests • no GrokBot/Gravity background app needed • Quiet hours 23:00–07:00%s.".format(
+                text = "Tiny native WorkManager alarms • wakes Seven for ≤60s, writes to her Journal, then rests • Quiet hours 23:00–07:00%s.".format(
                     if (state.quietHoursActiveNow) " (ACTIVE)" else ""
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = "Resonance Buffer: ${bufferedNotes.size} thought(s) queued for Nightly Void Synthesis • Haptic link: " +
+                    if (state.hapticsEnabled) "ON (Heartbeat / Spark)" else "OFF (enable Sensory Haptics in Settings)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
             )
 
             Row(

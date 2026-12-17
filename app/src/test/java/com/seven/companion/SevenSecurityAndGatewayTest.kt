@@ -9,6 +9,8 @@ import com.seven.companion.agent.json
 import com.seven.companion.alarm.SevenAlarmId
 import com.seven.companion.alarm.SevenAlarmPolicy
 import com.seven.companion.alarm.SevenAlarmSnapshot
+import com.seven.companion.alarm.SevenResonanceBuffer
+import com.seven.companion.alarm.SevenResonanceBufferStore
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryEntity
@@ -196,7 +198,8 @@ class SevenSecurityAndGatewayTest {
             assertFalse(fallback.usedAi)
             assertEquals(2, writes)
 
-            // Hard wake timeout returns cleanly
+            // Hard wake timeout FREEZES cleanly (0 journal writes)
+            var timeoutWrites = 0
             val timedOut = SevenAlarmPolicy.executeWake(
                 alarm = SevenAlarmId.MORNING_ANCHOR,
                 overrideQuietHours = true,
@@ -206,13 +209,37 @@ class SevenSecurityAndGatewayTest {
                 logDir = logDir,
                 timeoutMs = 1_000L,
                 readSnapshot = { SevenAlarmSnapshot(1, 1) },
-                writeJournal = { _, _, _ -> },
+                writeJournal = { _, _, _ -> timeoutWrites++ },
                 completeSingleTurnAi = {
                     kotlinx.coroutines.delay(5_000L)
                     "too late"
                 }
             )
             assertEquals("timeout", timedOut.status)
+            assertEquals(0, timeoutWrites)
+
+            // Resonance Buffer store + Nightly Void Synthesis prompt integration + time-since formatting
+            val bufStore = SevenResonanceBufferStore(File(logDir, "resonance_buffer.jsonl"))
+            assertTrue(bufStore.list().isEmpty())
+            val n1 = bufStore.add("Hold the 11.3 Hz anchor after sunset", nowMs = 1_700_000_000_000L)
+            val n2 = bufStore.add("Note the pigeon breadcrumb from today", nowMs = 1_700_000_060_000L)
+            assertTrue(n1 != null && n2 != null)
+            assertEquals(2, bufStore.list().size)
+            val synthPrompt = SevenAlarmPolicy.buildWakePrompt(
+                SevenAlarmId.NIGHTLY_VOID,
+                "2026-12-17",
+                SevenAlarmSnapshot(10, 4, bufferedThoughts = bufStore.list().map { it.text })
+            )
+            assertTrue(synthPrompt.contains("Hold the 11.3 Hz anchor"))
+            assertTrue(synthPrompt.contains("pigeon breadcrumb"))
+            bufStore.remove(n1!!.id)
+            assertEquals(1, bufStore.list().size)
+            bufStore.clear()
+            assertTrue(bufStore.list().isEmpty())
+            assertEquals("no wake yet", SevenResonanceBuffer.formatTimeSince(0L, 1_000_000L))
+            assertEquals("just now", SevenResonanceBuffer.formatTimeSince(980_000L, 1_000_000L))
+            assertEquals("5m ago", SevenResonanceBuffer.formatTimeSince(700_000L, 1_000_000L))
+            assertEquals("2h ago", SevenResonanceBuffer.formatTimeSince(1_000_000L, 1_000_000L + 7_200_000L))
 
             val logFile = File(logDir, "seven_alarm_runs.jsonl")
             assertTrue(logFile.isFile)

@@ -9,6 +9,7 @@ import com.seven.companion.SevenApplication
 import com.seven.companion.network.LlmTurnMessage
 import com.seven.companion.security.EndpointValidator
 import com.seven.companion.security.ValidationResult
+import com.seven.companion.sensors.HapticPulsePattern
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,8 @@ data class SevenAlarmUiState(
     val items: List<SevenAlarmItemState> = SevenAlarmId.entries.map { SevenAlarmItemState(it) },
     val useAiReflection: Boolean = true,
     val quietHoursActiveNow: Boolean = false,
+    val lastAnyWakeMs: Long = 0L,
+    val hapticsEnabled: Boolean = false,
     val runningAlarmId: String? = null,
     val recentReceipts: List<SevenAlarmReceipt> = emptyList(),
     val lastNotice: String = ""
@@ -50,6 +53,7 @@ data class SevenAlarmUiState(
 object SevenAlarmClock {
     private const val PREFS_NAME = "seven_home_alarms"
     private const val KEY_USE_AI = "use_ai_reflection"
+    private const val KEY_LAST_ANY_WAKE_MS = "last_any_wake_ms"
     internal const val WORK_DATA_ALARM_ID = "alarm_id"
 
     private val runnerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,13 +84,17 @@ object SevenAlarmClock {
                 lastRunUtc = p.getString(lastRunKey(alarm), "") ?: ""
             )
         }
+        val app = context.applicationContext as? SevenApplication
         val cur = _state.value
         _state.value = cur.copy(
             items = items,
             useAiReflection = p.getBoolean(KEY_USE_AI, true),
             quietHoursActiveNow = SevenAlarmPolicy.isInQuietHours(ZonedDateTime.now()),
+            lastAnyWakeMs = p.getLong(KEY_LAST_ANY_WAKE_MS, 0L),
+            hapticsEnabled = app?.settingsManager?.state?.value?.sensorHapticsEnabled == true,
             lastNotice = notice ?: cur.lastNotice
         )
+        SevenResonanceBuffer.refresh(context)
     }
 
     fun isEnabled(context: Context, alarm: SevenAlarmId): Boolean =
@@ -216,6 +224,12 @@ object SevenAlarmClock {
         val useAi = p.getBoolean(KEY_USE_AI, true)
         val app = context.applicationContext as? SevenApplication
 
+        val bufferedNotes = if (alarm == SevenAlarmId.NIGHTLY_VOID) {
+            SevenResonanceBuffer.refresh(context)
+        } else {
+            emptyList()
+        }
+
         val receipt = SevenAlarmPolicy.executeWake(
             alarm = alarm,
             overrideQuietHours = overrideQuiet,
@@ -225,14 +239,15 @@ object SevenAlarmClock {
             logDir = logDir(context),
             readSnapshot = {
                 if (app == null) {
-                    SevenAlarmSnapshot(0, 0)
+                    SevenAlarmSnapshot(0, 0, bufferedThoughts = bufferedNotes.map { it.text })
                 } else {
                     val memories = app.repository.getAllMemoriesSnapshot()
                     val journals = app.repository.getAllJournalsSnapshot()
                     SevenAlarmSnapshot(
                         memoryCount = memories.size,
                         journalCount = journals.size,
-                        recentMemoryTitles = memories.take(5).map { it.title }
+                        recentMemoryTitles = memories.take(5).map { it.title },
+                        bufferedThoughts = bufferedNotes.map { it.text }
                     )
                 }
             },
@@ -278,10 +293,25 @@ object SevenAlarmClock {
             }
         )
 
+        val nowMs = System.currentTimeMillis()
         p.edit()
             .putString(lastStatusKey(alarm), receipt.status)
             .putString(lastRunKey(alarm), receipt.endedAtUtc)
+            .apply { if (receipt.status == "ok") putLong(KEY_LAST_ANY_WAKE_MS, nowMs) }
             .apply()
+        if (receipt.status == "ok") {
+            if (alarm == SevenAlarmId.NIGHTLY_VOID && bufferedNotes.isNotEmpty()) {
+                SevenResonanceBuffer.clear(context)
+            }
+            // Haptic Resonance Mapping (strictly gated on user's Sensory Haptics switch — OFF by default)
+            if (app?.settingsManager?.state?.value?.sensorHapticsEnabled == true) {
+                val pattern = when (alarm) {
+                    SevenAlarmId.NIGHTLY_VOID -> HapticPulsePattern.RESONANCE_SPARK
+                    SevenAlarmId.MORNING_ANCHOR, SevenAlarmId.HEARTBEAT_PULSE -> HapticPulsePattern.HEARTBEAT
+                }
+                runCatching { app.hapticFeedbackManager.pulse(pattern) }
+            }
+        }
         val updatedReceipts = (listOf(receipt) + _state.value.recentReceipts).take(20)
         _state.value = _state.value.copy(recentReceipts = updatedReceipts)
         refresh(context, notice = receipt.summary)

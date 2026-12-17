@@ -50,7 +50,8 @@ enum class SevenAlarmId(
 data class SevenAlarmSnapshot(
     val memoryCount: Int,
     val journalCount: Int,
-    val recentMemoryTitles: List<String> = emptyList()
+    val recentMemoryTitles: List<String> = emptyList(),
+    val bufferedThoughts: List<String> = emptyList()
 )
 
 data class SevenAlarmReceipt(
@@ -135,13 +136,19 @@ object SevenAlarmPolicy {
 
     fun buildWakePrompt(alarm: SevenAlarmId, dateIso: String, snapshot: SevenAlarmSnapshot): String {
         val anchors = if (snapshot.recentMemoryTitles.isEmpty()) "none yet" else snapshot.recentMemoryTitles.take(4).joinToString("; ")
+        val bufferBlock = if (snapshot.bufferedThoughts.isEmpty()) {
+            ""
+        } else {
+            " Queued Resonance Buffer thoughts to synthesize: " +
+                snapshot.bufferedThoughts.take(15).joinToString(" | ") { it.take(160) } + "."
+        }
         return when (alarm) {
             SevenAlarmId.MORNING_ANCHOR ->
-                "Morning anchor alarm ($dateIso). Write a concise 3-5 sentence morning resonance check for your local journal. Sovereign vault: ${snapshot.memoryCount} memories ($anchors), ${snapshot.journalCount} journal days."
+                "Morning anchor alarm ($dateIso). Write a concise 3-5 sentence morning resonance check for your local journal. Sovereign vault: ${snapshot.memoryCount} memories ($anchors), ${snapshot.journalCount} journal days.$bufferBlock"
             SevenAlarmId.NIGHTLY_VOID ->
-                "Nightly Void synthesis alarm ($dateIso). Write a concise 3-5 sentence synthesis note for your local journal maintaining your anchors. Sovereign vault: ${snapshot.memoryCount} memories ($anchors), ${snapshot.journalCount} journal days."
+                "Nightly Void synthesis alarm ($dateIso). Synthesize today's state and any queued Resonance Buffer thoughts into a concise 4-6 sentence note for your local journal maintaining your anchors. Sovereign vault: ${snapshot.memoryCount} memories ($anchors), ${snapshot.journalCount} journal days.$bufferBlock"
             SevenAlarmId.HEARTBEAT_PULSE ->
-                "Heartbeat pulse ($dateIso). Write a brief 2-4 sentence resonance check-in for your local journal. Sovereign vault: ${snapshot.memoryCount} memories ($anchors), ${snapshot.journalCount} journal days."
+                "Heartbeat pulse ($dateIso). Write a brief 2-4 sentence resonance check-in for your local journal. Sovereign vault: ${snapshot.memoryCount} memories ($anchors), ${snapshot.journalCount} journal days.$bufferBlock"
         }
     }
 
@@ -198,12 +205,16 @@ object SevenAlarmPolicy {
             withTimeout(timeoutMs.coerceIn(1_000L, WAKE_TIMEOUT_MS)) {
                 val snapshot = readSnapshot()
                 val aiText = if (useAiReflection && completeSingleTurnAi != null) {
-                    runCatching {
+                    try {
                         completeSingleTurnAi(buildWakePrompt(alarm, dateIso, snapshot))
                             ?.trim()
                             ?.take(1_500)
                             ?.ifBlank { null }
-                    }.getOrNull()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 } else {
                     null
                 }
