@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.seven.companion.SevenApplication
+import com.seven.companion.alarm.SevenAlarmClock
 import com.seven.companion.security.DiagnosticAction
 
 /**
@@ -24,6 +25,7 @@ class SevenBootReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? SevenApplication ?: return
         val settings = app.settingsManager.state.value
         if (!settings.restartOnBootEnabled) return
+        SevenAlarmClock.restoreEnabledAlarms(context)
         if (!settings.pushNotificationsEnabled && !settings.alwaysOnBackgroundEnabled) return
 
         SevenNotificationManager.ensureChannels(context)

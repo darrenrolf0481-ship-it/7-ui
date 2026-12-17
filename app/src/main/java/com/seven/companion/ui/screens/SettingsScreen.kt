@@ -2,6 +2,7 @@ package com.seven.companion.ui.screens
 
 import android.Manifest
 import android.os.Build
+import com.seven.companion.alarm.SevenAlarmClockCard
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -246,6 +247,10 @@ fun SettingsScreen(
 
         item {
             agentGatewayPanel()
+        }
+
+        item {
+            SevenAlarmClockCard()
         }
 
         // Banner

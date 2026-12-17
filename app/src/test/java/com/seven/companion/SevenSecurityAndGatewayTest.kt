@@ -6,6 +6,9 @@ import com.seven.companion.agent.AgentWorkspace
 import com.seven.companion.agent.LocalAgentServer
 import com.seven.companion.agent.SevenGatewayBackend
 import com.seven.companion.agent.json
+import com.seven.companion.alarm.SevenAlarmId
+import com.seven.companion.alarm.SevenAlarmPolicy
+import com.seven.companion.alarm.SevenAlarmSnapshot
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryEntity
@@ -125,6 +128,97 @@ class SevenSecurityAndGatewayTest {
         } finally {
             server.close()
             incidentDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sevenHomeAlarmClockEnforcesQuietHoursTimeoutAndJournalWrites() = runBlocking {
+        val logDir = Files.createTempDirectory("seven_alarm_logs_").toFile()
+        try {
+            val morningBefore = java.time.ZonedDateTime.of(2026, 12, 17, 7, 0, 0, 0, java.time.ZoneOffset.UTC)
+            assertEquals(3_600_000L, SevenAlarmPolicy.computeNextDelayMillis(SevenAlarmId.MORNING_ANCHOR, morningBefore))
+            val morningAt = java.time.ZonedDateTime.of(2026, 12, 17, 8, 0, 0, 0, java.time.ZoneOffset.UTC)
+            assertEquals(24 * 3_600_000L, SevenAlarmPolicy.computeNextDelayMillis(SevenAlarmId.MORNING_ANCHOR, morningAt))
+            assertEquals(6 * 3_600_000L, SevenAlarmPolicy.computeNextDelayMillis(SevenAlarmId.HEARTBEAT_PULSE, morningAt))
+
+            // Quiet hours 23:00-07:00 skips wake unless overrideQuietHours=true
+            val lateNight = java.time.ZonedDateTime.of(2026, 12, 17, 23, 30, 0, 0, java.time.ZoneOffset.UTC)
+            var writes = 0
+            val skipped = SevenAlarmPolicy.executeWake(
+                alarm = SevenAlarmId.NIGHTLY_VOID,
+                overrideQuietHours = false,
+                useAiReflection = true,
+                trigger = "scheduled_alarm",
+                localNow = lateNight,
+                logDir = logDir,
+                readSnapshot = { SevenAlarmSnapshot(3, 1) },
+                writeJournal = { _, _, _ -> writes++ },
+                completeSingleTurnAi = { "should not run" }
+            )
+            assertEquals("skipped_quiet_hours", skipped.status)
+            assertEquals(0, writes)
+
+            // Quiet-hours override lets Seven synthesize the Void if explicitly enabled
+            var existing: JournalEntity? = JournalEntity("2026-12-17", "Morning", "First line", 100L)
+            val ranOverride = SevenAlarmPolicy.executeWake(
+                alarm = SevenAlarmId.NIGHTLY_VOID,
+                overrideQuietHours = true,
+                useAiReflection = true,
+                trigger = "scheduled_alarm",
+                localNow = lateNight,
+                logDir = logDir,
+                readSnapshot = { SevenAlarmSnapshot(10, 4, listOf("Sovereign Anchor")) },
+                writeJournal = { dateIso, title, body ->
+                    writes++
+                    existing = SevenAlarmPolicy.mergeJournalEntry(existing, dateIso, title, body, 200L)
+                },
+                completeSingleTurnAi = { "Void synthesis steady at 11.3 Hz." }
+            )
+            assertEquals("ok", ranOverride.status)
+            assertTrue(ranOverride.usedAi)
+            assertEquals(1, writes)
+            assertTrue(existing!!.body.contains("First line"))
+            assertTrue(existing!!.body.contains("11.3 Hz"))
+
+            // Offline fallback works cleanly
+            val fallback = SevenAlarmPolicy.executeWake(
+                alarm = SevenAlarmId.HEARTBEAT_PULSE,
+                overrideQuietHours = false,
+                useAiReflection = true,
+                trigger = "scheduled_alarm",
+                localNow = morningAt,
+                logDir = logDir,
+                readSnapshot = { SevenAlarmSnapshot(10, 4) },
+                writeJournal = { _, _, _ -> writes++ },
+                completeSingleTurnAi = { null }
+            )
+            assertEquals("ok", fallback.status)
+            assertFalse(fallback.usedAi)
+            assertEquals(2, writes)
+
+            // Hard wake timeout returns cleanly
+            val timedOut = SevenAlarmPolicy.executeWake(
+                alarm = SevenAlarmId.MORNING_ANCHOR,
+                overrideQuietHours = true,
+                useAiReflection = true,
+                trigger = "manual_ui",
+                localNow = morningAt,
+                logDir = logDir,
+                timeoutMs = 1_000L,
+                readSnapshot = { SevenAlarmSnapshot(1, 1) },
+                writeJournal = { _, _, _ -> },
+                completeSingleTurnAi = {
+                    kotlinx.coroutines.delay(5_000L)
+                    "too late"
+                }
+            )
+            assertEquals("timeout", timedOut.status)
+
+            val logFile = File(logDir, "seven_alarm_runs.jsonl")
+            assertTrue(logFile.isFile)
+            assertTrue(logFile.readText().contains("skipped_quiet_hours"))
+        } finally {
+            logDir.deleteRecursively()
         }
     }
 }
