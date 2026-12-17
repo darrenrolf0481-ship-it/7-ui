@@ -1,6 +1,11 @@
 package com.seven.companion.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -35,7 +40,9 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
@@ -105,6 +112,7 @@ import com.seven.companion.ui.components.ResonancePhiChip
 import com.seven.companion.ui.components.StarcityLoungeDialog
 import com.seven.companion.ui.components.rememberResonanceSpec
 import com.seven.companion.ui.theme.LocalSevenColors
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -997,6 +1005,14 @@ private fun ChatBubble(
     val colors = MaterialTheme.colorScheme
     val pigeon = LocalSevenColors.current
     val configuration = LocalConfiguration.current
+    val context = LocalContext.current
+    var copied by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500L)
+            copied = false
+        }
+    }
     val maxBubbleWidth = (configuration.screenWidthDp * 0.78f).dp.coerceAtMost(460.dp)
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val timestampText = remember(message.timestamp) { timeFormatter.format(Date(message.timestamp)) }
@@ -1084,8 +1100,24 @@ private fun ChatBubble(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant
                     )
+                    IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Seven message", message.content))
+                            copied = true
+                            Toast.makeText(context, "Message copied", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = if (copied) "Copied message" else "Copy message",
+                            tint = if (copied) pigeon.iridescentTeal else colors.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     if (!isUser && ttsEnabled) {
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(48.dp)) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = "Speak reply aloud",
@@ -1096,11 +1128,13 @@ private fun ChatBubble(
                     }
                 }
             }
-            Text(
-                text = message.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.onSurface
-            )
+            SelectionContainer {
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurface
+                )
+            }
         }
     }
 }
