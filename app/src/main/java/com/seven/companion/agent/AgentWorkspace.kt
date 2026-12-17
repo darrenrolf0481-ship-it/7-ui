@@ -7,7 +7,7 @@ import com.seven.companion.ui.SevenViewModel
 
 internal interface SevenGatewayBackend {
     fun isSending(): Boolean
-    fun messages(): List<ChatMessageEntity>
+    suspend fun messages(limit: Int = 50): List<ChatMessageEntity>
     fun memories(): List<MemoryEntity>
     fun journals(): List<JournalEntity>
     fun cancelActiveChat()
@@ -16,7 +16,7 @@ internal interface SevenGatewayBackend {
 
 internal class ViewModelSevenGatewayBackend(private val vm: SevenViewModel) : SevenGatewayBackend {
     override fun isSending(): Boolean = vm.isSending.value
-    override fun messages(): List<ChatMessageEntity> = vm.chatMessages.value
+    override suspend fun messages(limit: Int): List<ChatMessageEntity> = vm.gatewayMessagesSnapshot(limit)
     override fun memories(): List<MemoryEntity> = vm.memories.value
     override fun journals(): List<JournalEntity> = vm.journals.value
     override fun cancelActiveChat() = vm.cancelActiveChatTurn()
@@ -44,7 +44,7 @@ internal class AgentWorkspace(
                 "tokenScope" to callerScope.wireName,
                 "ttlRemainingSec" to (ttlRemainingProvider?.invoke() ?: 0L),
                 "isSending" to backend.isSending(),
-                "messageCount" to backend.messages().size,
+                "messageCount" to backend.messages(60).size,
                 "memoryCount" to backend.memories().size,
                 "journalCount" to backend.journals().size,
                 "lastIncidentLog" to (lastIncidentLogProvider?.invoke() ?: ""),
@@ -67,7 +67,7 @@ internal class AgentWorkspace(
         ) { _ ->
             val limit = optInt("limit", 20)
             json(
-                "messages" to backend.messages().takeLast(limit).map { m ->
+                "messages" to backend.messages(limit).takeLast(limit).map { m ->
                     json("id" to m.id, "role" to m.role, "content" to m.content, "timestamp" to m.timestamp)
                 }
             )

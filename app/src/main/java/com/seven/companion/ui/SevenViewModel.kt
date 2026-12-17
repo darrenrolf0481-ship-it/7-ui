@@ -473,11 +473,14 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     }
 
     /** Submits a single-flight chat turn from the local agent gateway (never attaches sensors/camera). */
+    suspend fun gatewayMessagesSnapshot(limit: Int = 50): List<ChatMessageEntity> =
+        app.repository.getChatSnapshot().takeLast(limit.coerceIn(1, 100))
+
     suspend fun sendGatewayChat(rawPrompt: String): Result<String> {
         val text = rawPrompt.trim()
         if (text.isEmpty()) return Result.failure(IllegalArgumentException("Prompt cannot be empty."))
         if (_isSending.value) return Result.failure(IllegalStateException("Seven is already replying."))
-        val previousId = chatMessages.value.lastOrNull { it.role == "assistant" }?.id
+        val previousId = app.repository.getChatSnapshot().lastOrNull { it.role == "assistant" }?.id
         val started = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
             sendUserMessage(text)
         }
@@ -485,7 +488,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             return Result.failure(IllegalStateException(_chatStatusMessage.value ?: "Chat request rejected."))
         }
         activeChatJob?.join()
-        val latest = chatMessages.value.lastOrNull { it.role == "assistant" }
+        val latest = app.repository.getChatSnapshot().lastOrNull { it.role == "assistant" }
         return if (latest != null && latest.id != previousId) {
             Result.success(latest.content)
         } else {
