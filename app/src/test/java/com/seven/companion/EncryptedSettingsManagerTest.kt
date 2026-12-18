@@ -35,10 +35,6 @@ class EncryptedSettingsManagerTest {
         assertFalse(snap.sensorDeviceStatusEnabled)
         assertFalse(snap.sensorCoarseLocationEnabled)
         assertFalse(snap.sensorSpeechTtsEnabled)
-        assertFalse(snap.piperTtsEnabled)
-        assertEquals("http://127.0.0.1:5000", snap.piperTtsEndpoint)
-        assertEquals("", snap.piperTtsVoice)
-        assertTrue(snap.piperTtsFallbackToDevice)
         assertFalse(snap.sensorCameraSnapshotEnabled)
         assertFalse(snap.sensorHapticsEnabled)
         assertFalse(snap.supermemoryEnabled)
@@ -49,6 +45,11 @@ class EncryptedSettingsManagerTest {
         assertFalse(snap.mcpEnabled)
         assertFalse(snap.discordEnabled)
         assertFalse(snap.hasLlmApiKey)
+        assertFalse(snap.elevenLabsEnabled)
+        assertEquals("", snap.elevenLabsVoiceId)
+        assertEquals("eleven_multilingual_v2", snap.elevenLabsModelId)
+        assertTrue(snap.elevenLabsFallbackToDevice)
+        assertFalse(snap.hasElevenLabsApiKey)
     }
 
     @Test
@@ -69,6 +70,7 @@ class EncryptedSettingsManagerTest {
                 allowedChannelId = "987654321098765432"
             ).isValid
         )
+        manager.saveElevenLabsApiKey("sk_elevenlabs_secret_0006")
 
         assertTrue(manager.state.value.hasLlmApiKey)
         assertTrue(manager.state.value.hasSupermemoryKey)
@@ -76,6 +78,7 @@ class EncryptedSettingsManagerTest {
         assertTrue(manager.state.value.hasGithubPat)
         assertTrue(manager.state.value.hasMcpToken)
         assertTrue(manager.state.value.hasDiscordBotToken)
+        assertTrue(manager.state.value.hasElevenLabsApiKey)
 
         manager.clearSecrets()
 
@@ -87,12 +90,14 @@ class EncryptedSettingsManagerTest {
         assertFalse(cleared.hasGithubPat)
         assertFalse(cleared.hasMcpToken)
         assertFalse(cleared.hasDiscordBotToken)
+        assertFalse(cleared.hasElevenLabsApiKey)
         assertEquals("", manager.getLlmApiKey())
         assertEquals("", manager.getSupermemoryApiKey())
         assertEquals("", manager.getPerplexityApiKey())
         assertEquals("", manager.getGithubPat())
         assertEquals("", manager.getMcpAuthToken())
         assertEquals("", manager.getDiscordBotToken())
+        assertEquals("", manager.getElevenLabsApiKey())
     }
 
     @Test
@@ -114,37 +119,62 @@ class EncryptedSettingsManagerTest {
     }
 
     @Test
-    fun piperTtsConfigValidatesEndpointAndPersists() {
+    fun elevenLabsApiKeySavesMasksAndClears() {
         val store = InMemorySecureStore()
         val manager = EncryptedSettingsManager(store)
 
-        // Rejects non-loopback cleartext HTTP
-        assertFalse(
-            manager.savePiperTtsConfig(
-                enabled = true,
-                endpoint = "http://192.168.1.50:5000",
-                voice = "en_US-lessac-medium",
-                lengthScale = 0.95f,
-                fallbackToDevice = false
-            ).isValid
-        )
-        assertFalse(manager.state.value.piperTtsEnabled)
+        manager.saveElevenLabsApiKey("   ")
+        assertFalse(manager.state.value.hasElevenLabsApiKey)
+        assertEquals("", manager.getElevenLabsApiKey())
 
-        // Accepts loopback 127.0.0.1 and persists across reload
-        assertTrue(
-            manager.savePiperTtsConfig(
+        manager.saveElevenLabsApiKey("  sk_elevenlabs_voice_987654  ")
+        val saved = EncryptedSettingsManager(store)
+        assertTrue(saved.state.value.hasElevenLabsApiKey)
+        assertEquals("sk_••••••••654", saved.state.value.maskedElevenLabsApiKey)
+        assertEquals("sk_elevenlabs_voice_987654", saved.getElevenLabsApiKey())
+
+        saved.clearElevenLabsApiKey()
+        assertFalse(saved.state.value.hasElevenLabsApiKey)
+        assertFalse(saved.state.value.elevenLabsEnabled)
+        assertEquals("", saved.state.value.maskedElevenLabsApiKey)
+        assertEquals("", saved.getElevenLabsApiKey())
+    }
+
+    @Test
+    fun elevenLabsConfigValidatesVoiceIdAndPersists() {
+        val store = InMemorySecureStore()
+        val manager = EncryptedSettingsManager(store)
+
+        assertFalse(
+            manager.saveElevenLabsConfig(
                 enabled = true,
-                endpoint = "http://127.0.0.1:5000/",
-                voice = "en_US-lessac-medium",
-                lengthScale = 0.95f,
+                voiceId = "../bad/id",
+                modelId = "eleven_flash_v2_5",
+                apiKey = "sk_el_1234567890",
                 fallbackToDevice = false
             ).isValid
         )
-        val reloaded = EncryptedSettingsManager(store).state.value
-        assertTrue(reloaded.piperTtsEnabled)
-        assertEquals("http://127.0.0.1:5000", reloaded.piperTtsEndpoint)
-        assertEquals("en_US-lessac-medium", reloaded.piperTtsVoice)
-        assertEquals(0.95f, reloaded.piperTtsLengthScale, 0.01f)
-        assertFalse(reloaded.piperTtsFallbackToDevice)
+        assertFalse(manager.state.value.elevenLabsEnabled)
+
+        assertTrue(
+            manager.saveElevenLabsConfig(
+                enabled = true,
+                voiceId = "21m00Tcm4TlvDq8ikWAM",
+                modelId = "eleven_flash_v2_5",
+                apiKey = "sk_el_1234567890",
+                fallbackToDevice = false
+            ).isValid
+        )
+
+        val reloaded = EncryptedSettingsManager(store)
+        assertTrue(reloaded.state.value.elevenLabsEnabled)
+        assertEquals("21m00Tcm4TlvDq8ikWAM", reloaded.state.value.elevenLabsVoiceId)
+        assertEquals("eleven_flash_v2_5", reloaded.state.value.elevenLabsModelId)
+        assertFalse(reloaded.state.value.elevenLabsFallbackToDevice)
+        assertTrue(reloaded.state.value.hasElevenLabsApiKey)
+
+        reloaded.clearElevenLabsApiKey()
+        assertFalse(reloaded.state.value.elevenLabsEnabled)
+        assertFalse(reloaded.state.value.hasElevenLabsApiKey)
     }
 }
