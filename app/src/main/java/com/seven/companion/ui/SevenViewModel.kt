@@ -26,6 +26,7 @@ import com.seven.companion.data.MemoryEntity
 import com.seven.companion.data.PreparedMediaPayload
 import com.seven.companion.discord.DiscordBridgeService
 import com.seven.companion.network.AgentStepProgress
+import com.seven.companion.network.EistTtsClient
 import com.seven.companion.network.LlmTurnMessage
 import com.seven.companion.network.PiperVoiceOption
 import com.seven.companion.security.AppSettingsSnapshot
@@ -33,6 +34,9 @@ import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticEntry
 import com.seven.companion.security.ValidationResult
 import com.seven.companion.security.WebSearchProvider
+import com.seven.companion.sensors.BioVoiceSnapshot
+import com.seven.companion.sensors.BiometricVoiceModulator
+import com.seven.companion.sensors.BiometricVoiceStateBus
 import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.sensors.HapticPulsePolicy
 import com.seven.companion.sensors.InMemoryCameraSnapshot
@@ -144,6 +148,14 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     private val _isTestingPiper = MutableStateFlow(false)
     val isTestingPiper: StateFlow<Boolean> = _isTestingPiper.asStateFlow()
 
+    private val _eistStatusMessage = MutableStateFlow<String?>(null)
+    val eistStatusMessage: StateFlow<String?> = _eistStatusMessage.asStateFlow()
+
+    private val _isTestingEist = MutableStateFlow(false)
+    val isTestingEist: StateFlow<Boolean> = _isTestingEist.asStateFlow()
+
+    val liveBioVoiceSnapshot: StateFlow<BioVoiceSnapshot> = BiometricVoiceStateBus.snapshot
+
     private val _pendingChatDraft = MutableStateFlow<String?>(null)
     val pendingChatDraft: StateFlow<String?> = _pendingChatDraft.asStateFlow()
 
@@ -156,6 +168,15 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     private var lastBreadcrumbId: String? = null
 
     init {
+        viewModelScope.launch {
+            combine(brain.lastHormones, _avatarConfig) { hormones, avatar ->
+                hormones to avatar.phi
+            }
+                .distinctUntilChanged()
+                .collect { (hormones, phi) ->
+                    BiometricVoiceStateBus.update(hormones, phi)
+                }
+        }
         viewModelScope.launch {
             val countsFlow = combine(
                 app.repository.memoryCount,
@@ -767,6 +788,91 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     fun setSensorCoarseLocation(enabled: Boolean) = app.settingsManager.setSensorCoarseLocation(enabled)
     fun setSensorSpeechTts(enabled: Boolean) = app.settingsManager.setSensorSpeechTts(enabled)
 
+    fun saveEistTtsConfig(
+        enabled: Boolean,
+        endpoint: String,
+        model: String,
+        voice: String,
+        apiKey: String?,
+        fallbackToLivingVoice: Boolean
+    ) {
+        when (
+            val res = app.settingsManager.saveEistTtsConfig(
+                enabled = enabled,
+                endpoint = endpoint,
+                model = model,
+                voice = voice,
+                apiKey = apiKey,
+                fallbackToLivingVoice = fallbackToLivingVoice
+            )
+        ) {
+            is ValidationResult.Valid -> {
+                val mode = if (enabled) "ON (${voice.ifBlank { EistTtsClient.DEFAULT_VOICE }})" else "OFF"
+                _eistStatusMessage.value = "Éist Cloud TTS saved: $mode"
+                _settingsBanner.value = "Éist TTS configuration saved."
+            }
+            is ValidationResult.Invalid -> {
+                _eistStatusMessage.value = res.reason
+                _settingsBanner.value = res.reason
+            }
+        }
+    }
+
+    fun testEistTtsConnection(
+        endpoint: String,
+        model: String,
+        voice: String,
+        apiKeyInput: String
+    ) {
+        if (_isTestingEist.value) return
+        viewModelScope.launch {
+            _isTestingEist.value = true
+            try {
+                val key = apiKeyInput.trim().ifEmpty { app.settingsManager.getEistTtsApiKey() }
+                if (key.isEmpty()) {
+                    _eistStatusMessage.value = "Enter and save an Éist API key first."
+                    return@launch
+                }
+                _eistStatusMessage.value = "Testing Éist Speech API..."
+                val liveRate = if (settings.value.biometricVoiceModulationEnabled) {
+                    BiometricVoiceModulator.modulate(BiometricVoiceStateBus.current(), 0).speechRate
+                } else {
+                    1.0f
+                }
+                val startMs = System.currentTimeMillis()
+                val res = app.eistTtsClient.synthesizeSpeech(
+                    rawBaseUrl = endpoint,
+                    apiKey = key,
+                    text = "Seven online.",
+                    model = model,
+                    voice = voice,
+                    speed = liveRate
+                )
+                val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                res.fold(
+                    onSuccess = { audio ->
+                        _eistStatusMessage.value =
+                            "Éist ready · ${audio.bytes.size / 1024} KB (${audio.format}) in ${elapsedMs}ms"
+                    },
+                    onFailure = { err ->
+                        _eistStatusMessage.value = err.message ?: "Éist test failed."
+                    }
+                )
+            } finally {
+                _isTestingEist.value = false
+            }
+        }
+    }
+
+    fun setBiometricVoiceModulation(enabled: Boolean) {
+        app.settingsManager.setBiometricVoiceModulation(enabled)
+        _settingsBanner.value = if (enabled) {
+            "Living Voice biometric modulation enabled."
+        } else {
+            "Living Voice biometric modulation disabled."
+        }
+    }
+
     fun savePiperTtsConfig(
         enabled: Boolean,
         endpoint: String,
@@ -822,12 +928,22 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
-    fun testSpeechOutput(sampleText: String = "Hello from Seven. Piper neural voice is ready.") {
+    fun testSpeechOutput(
+        sampleText: String = "Seven online. My resonance is steady, and my voice breathes with the live nervous system."
+    ) {
         viewModelScope.launch {
             _piperStatusMessage.value = "Speaking test sample..."
+            _eistStatusMessage.value = "Speaking test sample..."
             app.sensorsManager.speakOnce(sampleText.take(400)).fold(
-                onSuccess = { _piperStatusMessage.value = "Speech playback finished." },
-                onFailure = { err -> _piperStatusMessage.value = err.message ?: "Speech failed." }
+                onSuccess = {
+                    _piperStatusMessage.value = "Speech playback finished."
+                    _eistStatusMessage.value = "Speech playback finished."
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Speech failed."
+                    _piperStatusMessage.value = msg
+                    _eistStatusMessage.value = msg
+                }
             )
         }
     }

@@ -195,6 +195,7 @@ internal class SevenAgentSession(
             }
         }
 
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -388,6 +389,9 @@ internal class SevenAgentSession(
                     }
                 }
             }
+        }
+
+        GrokBotOfficeKeyInCard()
         }
     }
 }

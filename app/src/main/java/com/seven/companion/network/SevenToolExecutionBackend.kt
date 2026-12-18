@@ -230,4 +230,13 @@ class SevenToolExecutionBackend(
             onSuccess = { it },
             onFailure = { "ERROR: ${it.message ?: "MCP tools/call failed."}" }
         )
+
+    override fun isGrokBotOfficeConnected(): Boolean =
+        com.seven.companion.agent.SevenOfficeSession.instance.isConnected
+
+    override suspend fun callGrokBotOffice(action: String, args: Map<String, Any?>): String =
+        com.seven.companion.agent.SevenOfficeSession.instance.executeToolAction(action, args).fold(
+            onSuccess = { it },
+            onFailure = { "ERROR: ${it.message ?: "GrokBot Office call failed."}" }
+        )
 }

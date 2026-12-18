@@ -7,6 +7,7 @@ import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.SafBackupManager
 import com.seven.companion.data.SevenDatabase
 import com.seven.companion.data.SevenRepository
+import com.seven.companion.network.EistTtsClient
 import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.HttpClientFactory
 import com.seven.companion.network.OpenAiCompatibleLlmClient
@@ -34,6 +35,8 @@ class SevenApplication : Application() {
     lateinit var httpClient: OkHttpClient
         private set
     lateinit var wsHttpClient: OkHttpClient
+        private set
+    lateinit var eistTtsClient: EistTtsClient
         private set
     lateinit var piperTtsClient: PiperTtsClient
         private set
@@ -64,8 +67,15 @@ class SevenApplication : Application() {
         repository = SevenRepository(database)
         httpClient = HttpClientFactory.createStandardClient()
         wsHttpClient = HttpClientFactory.createWebSocketClient()
+        eistTtsClient = EistTtsClient(httpClient)
         piperTtsClient = PiperTtsClient(httpClient)
-        sensorsManager = PhoneSensorsManager(this, settingsManager, diagnosticLog, piperTtsClient)
+        sensorsManager = PhoneSensorsManager(
+            context = this,
+            settings = settingsManager,
+            diagnosticLog = diagnosticLog,
+            piperTtsClient = piperTtsClient,
+            eistTtsClient = eistTtsClient
+        )
         hapticFeedbackManager = HapticFeedbackManager(this, settingsManager, diagnosticLog)
         externalToolClients = ExternalToolClients(httpClient, settingsManager, diagnosticLog)
         llmClient = OpenAiCompatibleLlmClient(httpClient, diagnosticLog)

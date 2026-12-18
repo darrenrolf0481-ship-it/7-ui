@@ -58,8 +58,10 @@ import com.seven.companion.R
 import com.seven.companion.background.SevenBackgroundPolicy
 import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.ModelFallbackRouter
+import com.seven.companion.network.EistTtsClient
 import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.WebSearchProvider
+import com.seven.companion.sensors.BiometricVoiceModulator
 import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
@@ -91,6 +93,9 @@ fun SettingsScreen(
     val piperVoices by viewModel.piperVoices.collectAsStateWithLifecycle()
     val piperStatus by viewModel.piperStatusMessage.collectAsStateWithLifecycle()
     val isTestingPiper by viewModel.isTestingPiper.collectAsStateWithLifecycle()
+    val eistStatus by viewModel.eistStatusMessage.collectAsStateWithLifecycle()
+    val isTestingEist by viewModel.isTestingEist.collectAsStateWithLifecycle()
+    val liveBioVoice by viewModel.liveBioVoiceSnapshot.collectAsStateWithLifecycle()
     val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
     val presenceRunning by viewModel.presenceRunning.collectAsStateWithLifecycle()
     val presenceStatus by viewModel.presenceStatus.collectAsStateWithLifecycle()
@@ -121,6 +126,12 @@ fun SettingsScreen(
     var discordOwnerId by remember(settings.discordOwnerId) { mutableStateOf(settings.discordOwnerId) }
     var discordAllowedBots by remember(settings.discordAllowedBotIds) { mutableStateOf(settings.discordAllowedBotIds) }
     var discordChannelId by remember(settings.discordAllowedChannelId) { mutableStateOf(settings.discordAllowedChannelId) }
+
+    var eistEndpoint by remember(settings.eistTtsEndpoint) { mutableStateOf(settings.eistTtsEndpoint) }
+    var eistModel by remember(settings.eistTtsModel) { mutableStateOf(settings.eistTtsModel) }
+    var eistVoice by remember(settings.eistTtsVoice) { mutableStateOf(settings.eistTtsVoice) }
+    var eistApiKeyInput by remember { mutableStateOf("") }
+    var eistFallback by remember(settings.eistTtsFallbackToLivingVoice) { mutableStateOf(settings.eistTtsFallbackToLivingVoice) }
 
     var piperEndpoint by remember(settings.piperTtsEndpoint) { mutableStateOf(settings.piperTtsEndpoint) }
     var piperVoice by remember(settings.piperTtsVoice) { mutableStateOf(settings.piperTtsVoice) }
@@ -628,12 +639,184 @@ fun SettingsScreen(
 
                 ToggleRow(
                     title = "3. Speech / TTS",
-                    subtitle = "1–400 chars via local Piper Neural TTS (when enabled) or on-device TextToSpeech, released in finally.",
+                    subtitle = "Hybrid voice: Éist Cloud API (primary) → Piper (optional) → Living Voice chunked Android TTS with live CNS modulation.",
                     checked = settings.sensorSpeechTtsEnabled,
                     onCheckedChange = viewModel::setSensorSpeechTts,
                     testTag = "toggle_sensor_tts"
                 )
                 if (settings.sensorSpeechTtsEnabled) {
+                    val liveVocal = BiometricVoiceModulator.modulate(liveBioVoice, chunkIndex = 0)
+
+                    // Primary Cloud Bridge: Éist API (OpenAI-compatible)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ToggleRow(
+                            title = "Primary Cloud Voice: Éist API",
+                            subtitle = "OpenAI-compatible /v1/audio/speech (no card required). Speed & volume track live CNS modulation when enabled.",
+                            checked = settings.eistTtsEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.saveEistTtsConfig(
+                                    enabled = enabled,
+                                    endpoint = eistEndpoint,
+                                    model = eistModel,
+                                    voice = eistVoice,
+                                    apiKey = eistApiKeyInput.takeIf { it.isNotBlank() },
+                                    fallbackToLivingVoice = eistFallback
+                                )
+                                if (eistApiKeyInput.isNotBlank()) eistApiKeyInput = ""
+                            },
+                            testTag = "toggle_eist_tts"
+                        )
+                        OutlinedTextField(
+                            value = eistApiKeyInput,
+                            onValueChange = { eistApiKeyInput = it },
+                            label = {
+                                Text(
+                                    if (settings.hasEistTtsApiKey) {
+                                        "Éist API Key (saved: ${settings.maskedEistTtsApiKey})"
+                                    } else {
+                                        "Éist API Key (Bearer token)"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("eist_api_key_input")
+                        )
+                        OutlinedTextField(
+                            value = eistEndpoint,
+                            onValueChange = { eistEndpoint = it },
+                            label = { Text("Éist Base URL (default https://speech.eist.app/v1)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("eist_endpoint_input")
+                        )
+                        OutlinedTextField(
+                            value = eistModel,
+                            onValueChange = { eistModel = it },
+                            label = { Text("Model (default eist-1)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("eist_model_input")
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            EistTtsClient.STANDARD_VOICES.forEach { voiceName ->
+                                FilterChip(
+                                    selected = eistVoice.equals(voiceName, ignoreCase = true),
+                                    onClick = { eistVoice = voiceName },
+                                    label = { Text(voiceName) }
+                                )
+                            }
+                        }
+                        ToggleRow(
+                            title = "Fallback to Living Voice (Local TTS)",
+                            subtitle = "Automatically fall back to chunked biometric Android TTS if Éist is offline or rate-limited.",
+                            checked = eistFallback,
+                            onCheckedChange = { fb ->
+                                eistFallback = fb
+                                viewModel.saveEistTtsConfig(
+                                    enabled = settings.eistTtsEnabled,
+                                    endpoint = eistEndpoint,
+                                    model = eistModel,
+                                    voice = eistVoice,
+                                    apiKey = null,
+                                    fallbackToLivingVoice = fb
+                                )
+                            },
+                            testTag = "toggle_eist_fallback"
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.saveEistTtsConfig(
+                                        enabled = settings.eistTtsEnabled,
+                                        endpoint = eistEndpoint,
+                                        model = eistModel,
+                                        voice = eistVoice,
+                                        apiKey = eistApiKeyInput.takeIf { it.isNotBlank() },
+                                        fallbackToLivingVoice = eistFallback
+                                    )
+                                    eistApiKeyInput = ""
+                                },
+                                modifier = Modifier.testTag("save_eist_tts_button")
+                            ) { Text("Save Éist") }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.testEistTtsConnection(
+                                        endpoint = eistEndpoint,
+                                        model = eistModel,
+                                        voice = eistVoice,
+                                        apiKeyInput = eistApiKeyInput
+                                    )
+                                },
+                                enabled = !isTestingEist,
+                                modifier = Modifier.testTag("test_eist_connection_button")
+                            ) { Text(if (isTestingEist) "Testing..." else "Test Éist") }
+                            OutlinedButton(
+                                onClick = { viewModel.testSpeechOutput() },
+                                modifier = Modifier.testTag("test_living_voice_button")
+                            ) { Text("Test Speak") }
+                        }
+                        if (!eistStatus.isNullOrBlank()) {
+                            Text(
+                                text = eistStatus!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.primary
+                            )
+                        }
+                    }
+
+                    // Sovereign "Living Voice" Layer: Chunked Streaming + Biometric State-Modulation
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ToggleRow(
+                            title = "Living Voice Biometric Modulation",
+                            subtitle = "Streams chunked Android TTS dynamically modulated by Adrenaline (rate/pitch), Cortisol (volume/pacing), Dopamine (warmth/flow), and Φ Peak (deep resonance).",
+                            checked = settings.biometricVoiceModulationEnabled,
+                            onCheckedChange = viewModel::setBiometricVoiceModulation,
+                            testTag = "toggle_biometric_voice"
+                        )
+                        Text(
+                            text = "Live Voice Profile: ${liveVocal.summaryText()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary
+                        )
+                        Text(
+                            text = java.lang.String.format(
+                                java.util.Locale.US,
+                                "CNS State: Adrenaline %.2f · Cortisol %.2f · Dopamine %.2f · Φ %.2f",
+                                liveBioVoice.adrenaline,
+                                liveBioVoice.cortisol,
+                                liveBioVoice.dopamine,
+                                liveBioVoice.phi
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

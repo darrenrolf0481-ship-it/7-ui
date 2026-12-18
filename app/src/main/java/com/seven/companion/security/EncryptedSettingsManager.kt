@@ -137,6 +137,15 @@ data class AppSettingsSnapshot(
     val sensorCameraSnapshotEnabled: Boolean = false,
     val sensorHapticsEnabled: Boolean = false,
 
+    val eistTtsEnabled: Boolean = false,
+    val eistTtsEndpoint: String = DEFAULT_EIST_TTS_ENDPOINT,
+    val eistTtsModel: String = DEFAULT_EIST_TTS_MODEL,
+    val eistTtsVoice: String = DEFAULT_EIST_TTS_VOICE,
+    val hasEistTtsApiKey: Boolean = false,
+    val maskedEistTtsApiKey: String = "",
+    val eistTtsFallbackToLivingVoice: Boolean = true,
+    val biometricVoiceModulationEnabled: Boolean = true,
+
     val piperTtsEnabled: Boolean = false,
     val piperTtsEndpoint: String = DEFAULT_PIPER_TTS_ENDPOINT,
     val piperTtsVoice: String = "",
@@ -195,6 +204,9 @@ data class AppSettingsSnapshot(
         const val PERPLEXITY_SEARCH_ENDPOINT = "https://api.perplexity.ai/search"
         const val PERPLEXITY_AGENT_ENDPOINT = "https://api.perplexity.ai/v1/responses"
         val DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.FREE_WEB
+        const val DEFAULT_EIST_TTS_ENDPOINT = "https://speech.eist.app/v1"
+        const val DEFAULT_EIST_TTS_MODEL = "eist-1"
+        const val DEFAULT_EIST_TTS_VOICE = "nova"
         const val DEFAULT_PIPER_TTS_ENDPOINT = "http://127.0.0.1:5000"
         const val DEFAULT_PIPER_LENGTH_SCALE = 1.0f
         const val DEFAULT_AGENTIC_MAX_ROUNDS = 12
@@ -214,6 +226,7 @@ class EncryptedSettingsManager(
 
     private fun loadSnapshot(): AppSettingsSnapshot {
         val llmKey = store.getString(KEY_LLM_API_KEY, "")
+        val eistKey = store.getString(KEY_EIST_TTS_API_KEY, "")
         val supermemoryKey = store.getString(KEY_SUPERMEMORY_API_KEY, "")
         val pplxKey = store.getString(KEY_PERPLEXITY_API_KEY, "")
         val ghPat = store.getString(KEY_GITHUB_PAT, "")
@@ -238,6 +251,24 @@ class EncryptedSettingsManager(
             sensorSpeechTtsEnabled = store.getBoolean(KEY_SENSOR_SPEECH_TTS, false),
             sensorCameraSnapshotEnabled = store.getBoolean(KEY_SENSOR_CAMERA_SNAPSHOT, false),
             sensorHapticsEnabled = store.getBoolean(KEY_SENSOR_HAPTICS, false),
+
+            eistTtsEnabled = store.getBoolean(KEY_EIST_TTS_ENABLED, false),
+            eistTtsEndpoint = store.getString(
+                KEY_EIST_TTS_ENDPOINT,
+                AppSettingsSnapshot.DEFAULT_EIST_TTS_ENDPOINT
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_EIST_TTS_ENDPOINT },
+            eistTtsModel = store.getString(
+                KEY_EIST_TTS_MODEL,
+                AppSettingsSnapshot.DEFAULT_EIST_TTS_MODEL
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_EIST_TTS_MODEL },
+            eistTtsVoice = store.getString(
+                KEY_EIST_TTS_VOICE,
+                AppSettingsSnapshot.DEFAULT_EIST_TTS_VOICE
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_EIST_TTS_VOICE },
+            hasEistTtsApiKey = eistKey.isNotBlank(),
+            maskedEistTtsApiKey = DiagnosticRedactor.maskSecret(eistKey),
+            eistTtsFallbackToLivingVoice = store.getBoolean(KEY_EIST_TTS_FALLBACK_LIVING, true),
+            biometricVoiceModulationEnabled = store.getBoolean(KEY_BIOMETRIC_VOICE_MODULATION, true),
 
             piperTtsEnabled = store.getBoolean(KEY_PIPER_TTS_ENABLED, false),
             piperTtsEndpoint = store.getString(
@@ -385,6 +416,40 @@ class EncryptedSettingsManager(
 
     fun setSensorHaptics(enabled: Boolean) {
         store.putBoolean(KEY_SENSOR_HAPTICS, enabled)
+        refresh()
+    }
+
+    fun getEistTtsApiKey(): String = store.getString(KEY_EIST_TTS_API_KEY, "")
+
+    fun saveEistTtsConfig(
+        enabled: Boolean,
+        endpoint: String,
+        model: String,
+        voice: String,
+        apiKey: String?,
+        fallbackToLivingVoice: Boolean
+    ): ValidationResult {
+        val candidate = endpoint.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_EIST_TTS_ENDPOINT }
+        val validation = EndpointValidator.validateEndpointUrl(candidate)
+        if (validation is ValidationResult.Invalid) {
+            return validation
+        }
+        val normalized = (validation as ValidationResult.Valid).normalized.trimEnd('/')
+        store.putBoolean(KEY_EIST_TTS_ENABLED, enabled)
+        store.putString(KEY_EIST_TTS_ENDPOINT, normalized)
+        store.putString(KEY_EIST_TTS_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_EIST_TTS_MODEL })
+        store.putString(KEY_EIST_TTS_VOICE, voice.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_EIST_TTS_VOICE })
+        store.putBoolean(KEY_EIST_TTS_FALLBACK_LIVING, fallbackToLivingVoice)
+        if (!apiKey.isNullOrBlank()) {
+            store.putString(KEY_EIST_TTS_API_KEY, apiKey.trim())
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        }
+        refresh()
+        return ValidationResult.Valid(normalized)
+    }
+
+    fun setBiometricVoiceModulation(enabled: Boolean) {
+        store.putBoolean(KEY_BIOMETRIC_VOICE_MODULATION, enabled)
         refresh()
     }
 
@@ -597,6 +662,8 @@ class EncryptedSettingsManager(
 
     fun clearSecrets() {
         store.remove(KEY_LLM_API_KEY)
+        store.remove(KEY_EIST_TTS_API_KEY)
+        store.putBoolean(KEY_EIST_TTS_ENABLED, false)
         store.remove(KEY_SUPERMEMORY_API_KEY)
         store.remove(KEY_PERPLEXITY_API_KEY)
         store.remove(KEY_GITHUB_PAT)
@@ -624,6 +691,14 @@ class EncryptedSettingsManager(
         private const val KEY_SENSOR_SPEECH_TTS = "sensor_speech_tts"
         private const val KEY_SENSOR_CAMERA_SNAPSHOT = "sensor_camera_snapshot"
         private const val KEY_SENSOR_HAPTICS = "sensor_haptics_enabled"
+
+        private const val KEY_EIST_TTS_ENABLED = "tts_eist_enabled"
+        private const val KEY_EIST_TTS_ENDPOINT = "tts_eist_endpoint"
+        private const val KEY_EIST_TTS_MODEL = "tts_eist_model"
+        private const val KEY_EIST_TTS_VOICE = "tts_eist_voice"
+        private const val KEY_EIST_TTS_API_KEY = "secret_eist_tts_api_key"
+        private const val KEY_EIST_TTS_FALLBACK_LIVING = "tts_eist_fallback_living"
+        private const val KEY_BIOMETRIC_VOICE_MODULATION = "tts_biometric_modulation_enabled"
 
         private const val KEY_PIPER_TTS_ENABLED = "tts_piper_enabled"
         private const val KEY_PIPER_TTS_ENDPOINT = "tts_piper_endpoint"

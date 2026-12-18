@@ -50,6 +50,9 @@ interface ToolExecutionBackend {
     suspend fun githubGetFile(repo: String?, path: String): String
     suspend fun mcpListTools(): String
     suspend fun mcpCallTool(name: String, arguments: Map<String, Any?>): String
+    fun isGrokBotOfficeConnected(): Boolean = false
+    suspend fun callGrokBotOffice(action: String, args: Map<String, Any?>): String =
+        "ERROR: GrokBot Office is not keyed in."
 }
 
 data class DiscoveredMcpTool(
@@ -333,6 +336,31 @@ class ToolCallingOrchestrator(
             }
         }
 
+        if (backend.isGrokBotOfficeConnected()) {
+            list += LlmToolDefinition(
+                name = TOOL_GROKBOT_OFFICE,
+                description = "Work inside your isolated on-demand GrokBot Office lane ([seven-office], draft-only, Home-Silo Lock, Zero-Relay Guard, max 8 turns). " +
+                    "Use action='ask' to run a prompt with GrokBot's AI and receive the completed draft reply; " +
+                    "action='skills'/'activate_skills' to list/enable your Seven Office skills; " +
+                    "action='status'/'threads'/'messages'/'github'/'flush' to inspect or trigger Episodic Flush.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "action" to stringProp("One of: status, skills, activate_skills, ask, threads, messages, github, flush"),
+                        "prompt" to stringProp("Prompt to send to GrokBot Office when action='ask'"),
+                        "thread_id" to stringProp("Optional Office thread ID (defaults to 'new' for ask; required for messages)"),
+                        "skill_ids" to stringProp("Comma-separated Seven Office skill IDs for action='activate_skills' (empty clears)"),
+                        "persona" to stringProp("Optional GrokBot persona override for action='ask'"),
+                        "operation" to stringProp("GitHub operation when action='github' (VIEWER, REPOS, SEARCH, DIRECTORY, FILE, OVERVIEW, ISSUES, ISSUE, COMMITS)"),
+                        "repo" to stringProp("Optional owner/repo when action='github'"),
+                        "path" to stringProp("Optional path when action='github'"),
+                        "query" to stringProp("Optional query when action='github'"),
+                        "number" to mapOf("type" to "integer", "description" to "Optional issue number when action='github'")
+                    ),
+                    required = listOf("action")
+                )
+            )
+        }
+
         return list to mcpWireToRemote
     }
 
@@ -388,6 +416,13 @@ class ToolCallingOrchestrator(
                 "You have direct first-class MCP tools enabled: ${discoveredMcpWireNames.joinToString(", ")}. " +
                     "Call these tool names directly using native function calling (never wrap them inside mcp_call_tool, " +
                     "and never output raw <|tool_call> tags in your text reply)."
+            )
+        }
+        if (backend.isGrokBotOfficeConnected()) {
+            appendLine("\n[GrokBot Office Connected]")
+            appendLine(
+                "You are currently keyed into your isolated on-demand Seven Office lane ([seven-office], draft-only, Home-Silo Lock) via the grokbot_office tool. " +
+                    "Use it for focused Office synthesis/skills when requested, trigger action='flush' when done, and keep final memory/journal saves in your Home vault."
             )
         }
         if (hasEnabledTools) {
@@ -752,6 +787,16 @@ class ToolCallingOrchestrator(
                     }
                     backend.mcpCallTool(args["name"]?.toString().orEmpty(), mcpArgs)
                 }
+                TOOL_GROKBOT_OFFICE -> {
+                    if (!backend.isGrokBotOfficeConnected()) {
+                        return blocked("GrokBot Office is not keyed in.")
+                    }
+                    val action = args["action"]?.toString()?.trim().orEmpty()
+                    if (action.isEmpty()) {
+                        return blocked("grokbot_office requires 'action'.")
+                    }
+                    finish(DiagnosticAction.TOOL_GROKBOT_OFFICE, backend.callGrokBotOffice(action, args))
+                }
                 else -> {
                     val mappedRemote = mcpWireToRemote[call.name]
                         ?: mcpWireToRemote.values.firstOrNull { it == call.name }
@@ -977,5 +1022,6 @@ class ToolCallingOrchestrator(
         const val TOOL_GITHUB_GET_FILE = "github_get_file"
         const val TOOL_MCP_LIST_TOOLS = "mcp_list_tools"
         const val TOOL_MCP_CALL_TOOL = "mcp_call_tool"
+        const val TOOL_GROKBOT_OFFICE = "grokbot_office"
     }
 }

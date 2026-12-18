@@ -35,6 +35,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.seven.companion.network.EistTtsClient
 import com.seven.companion.network.PiperTtsClient
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticLog
@@ -43,6 +44,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -98,7 +100,9 @@ class PhoneSensorsManager(
     private val context: Context,
     private val settings: EncryptedSettingsManager,
     private val diagnosticLog: DiagnosticLog,
-    private val piperTtsClient: PiperTtsClient? = null
+    private val piperTtsClient: PiperTtsClient? = null,
+    private val eistTtsClient: EistTtsClient? = null,
+    private val bioStateProvider: () -> BioVoiceSnapshot = { BiometricVoiceStateBus.current() }
 ) {
 
     /**
@@ -287,9 +291,11 @@ class PhoneSensorsManager(
 
     /**
      * 3. Speech / TTS: 1..400 chars.
-     * Routes to the configured Piper Neural TTS server when enabled, with optional fallback
-     * to on-device Android TextToSpeech. Releases MediaPlayer / TextToSpeech and deletes
-     * temporary WAV audio strictly in finally.
+     * Hybrid routing priority:
+     * 1) Éist Cloud API (OpenAI-compatible natural voice) when enabled & keyed, with biometric speed/volume.
+     * 2) Piper Local Neural TTS server when enabled.
+     * 3) "Living Voice" on-device Android TextToSpeech with chunked streaming + live Biometric State-Modulation.
+     * Releases MediaPlayer / TextToSpeech and deletes temporary audio files strictly in finally.
      */
     suspend fun speakOnce(rawText: String): Result<Unit> {
         val snap = settings.state.value
@@ -304,6 +310,46 @@ class PhoneSensorsManager(
             return Result.failure(it)
         }
 
+        val liveVocalParams = if (snap.biometricVoiceModulationEnabled) {
+            BiometricVoiceModulator.modulate(bioStateProvider(), chunkIndex = 0)
+        } else {
+            VocalParameters.NEUTRAL
+        }
+
+        // Layer 1: Primary Cloud Bridge — Éist API
+        if (snap.eistTtsEnabled && snap.hasEistTtsApiKey && eistTtsClient != null) {
+            val eistResult = eistTtsClient.synthesizeSpeech(
+                rawBaseUrl = snap.eistTtsEndpoint,
+                apiKey = settings.getEistTtsApiKey(),
+                text = validated,
+                model = snap.eistTtsModel,
+                voice = snap.eistTtsVoice,
+                speed = liveVocalParams.speechRate,
+                responseFormat = EistTtsClient.DEFAULT_FORMAT
+            )
+            if (eistResult.isSuccess) {
+                val audio = eistResult.getOrThrow()
+                val playResult = playAudioBytesOnce(
+                    audioBytes = audio.bytes,
+                    extension = audio.format,
+                    volume = liveVocalParams.volume
+                )
+                if (playResult.isSuccess) {
+                    diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
+                    return Result.success(Unit)
+                }
+                if (!snap.eistTtsFallbackToLivingVoice) {
+                    diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
+                    return playResult
+                }
+            } else if (!snap.eistTtsFallbackToLivingVoice) {
+                diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
+                val errMsg = eistResult.exceptionOrNull()?.message ?: "Éist TTS unavailable."
+                return Result.failure(IllegalStateException("Éist TTS failed: $errMsg"))
+            }
+        }
+
+        // Layer 2: Optional Local Piper Neural TTS Server
         if (snap.piperTtsEnabled && piperTtsClient != null) {
             val piperResult = piperTtsClient.synthesizeWav(
                 rawBaseUrl = snap.piperTtsEndpoint,
@@ -312,7 +358,11 @@ class PhoneSensorsManager(
                 lengthScale = snap.piperTtsLengthScale
             )
             if (piperResult.isSuccess) {
-                val playResult = playWavBytesOnce(piperResult.getOrThrow())
+                val playResult = playAudioBytesOnce(
+                    audioBytes = piperResult.getOrThrow(),
+                    extension = "wav",
+                    volume = liveVocalParams.volume
+                )
                 if (playResult.isSuccess) {
                     diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
                     return Result.success(Unit)
@@ -328,14 +378,24 @@ class PhoneSensorsManager(
             }
         }
 
-        return speakWithDeviceTtsOnce(validated)
+        // Layer 3: Sovereign "Living Voice" — Chunked Streaming Android TTS + Biometric State-Modulation
+        return speakWithLivingDeviceTtsOnce(
+            validated = validated,
+            biometricModulationEnabled = snap.biometricVoiceModulationEnabled
+        )
     }
 
-    private suspend fun playWavBytesOnce(wavBytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
-        val tempFile = File(context.cacheDir, "seven_piper_${UUID.randomUUID()}.wav")
+    private suspend fun playAudioBytesOnce(
+        audioBytes: ByteArray,
+        extension: String = "mp3",
+        volume: Float = 1.0f
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val safeExt = extension.lowercase().takeIf { it in setOf("mp3", "wav", "ogg", "opus") } ?: "mp3"
+        val tempFile = File(context.cacheDir, "seven_tts_${UUID.randomUUID()}.$safeExt")
         var player: MediaPlayer? = null
         try {
-            tempFile.writeBytes(wavBytes)
+            tempFile.writeBytes(audioBytes)
+            val clampedVol = volume.coerceIn(0.1f, 1.0f)
             withTimeout(45_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     val mp = MediaPlayer()
@@ -347,13 +407,14 @@ class PhoneSensorsManager(
                             .build()
                     )
                     mp.setDataSource(tempFile.absolutePath)
+                    mp.setVolume(clampedVol, clampedVol)
                     mp.setOnCompletionListener {
                         if (cont.isActive) cont.resume(Unit)
                     }
                     mp.setOnErrorListener { _, what, extra ->
                         if (cont.isActive) {
                             cont.resumeWithException(
-                                IllegalStateException("Piper audio playback error ($what/$extra).")
+                                IllegalStateException("TTS audio playback error ($what/$extra).")
                             )
                         }
                         true
@@ -368,7 +429,7 @@ class PhoneSensorsManager(
             }
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
-            Result.failure(IllegalStateException("Piper audio playback timed out.", e))
+            Result.failure(IllegalStateException("TTS audio playback timed out.", e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -384,22 +445,57 @@ class PhoneSensorsManager(
         }
     }
 
-    private suspend fun speakWithDeviceTtsOnce(validated: String): Result<Unit> {
+    private suspend fun speakWithLivingDeviceTtsOnce(
+        validated: String,
+        biometricModulationEnabled: Boolean
+    ): Result<Unit> {
+        val chunks = BiometricVoiceModulator.chunkForStreaming(validated)
+        if (chunks.isEmpty()) return Result.success(Unit)
+
         val ttsRef = AtomicReference<TextToSpeech?>(null)
         return try {
-            // TextToSpeech requires a Looper on the creating thread; callers may be on
-            // Dispatchers.IO (e.g. the Discord bridge), so pin construction to Main.
+            // TextToSpeech requires a Looper on the creating thread; pin engine lifecycle to Main.
             withContext(Dispatchers.Main) {
-                withTimeout(25_000L) {
-                    suspendCancellableCoroutine<Unit> { cont ->
-                        val utteranceId = UUID.randomUUID().toString()
+                withTimeout(45_000L) {
+                    val engine = suspendCancellableCoroutine<TextToSpeech> { cont ->
                         lateinit var created: TextToSpeech
                         created = TextToSpeech(context.applicationContext) { status ->
-                            val engine = ttsRef.get() ?: runCatching { created }.getOrNull()
-                            if (status != TextToSpeech.SUCCESS || engine == null) {
+                            val active = ttsRef.get() ?: runCatching { created }.getOrNull()
+                            if (status != TextToSpeech.SUCCESS || active == null) {
                                 if (cont.isActive) cont.resumeWithException(IllegalStateException("TTS init failed."))
-                                return@TextToSpeech
+                            } else if (cont.isActive) {
+                                cont.resume(active)
                             }
+                        }
+                        ttsRef.set(created)
+                        cont.invokeOnCancellation {
+                            val active = ttsRef.getAndSet(null)
+                            runCatching { active?.stop() }
+                            runCatching { active?.shutdown() }
+                        }
+                    }
+
+                    // Stream chunks sequentially, re-sampling live CNS state on each chunk so voice breathes.
+                    for ((index, chunkText) in chunks.withIndex()) {
+                        val boundary = BiometricVoiceModulator.detectBoundary(chunkText)
+                        val params = if (biometricModulationEnabled) {
+                            BiometricVoiceModulator.modulate(
+                                rawSnapshot = bioStateProvider(),
+                                chunkIndex = index,
+                                boundary = boundary
+                            )
+                        } else {
+                            VocalParameters.NEUTRAL
+                        }
+                        engine.setSpeechRate(params.speechRate)
+                        engine.setPitch(params.pitch)
+                        val bundle = Bundle().apply {
+                            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, params.volume)
+                        }
+                        val utteranceId = "seven_chunk_${index}_${UUID.randomUUID()}"
+                        val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+
+                        suspendCancellableCoroutine<Unit> { cont ->
                             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                 override fun onStart(id: String?) = Unit
                                 override fun onDone(id: String?) {
@@ -409,20 +505,21 @@ class PhoneSensorsManager(
                                 @Deprecated("Deprecated in Java")
                                 override fun onError(id: String?) {
                                     if (id == utteranceId && cont.isActive) {
-                                        cont.resumeWithException(IllegalStateException("TTS playback error."))
+                                        cont.resumeWithException(IllegalStateException("TTS chunk playback error."))
                                     }
                                 }
                             })
-                            val res = engine.speak(validated, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                            val res = engine.speak(chunkText, queueMode, bundle, utteranceId)
                             if (res != TextToSpeech.SUCCESS && cont.isActive) {
                                 cont.resumeWithException(IllegalStateException("TTS speak call failed."))
                             }
+                            cont.invokeOnCancellation {
+                                runCatching { engine.stop() }
+                            }
                         }
-                        ttsRef.set(created)
-                        cont.invokeOnCancellation {
-                            val engine = ttsRef.getAndSet(null)
-                            try { engine?.stop() } catch (_: Exception) {}
-                            try { engine?.shutdown() } catch (_: Exception) {}
+
+                        if (index < chunks.lastIndex && biometricModulationEnabled && params.interChunkPauseMs > 0L) {
+                            delay(params.interChunkPauseMs)
                         }
                     }
                 }
@@ -431,7 +528,7 @@ class PhoneSensorsManager(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
-            Result.failure(IllegalStateException("Device TTS playback timed out.", e))
+            Result.failure(IllegalStateException("Living Voice TTS playback timed out.", e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
