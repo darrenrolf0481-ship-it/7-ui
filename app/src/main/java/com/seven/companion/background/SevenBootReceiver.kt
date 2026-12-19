@@ -26,6 +26,7 @@ class SevenBootReceiver : BroadcastReceiver() {
         val settings = app.settingsManager.state.value
         if (!settings.restartOnBootEnabled) return
         SevenAlarmClock.restoreEnabledAlarms(context)
+        com.seven.companion.alarm.SevenScheduledTaskManager.restoreEnabledTasks(context)
         if (!settings.pushNotificationsEnabled && !settings.alwaysOnBackgroundEnabled) return
 
         SevenNotificationManager.ensureChannels(context)

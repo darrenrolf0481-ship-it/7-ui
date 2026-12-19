@@ -51,8 +51,9 @@ fun SevenAlarmClockCard(modifier: Modifier = Modifier) {
         SevenResonanceBuffer.refresh(ctx)
     }
 
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         border = BorderStroke(
@@ -235,5 +236,8 @@ fun SevenAlarmClockCard(modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+
+    SevenScheduledTasksCard()
     }
 }

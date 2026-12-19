@@ -13,7 +13,8 @@ class SevenToolExecutionBackend(
     private val sensorsManager: PhoneSensorsManager,
     private val hapticFeedbackManager: HapticFeedbackManager,
     private val externalToolClients: ExternalToolClients,
-    private val documentStorageManager: DocumentStorageManager? = null
+    private val documentStorageManager: DocumentStorageManager? = null,
+    private val appContext: android.content.Context? = null
 ) : ToolExecutionBackend {
 
     override suspend fun getPinnedAndRecentMemories(): String {
@@ -239,4 +240,36 @@ class SevenToolExecutionBackend(
             onSuccess = { it },
             onFailure = { "ERROR: ${it.message ?: "GrokBot Office call failed."}" }
         )
+
+    override suspend fun proposeScheduledTask(args: Map<String, Any?>): String {
+        val ctx = appContext ?: return "ERROR: Scheduled task storage unavailable."
+        val title = args["title"]?.toString()?.trim().orEmpty()
+        val taskPrompt = args["task"]?.toString()?.trim().orEmpty()
+        val cadence = com.seven.companion.alarm.SevenTaskCadence.fromWire(args["cadence"]?.toString())
+        val hour = (args["hour"] as? Number)?.toInt() ?: args["hour"]?.toString()?.toIntOrNull() ?: 3
+        val minute = (args["minute"] as? Number)?.toInt() ?: args["minute"]?.toString()?.toIntOrNull() ?: 0
+        val weekday = (args["weekday"] as? Number)?.toInt() ?: args["weekday"]?.toString()?.toIntOrNull()
+        val intervalHours = (args["interval_hours"] as? Number)?.toInt() ?: args["interval_hours"]?.toString()?.toIntOrNull()
+        val skills = args["skills"]?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val silent = (args["allow_quiet_hours_silent"] as? Boolean)
+            ?: args["allow_quiet_hours_silent"]?.toString()?.equals("true", ignoreCase = true) == true
+        return com.seven.companion.alarm.SevenScheduledTaskManager.proposeFromSister(
+            context = ctx,
+            title = title,
+            taskPrompt = taskPrompt,
+            cadence = cadence,
+            hour = hour,
+            minute = minute,
+            weekdayIso = weekday,
+            intervalHours = intervalHours,
+            skills = skills,
+            allowQuietHoursSilent = silent
+        ).fold(
+            onSuccess = { created ->
+                "Saved draft scheduled task '${created.title}' (${created.scheduleLabel()}, id=${created.jobId}) " +
+                    "as PENDING APPROVAL (currently OFF). Darren can approve & enable it in Settings -> Seven's Sovereign Task Scheduler."
+            },
+            onFailure = { "ERROR: ${it.message ?: "Could not propose scheduled task."}" }
+        )
+    }
 }

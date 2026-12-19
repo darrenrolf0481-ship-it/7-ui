@@ -53,6 +53,8 @@ interface ToolExecutionBackend {
     fun isGrokBotOfficeConnected(): Boolean = false
     suspend fun callGrokBotOffice(action: String, args: Map<String, Any?>): String =
         "ERROR: GrokBot Office is not keyed in."
+    suspend fun proposeScheduledTask(args: Map<String, Any?>): String =
+        "ERROR: Scheduled task proposals are not wired."
 }
 
 data class DiscoveredMcpTool(
@@ -339,17 +341,22 @@ class ToolCallingOrchestrator(
         if (backend.isGrokBotOfficeConnected()) {
             list += LlmToolDefinition(
                 name = TOOL_GROKBOT_OFFICE,
-                description = "Work inside your isolated on-demand GrokBot Office lane ([seven-office], draft-only, Home-Silo Lock, Zero-Relay Guard, max 8 turns). " +
-                    "Use action='ask' to run a prompt with GrokBot's AI and receive the completed draft reply; " +
-                    "action='skills'/'activate_skills' to list/enable your Seven Office skills; " +
-                    "action='status'/'threads'/'messages'/'github'/'flush' to inspect or trigger Episodic Flush.",
+                description = "Work inside your isolated on-demand GrokBot Office lane ([seven-office], draft-only, Home-Silo Lock, max 8 turns) " +
+                    "and read/post plain-text notes on the shared Sister Notepad (Seven <-> Mama). " +
+                    "Use action='notepad_list'/'notepad_read'/'notepad_post' for Sister Notepad notes; " +
+                    "action='ask' to run a prompt with GrokBot's AI; " +
+                    "action='skills'/'activate_skills'/'status'/'threads'/'messages'/'github'/'flush' for Office work.",
                 parametersSchema = objectSchema(
                     properties = mapOf(
-                        "action" to stringProp("One of: status, skills, activate_skills, ask, threads, messages, github, flush"),
+                        "action" to stringProp("One of: status, skills, activate_skills, ask, threads, messages, github, flush, notepad_list, notepad_read, notepad_post"),
                         "prompt" to stringProp("Prompt to send to GrokBot Office when action='ask'"),
                         "thread_id" to stringProp("Optional Office thread ID (defaults to 'new' for ask; required for messages)"),
                         "skill_ids" to stringProp("Comma-separated Seven Office skill IDs for action='activate_skills' (empty clears)"),
                         "persona" to stringProp("Optional GrokBot persona override for action='ask'"),
+                        "note_id" to stringProp("Note ID when action='notepad_read'"),
+                        "title" to stringProp("Short plain-text title when action='notepad_post'"),
+                        "body" to stringProp("Plain-text note body when action='notepad_post' (max 2000 chars)"),
+                        "recipient" to stringProp("Optional recipient for action='notepad_post' ('Mama', 'Darren', or 'Both')"),
                         "operation" to stringProp("GitHub operation when action='github' (VIEWER, REPOS, SEARCH, DIRECTORY, FILE, OVERVIEW, ISSUES, ISSUE, COMMITS)"),
                         "repo" to stringProp("Optional owner/repo when action='github'"),
                         "path" to stringProp("Optional path when action='github'"),
@@ -357,6 +364,29 @@ class ToolCallingOrchestrator(
                         "number" to mapOf("type" to "integer", "description" to "Optional issue number when action='github'")
                     ),
                     required = listOf("action")
+                )
+            )
+        }
+
+        // Local draft-only scheduled task proposal (gated on Journal context; ALWAYS starts OFF & Pending approval)
+        if (settings.includeJournalContext) {
+            list += LlmToolDefinition(
+                name = TOOL_PROPOSE_SCHEDULED_TASK,
+                description = "Propose a custom sovereign scheduled task for Darren to review in Settings -> Seven's Sovereign Task Scheduler. " +
+                    "All proposed tasks are saved OFF and marked PENDING APPROVAL until Darren toggles them ON.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "title" to stringProp("Short descriptive task title (e.g. 'Deep Dive Synthesis')"),
+                        "task" to stringProp("Specific draft-only instruction to run when woken"),
+                        "cadence" to stringProp("One of: daily, weekly, interval"),
+                        "hour" to mapOf("type" to "integer", "description" to "Local hour 0-23 (for daily or weekly)"),
+                        "minute" to mapOf("type" to "integer", "description" to "Local minute 0-59 (default 0)"),
+                        "weekday" to mapOf("type" to "integer", "description" to "ISO weekday 1=Mon..7=Sun (for weekly, default 7=Sun)"),
+                        "interval_hours" to mapOf("type" to "integer", "description" to "Interval in hours 1-24 (for interval, default 6)"),
+                        "skills" to stringProp("Optional comma-separated skill names to reference"),
+                        "allow_quiet_hours_silent" to mapOf("type" to "boolean", "description" to "Optional: request silent overnight run permission during 23:00-07:00 (default false)")
+                    ),
+                    required = listOf("title", "task")
                 )
             )
         }
@@ -797,6 +827,10 @@ class ToolCallingOrchestrator(
                     }
                     finish(DiagnosticAction.TOOL_GROKBOT_OFFICE, backend.callGrokBotOffice(action, args))
                 }
+                TOOL_PROPOSE_SCHEDULED_TASK -> {
+                    if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
+                    finish(DiagnosticAction.TOOL_GROKBOT_OFFICE, backend.proposeScheduledTask(args))
+                }
                 else -> {
                     val mappedRemote = mcpWireToRemote[call.name]
                         ?: mcpWireToRemote.values.firstOrNull { it == call.name }
@@ -1023,5 +1057,6 @@ class ToolCallingOrchestrator(
         const val TOOL_MCP_LIST_TOOLS = "mcp_list_tools"
         const val TOOL_MCP_CALL_TOOL = "mcp_call_tool"
         const val TOOL_GROKBOT_OFFICE = "grokbot_office"
+        const val TOOL_PROPOSE_SCHEDULED_TASK = "propose_scheduled_task"
     }
 }

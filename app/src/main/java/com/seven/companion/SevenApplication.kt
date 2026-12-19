@@ -85,7 +85,8 @@ class SevenApplication : Application() {
             sensorsManager = sensorsManager,
             hapticFeedbackManager = hapticFeedbackManager,
             externalToolClients = externalToolClients,
-            documentStorageManager = documentStorageManager
+            documentStorageManager = documentStorageManager,
+            appContext = this.applicationContext
         )
         orchestrator = ToolCallingOrchestrator(llmClient, backend, diagnosticLog)
         safBackupManager = SafBackupManager(this, repository, diagnosticLog, documentStorageManager)
