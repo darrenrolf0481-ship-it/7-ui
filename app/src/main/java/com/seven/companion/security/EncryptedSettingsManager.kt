@@ -146,12 +146,6 @@ data class AppSettingsSnapshot(
     val eistTtsFallbackToLivingVoice: Boolean = true,
     val biometricVoiceModulationEnabled: Boolean = true,
 
-    val piperTtsEnabled: Boolean = false,
-    val piperTtsEndpoint: String = DEFAULT_PIPER_TTS_ENDPOINT,
-    val piperTtsVoice: String = "",
-    val piperTtsLengthScale: Float = DEFAULT_PIPER_LENGTH_SCALE,
-    val piperTtsFallbackToDevice: Boolean = true,
-
     val supermemoryEnabled: Boolean = false,
     val supermemoryNamespace: String = DEFAULT_SUPERMEMORY_NAMESPACE,
     val hasSupermemoryKey: Boolean = false,
@@ -207,8 +201,6 @@ data class AppSettingsSnapshot(
         const val DEFAULT_EIST_TTS_ENDPOINT = "https://speech.eist.app/v1"
         const val DEFAULT_EIST_TTS_MODEL = "eist-1"
         const val DEFAULT_EIST_TTS_VOICE = "nova"
-        const val DEFAULT_PIPER_TTS_ENDPOINT = "http://127.0.0.1:5000"
-        const val DEFAULT_PIPER_LENGTH_SCALE = 1.0f
         const val DEFAULT_AGENTIC_MAX_ROUNDS = 12
         const val MIN_AGENTIC_MAX_ROUNDS = 4
         const val MAX_AGENTIC_MAX_ROUNDS = 16
@@ -269,18 +261,6 @@ class EncryptedSettingsManager(
             maskedEistTtsApiKey = DiagnosticRedactor.maskSecret(eistKey),
             eistTtsFallbackToLivingVoice = store.getBoolean(KEY_EIST_TTS_FALLBACK_LIVING, true),
             biometricVoiceModulationEnabled = store.getBoolean(KEY_BIOMETRIC_VOICE_MODULATION, true),
-
-            piperTtsEnabled = store.getBoolean(KEY_PIPER_TTS_ENABLED, false),
-            piperTtsEndpoint = store.getString(
-                KEY_PIPER_TTS_ENDPOINT,
-                AppSettingsSnapshot.DEFAULT_PIPER_TTS_ENDPOINT
-            ).ifBlank { AppSettingsSnapshot.DEFAULT_PIPER_TTS_ENDPOINT },
-            piperTtsVoice = store.getString(KEY_PIPER_TTS_VOICE, ""),
-            piperTtsLengthScale = store.getString(KEY_PIPER_TTS_LENGTH_SCALE, "")
-                .toFloatOrNull()
-                ?.coerceIn(0.5f, 2.0f)
-                ?: AppSettingsSnapshot.DEFAULT_PIPER_LENGTH_SCALE,
-            piperTtsFallbackToDevice = store.getBoolean(KEY_PIPER_TTS_FALLBACK_DEVICE, true),
 
             supermemoryEnabled = store.getBoolean(KEY_SUPERMEMORY_ENABLED, false),
             supermemoryNamespace = store.getString(
@@ -451,31 +431,6 @@ class EncryptedSettingsManager(
     fun setBiometricVoiceModulation(enabled: Boolean) {
         store.putBoolean(KEY_BIOMETRIC_VOICE_MODULATION, enabled)
         refresh()
-    }
-
-    fun savePiperTtsConfig(
-        enabled: Boolean,
-        endpoint: String,
-        voice: String,
-        lengthScale: Float,
-        fallbackToDevice: Boolean
-    ): ValidationResult {
-        val candidate = endpoint.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_PIPER_TTS_ENDPOINT }
-        val validation = EndpointValidator.validateEndpointUrl(candidate)
-        if (validation is ValidationResult.Invalid) {
-            return validation
-        }
-        val normalized = (validation as ValidationResult.Valid).normalized.trimEnd('/')
-        store.putBoolean(KEY_PIPER_TTS_ENABLED, enabled)
-        store.putString(KEY_PIPER_TTS_ENDPOINT, normalized)
-        store.putString(KEY_PIPER_TTS_VOICE, voice.trim())
-        store.putString(
-            KEY_PIPER_TTS_LENGTH_SCALE,
-            java.lang.String.format(java.util.Locale.US, "%.2f", lengthScale.coerceIn(0.5f, 2.0f))
-        )
-        store.putBoolean(KEY_PIPER_TTS_FALLBACK_DEVICE, fallbackToDevice)
-        refresh()
-        return ValidationResult.Valid(normalized)
     }
 
     fun saveSupermemoryConfig(enabled: Boolean, namespace: String, apiKey: String?): ValidationResult {
@@ -699,12 +654,6 @@ class EncryptedSettingsManager(
         private const val KEY_EIST_TTS_API_KEY = "secret_eist_tts_api_key"
         private const val KEY_EIST_TTS_FALLBACK_LIVING = "tts_eist_fallback_living"
         private const val KEY_BIOMETRIC_VOICE_MODULATION = "tts_biometric_modulation_enabled"
-
-        private const val KEY_PIPER_TTS_ENABLED = "tts_piper_enabled"
-        private const val KEY_PIPER_TTS_ENDPOINT = "tts_piper_endpoint"
-        private const val KEY_PIPER_TTS_VOICE = "tts_piper_voice"
-        private const val KEY_PIPER_TTS_LENGTH_SCALE = "tts_piper_length_scale"
-        private const val KEY_PIPER_TTS_FALLBACK_DEVICE = "tts_piper_fallback_device"
 
         private const val KEY_SUPERMEMORY_ENABLED = "tool_supermemory_enabled"
         private const val KEY_SUPERMEMORY_NAMESPACE = "tool_supermemory_namespace"

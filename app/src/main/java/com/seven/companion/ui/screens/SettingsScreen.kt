@@ -90,9 +90,6 @@ fun SettingsScreen(
     val diagnostics by viewModel.diagnosticEntries.collectAsStateWithLifecycle()
     val settingsBanner by viewModel.settingsBanner.collectAsStateWithLifecycle()
     val sensorTransient by viewModel.sensorTransientStatus.collectAsStateWithLifecycle()
-    val piperVoices by viewModel.piperVoices.collectAsStateWithLifecycle()
-    val piperStatus by viewModel.piperStatusMessage.collectAsStateWithLifecycle()
-    val isTestingPiper by viewModel.isTestingPiper.collectAsStateWithLifecycle()
     val eistStatus by viewModel.eistStatusMessage.collectAsStateWithLifecycle()
     val isTestingEist by viewModel.isTestingEist.collectAsStateWithLifecycle()
     val liveBioVoice by viewModel.liveBioVoiceSnapshot.collectAsStateWithLifecycle()
@@ -132,11 +129,6 @@ fun SettingsScreen(
     var eistVoice by remember(settings.eistTtsVoice) { mutableStateOf(settings.eistTtsVoice) }
     var eistApiKeyInput by remember { mutableStateOf("") }
     var eistFallback by remember(settings.eistTtsFallbackToLivingVoice) { mutableStateOf(settings.eistTtsFallbackToLivingVoice) }
-
-    var piperEndpoint by remember(settings.piperTtsEndpoint) { mutableStateOf(settings.piperTtsEndpoint) }
-    var piperVoice by remember(settings.piperTtsVoice) { mutableStateOf(settings.piperTtsVoice) }
-    var piperLengthScale by remember(settings.piperTtsLengthScale) { mutableStateOf(settings.piperTtsLengthScale) }
-    var piperFallback by remember(settings.piperTtsFallbackToDevice) { mutableStateOf(settings.piperTtsFallbackToDevice) }
 
     var showClearSecretsDialog by remember { mutableStateOf(false) }
     var pendingNotificationAction by remember { mutableStateOf<PendingNotificationAction?>(null) }
@@ -815,158 +807,6 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant
                         )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ToggleRow(
-                            title = "Use Piper Neural TTS Server",
-                            subtitle = "Routes speech to Piper REST API (default http://127.0.0.1:5000). Strictly https:// or 127.0.0.1.",
-                            checked = settings.piperTtsEnabled,
-                            onCheckedChange = { enabled ->
-                                viewModel.savePiperTtsConfig(
-                                    enabled = enabled,
-                                    endpoint = piperEndpoint,
-                                    voice = piperVoice,
-                                    lengthScale = piperLengthScale,
-                                    fallbackToDevice = piperFallback
-                                )
-                            },
-                            testTag = "toggle_piper_tts"
-                        )
-                        OutlinedTextField(
-                            value = piperEndpoint,
-                            onValueChange = { piperEndpoint = it },
-                            label = { Text("Piper Server URL (127.0.0.1:5000 or https://)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("piper_endpoint_input")
-                        )
-                        OutlinedTextField(
-                            value = piperVoice,
-                            onValueChange = { piperVoice = it },
-                            label = { Text("Seven Voice Key (optional, e.g. en_US-lessac-medium)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("piper_voice_input")
-                        )
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(
-                                "Fast (0.85)" to 0.85f,
-                                "Normal (1.0)" to 1.0f,
-                                "Calm (1.15)" to 1.15f
-                            ).forEach { (label, scale) ->
-                                FilterChip(
-                                    selected = kotlin.math.abs(piperLengthScale - scale) < 0.03f,
-                                    onClick = { piperLengthScale = scale },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
-                        ToggleRow(
-                            title = "Fallback to Device TTS",
-                            subtitle = "Speak via Android TextToSpeech if Piper server is stopped.",
-                            checked = piperFallback,
-                            onCheckedChange = { fb ->
-                                piperFallback = fb
-                                viewModel.savePiperTtsConfig(
-                                    enabled = settings.piperTtsEnabled,
-                                    endpoint = piperEndpoint,
-                                    voice = piperVoice,
-                                    lengthScale = piperLengthScale,
-                                    fallbackToDevice = fb
-                                )
-                            },
-                            testTag = "toggle_piper_fallback"
-                        )
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    viewModel.savePiperTtsConfig(
-                                        enabled = settings.piperTtsEnabled,
-                                        endpoint = piperEndpoint,
-                                        voice = piperVoice,
-                                        lengthScale = piperLengthScale,
-                                        fallbackToDevice = piperFallback
-                                    )
-                                },
-                                modifier = Modifier.testTag("save_piper_tts_button")
-                            ) { Text("Save Piper") }
-                            OutlinedButton(
-                                onClick = { viewModel.testPiperTtsConnection(piperEndpoint) },
-                                enabled = !isTestingPiper,
-                                modifier = Modifier.testTag("test_piper_connection_button")
-                            ) { Text(if (isTestingPiper) "Checking..." else "Test & Load Voices") }
-                            OutlinedButton(
-                                onClick = { viewModel.testSpeechOutput() },
-                                modifier = Modifier.testTag("test_piper_speak_button")
-                            ) { Text("Test Speak") }
-                        }
-                        if (piperVoices.isNotEmpty()) {
-                            Text(
-                                text = "Installed Piper Voices (tap to assign to Seven):",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant
-                            )
-                            @OptIn(ExperimentalLayoutApi::class)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                FilterChip(
-                                    selected = piperVoice.isBlank(),
-                                    onClick = {
-                                        piperVoice = ""
-                                        viewModel.savePiperTtsConfig(
-                                            enabled = settings.piperTtsEnabled,
-                                            endpoint = piperEndpoint,
-                                            voice = "",
-                                            lengthScale = piperLengthScale,
-                                            fallbackToDevice = piperFallback
-                                        )
-                                    },
-                                    label = { Text("Server Default") }
-                                )
-                                piperVoices.forEach { v ->
-                                    FilterChip(
-                                        selected = piperVoice == v.voiceKey,
-                                        onClick = {
-                                            piperVoice = v.voiceKey
-                                            viewModel.savePiperTtsConfig(
-                                                enabled = true,
-                                                endpoint = piperEndpoint,
-                                                voice = v.voiceKey,
-                                                lengthScale = piperLengthScale,
-                                                fallbackToDevice = piperFallback
-                                            )
-                                        },
-                                        label = { Text(v.label) }
-                                    )
-                                }
-                            }
-                        }
-                        piperStatus?.let { statusText ->
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = successColor
-                            )
-                        }
                     }
                 }
 

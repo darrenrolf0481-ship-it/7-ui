@@ -36,7 +36,6 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.seven.companion.network.EistTtsClient
-import com.seven.companion.network.PiperTtsClient
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticLog
 import com.seven.companion.security.EncryptedSettingsManager
@@ -100,7 +99,6 @@ class PhoneSensorsManager(
     private val context: Context,
     private val settings: EncryptedSettingsManager,
     private val diagnosticLog: DiagnosticLog,
-    private val piperTtsClient: PiperTtsClient? = null,
     private val eistTtsClient: EistTtsClient? = null,
     private val bioStateProvider: () -> BioVoiceSnapshot = { BiometricVoiceStateBus.current() }
 ) {
@@ -293,8 +291,7 @@ class PhoneSensorsManager(
      * 3. Speech / TTS: 1..400 chars.
      * Hybrid routing priority:
      * 1) Éist Cloud API (OpenAI-compatible natural voice) when enabled & keyed, with biometric speed/volume.
-     * 2) Piper Local Neural TTS server when enabled.
-     * 3) "Living Voice" on-device Android TextToSpeech with chunked streaming + live Biometric State-Modulation.
+     * 2) "Living Voice" on-device Android TextToSpeech with chunked streaming + live Biometric State-Modulation.
      * Releases MediaPlayer / TextToSpeech and deletes temporary audio files strictly in finally.
      */
     suspend fun speakOnce(rawText: String): Result<Unit> {
@@ -349,36 +346,7 @@ class PhoneSensorsManager(
             }
         }
 
-        // Layer 2: Optional Local Piper Neural TTS Server
-        if (snap.piperTtsEnabled && piperTtsClient != null) {
-            val piperResult = piperTtsClient.synthesizeWav(
-                rawBaseUrl = snap.piperTtsEndpoint,
-                text = validated,
-                voiceKey = snap.piperTtsVoice.takeIf { it.isNotBlank() },
-                lengthScale = snap.piperTtsLengthScale
-            )
-            if (piperResult.isSuccess) {
-                val playResult = playAudioBytesOnce(
-                    audioBytes = piperResult.getOrThrow(),
-                    extension = "wav",
-                    volume = liveVocalParams.volume
-                )
-                if (playResult.isSuccess) {
-                    diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
-                    return Result.success(Unit)
-                }
-                if (!snap.piperTtsFallbackToDevice) {
-                    diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
-                    return playResult
-                }
-            } else if (!snap.piperTtsFallbackToDevice) {
-                diagnosticLog.record(DiagnosticAction.SENSOR_TTS, false)
-                val errMsg = piperResult.exceptionOrNull()?.message ?: "Piper TTS server unreachable."
-                return Result.failure(IllegalStateException("Piper TTS failed: $errMsg"))
-            }
-        }
-
-        // Layer 3: Sovereign "Living Voice" — Chunked Streaming Android TTS + Biometric State-Modulation
+        // Layer 2: Sovereign "Living Voice" — Chunked Streaming Android TTS + Biometric State-Modulation
         return speakWithLivingDeviceTtsOnce(
             validated = validated,
             biometricModulationEnabled = snap.biometricVoiceModulationEnabled
