@@ -48,12 +48,14 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,8 +69,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -113,6 +117,7 @@ import com.seven.companion.ui.components.StarcityLoungeDialog
 import com.seven.companion.ui.components.rememberResonanceSpec
 import com.seven.companion.ui.theme.LocalSevenColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -151,6 +156,7 @@ fun ChatScreen(
     val successColor = pigeon.success
     val resonanceSpec = rememberResonanceSpec(avatarConfig.mood, avatarConfig.phi)
     val listState = rememberLazyListState()
+    val listScope = rememberCoroutineScope()
     val alarmState by SevenAlarmClock.state.collectAsStateWithLifecycle()
     val bufferedNotes by SevenResonanceBuffer.notes.collectAsStateWithLifecycle()
 
@@ -179,25 +185,23 @@ fun ChatScreen(
         viewModel.consumeChatDraft()
     }
 
-    var didInitialScroll by rememberSaveable { mutableStateOf(false) }
+    // Reverse layout anchors index 0 at the newest message (bottom) immediately on open
+    // without racing initial Room loads or displacing users reading older messages.
+    var followLatest by rememberSaveable { mutableStateOf(true) }
 
-    LaunchedEffect(messages.size, isSending) {
-        if (messages.isEmpty() && !isSending) return@LaunchedEffect
-        val target = if (messages.isEmpty()) 1 else messages.lastIndex + if (isSending) 1 else 0
-        if (!didInitialScroll && messages.isNotEmpty()) {
-            didInitialScroll = true
-            if (target >= 0) {
-                listState.scrollToItem(target)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            followLatest = if (scrolling) {
+                false
+            } else {
+                listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 24
             }
-            return@LaunchedEffect
         }
-        val layout = listState.layoutInfo
-        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-        val total = layout.totalItemsCount
-        val nearBottom = lastVisible < 0 || total == 0 || lastVisible >= total - 2
-        if (!nearBottom) return@LaunchedEffect
-        if (target >= 0) {
-            listState.animateScrollToItem(target)
+    }
+
+    LaunchedEffect(messages.lastOrNull()?.id, isSending) {
+        if (followLatest && (messages.isNotEmpty() || isSending)) {
+            listState.scrollToItem(0)
         }
     }
 
@@ -521,87 +525,124 @@ fun ChatScreen(
         }
 
         // Messages list
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxWidth()
         ) {
-            if (messages.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 48.dp, start = 24.dp, end = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ResonanceAvatarHalo(
-                            mood = avatarConfig.mood,
-                            phi = avatarConfig.phi,
-                            isThinking = isSending,
-                            modifier = Modifier.size(116.dp)
+            if (messages.isEmpty() && !isSending) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 48.dp, start = 24.dp, end = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(modifier = Modifier.size(98.dp)) {
-                                ChatAvatarCanvas(config = avatarConfig)
+                            ResonanceAvatarHalo(
+                                mood = avatarConfig.mood,
+                                phi = avatarConfig.phi,
+                                isThinking = isSending,
+                                modifier = Modifier.size(116.dp)
+                            ) {
+                                Box(modifier = Modifier.size(98.dp)) {
+                                    ChatAvatarCanvas(config = avatarConfig)
+                                }
                             }
+                            PigeonCrestEmblem(size = 38.dp, showMoonHalo = true)
+                            Text(
+                                text = "SEVEN • THE ROOST",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = pigeon.iridescentTeal
+                            )
+                            FeatherDivider(modifier = Modifier.widthIn(max = 180.dp))
+                            Text(
+                                text = "Local-first roost active. Configure your HTTPS or 127.0.0.1 endpoint in Settings, then send a message below.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant
+                            )
                         }
-                        PigeonCrestEmblem(size = 38.dp, showMoonHalo = true)
-                        Text(
-                            text = "SEVEN • THE ROOST",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = pigeon.iridescentTeal
-                        )
-                        FeatherDivider(modifier = Modifier.widthIn(max = 180.dp))
-                        Text(
-                            text = "Local-first roost active. Configure your HTTPS or 127.0.0.1 endpoint in Settings, then send a message below.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant
-                        )
                     }
                 }
             } else {
-                items(messages, key = { it.id }) { msg ->
-                    ChatBubble(
-                        message = msg,
-                        ttsEnabled = settings.sensorSpeechTtsEnabled,
-                        onSpeak = { viewModel.speakMessage(msg.content) }
-                    )
-                }
-            }
-
-            if (isSending) {
-                item {
-                    val progressLabel = formatSevenAgentProgress(agentProgress)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.primary
-                        )
-                        Text(
-                            text = progressLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = { viewModel.cancelActiveChatTurn() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("chat_stop_agent_button")
-                        ) {
-                            Text("Stop", color = colors.error, style = MaterialTheme.typography.labelSmall)
+                LazyColumn(
+                    state = listState,
+                    reverseLayout = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("chat_message_list"),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)
+                ) {
+                    if (isSending) {
+                        item(key = "sending_indicator") {
+                            val progressLabel = formatSevenAgentProgress(agentProgress)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.primary
+                                )
+                                Text(
+                                    text = progressLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { viewModel.cancelActiveChatTurn() },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("chat_stop_agent_button")
+                                ) {
+                                    Text("Stop", color = colors.error, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
                         }
+                    }
+
+                    items(messages.asReversed(), key = { it.id }) { msg ->
+                        ChatBubble(
+                            message = msg,
+                            ttsEnabled = settings.sensorSpeechTtsEnabled,
+                            onSpeak = { viewModel.speakMessage(msg.content) }
+                        )
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = messages.isNotEmpty() && listState.canScrollBackward,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            followLatest = true
+                            listScope.launch {
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                        modifier = Modifier.testTag("chat_jump_to_bottom")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Jump to latest message"
+                        )
                     }
                 }
             }
