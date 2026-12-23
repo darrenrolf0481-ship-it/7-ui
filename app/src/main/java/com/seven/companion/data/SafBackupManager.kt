@@ -71,13 +71,24 @@ class SafBackupManager(
                     writeTextFileInPlace(docsDir, "Documents Index.md", "text/markdown", idx, docsCache)
                 }
                 for ((doc, bytes) in docPayloads) {
-                    writeBinaryFileInPlace(
-                        parent = docsDir,
-                        fileName = BackupSerializer.externalDocumentFilename(doc),
-                        mimeType = doc.mimeType,
-                        bytes = bytes ?: readDocument(doc),
-                        existingFiles = docsCache
-                    )
+                    if (bytes != null) {
+                        writeBinaryFileInPlace(
+                            parent = docsDir,
+                            fileName = BackupSerializer.externalDocumentFilename(doc),
+                            mimeType = doc.mimeType,
+                            bytes = bytes,
+                            existingFiles = docsCache
+                        )
+                    } else {
+                        val storedFile = requireStoredDocumentFile(doc)
+                        copyFileInPlace(
+                            parent = docsDir,
+                            fileName = BackupSerializer.externalDocumentFilename(doc),
+                            mimeType = doc.mimeType,
+                            sourceFile = storedFile,
+                            existingFiles = docsCache
+                        )
+                    }
                 }
             }
             writeTextFileInPlace(rootDir, tree.jsonFileName, "application/json", tree.jsonContent)
@@ -99,6 +110,14 @@ class SafBackupManager(
             diagnosticLog.record(DiagnosticAction.BACKUP_EXPORT, false)
             Result.failure(e)
         }
+    }
+
+    private fun requireStoredDocumentFile(doc: DocumentEntity): java.io.File {
+        val file = documentStorageManager.openStoredFile(doc.storageFileName)
+        check(file != null && file.length() == doc.byteSize && file.length() > 0L) {
+            "A local document is missing or incomplete. The backup could not be completed."
+        }
+        return file
     }
 
     private suspend fun readDocument(doc: DocumentEntity): ByteArray {
@@ -215,6 +234,30 @@ class SafBackupManager(
         // "wt" truncates in place so updates never leave trailing bytes or duplicate files
         context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
             out.write(bytes)
+            out.flush()
+        } ?: throw IllegalStateException("Could not write file: $fileName")
+    }
+
+    private fun copyFileInPlace(
+        parent: DocumentFile,
+        fileName: String,
+        mimeType: String,
+        sourceFile: java.io.File,
+        existingFiles: MutableMap<String, DocumentFile>? = null
+    ) {
+        val existing = if (existingFiles == null) parent.findFile(fileName) else existingFiles[fileName]
+        val target = if (existing != null && existing.isFile) {
+            existing
+        } else {
+            val created = parent.createFile(mimeType.ifBlank { "application/octet-stream" }, fileName)
+                ?: throw IllegalStateException("Could not create file: $fileName")
+            existingFiles?.put(fileName, created)
+            created
+        }
+        context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            sourceFile.inputStream().use { input ->
+                input.copyTo(out, bufferSize = 16 * 1024)
+            }
             out.flush()
         } ?: throw IllegalStateException("Could not write file: $fileName")
     }

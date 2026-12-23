@@ -15,7 +15,15 @@ import com.seven.companion.ai.GeminiMediaRepository
 import com.seven.companion.ai.LoadedAudioPayload
 import com.seven.companion.ai.LoadedDocumentPayload
 import com.seven.companion.ai.OfficeDocumentExtractor
+import com.seven.companion.data.DocumentStorageManager
+import com.seven.companion.data.PdfTextExtractor
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -312,19 +320,74 @@ class StudioViewModel(
                 "Unsupported file format. Please choose a PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), or text file."
             )
         }
-        val bytes = readBoundedBytes(uri, GeminiMediaRepository.MAX_INLINE_MEDIA_BYTES)
+        val maxDocBytes = DocumentStorageManager.MAX_DOCUMENT_BYTES.toLong()
+
+        if (kind == DocumentKind.PDF) {
+            val tempFile = File.createTempFile("studio_pdf_", ".pdf", app.cacheDir)
+            try {
+                val sizeBytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                    DocumentStorageManager.copyStreamBounded(
+                        stream = input,
+                        targetFile = tempFile,
+                        maxBytes = maxDocBytes,
+                        oversizeMessage = "File exceeds the 100 MB document analysis limit. Please select a smaller file."
+                    )
+                } ?: throw IllegalStateException("Could not open selected file.")
+
+                if (sizeBytes <= 0L) {
+                    throw IllegalArgumentException("The selected file is empty.")
+                }
+
+                // Small/medium PDFs go straight to Gemini as native inline PDF bytes.
+                if (sizeBytes <= GeminiMediaRepository.MAX_INLINE_MEDIA_BYTES) {
+                    return LoadedDocumentPayload(
+                        displayName = fileName,
+                        mimeType = OfficeDocumentExtractor.MIME_PDF,
+                        kind = kind,
+                        sizeBytes = sizeBytes,
+                        rawBytes = tempFile.readBytes()
+                    )
+                }
+
+                // Large PDFs (>18 MB up to 100 MB): extract full text + adaptive JPEG page renders
+                // so we stay well under Gemini's 20 MB inline payload limit without OOM.
+                val extraction = PdfTextExtractor.extractPages(
+                    file = tempFile,
+                    maxTotalChars = DocumentStorageManager.MAX_CHAT_TEXT_CHARS
+                )
+                val extractedText = extraction.formatAsDocumentText(DocumentStorageManager.MAX_CHAT_TEXT_CHARS)
+                val pageJpegs = renderLargePdfPagesForStudio(
+                    file = tempFile,
+                    hasExtractedText = extraction.hasReadableText && extractedText.isNotBlank()
+                )
+                if (extractedText.isBlank() && pageJpegs.isEmpty()) {
+                    throw IllegalArgumentException(
+                        "Could not extract text or render pages from this large PDF."
+                    )
+                }
+                return LoadedDocumentPayload(
+                    displayName = fileName,
+                    mimeType = OfficeDocumentExtractor.MIME_PDF,
+                    kind = kind,
+                    sizeBytes = sizeBytes,
+                    extractedText = extractedText.ifBlank { null },
+                    renderedPageJpegs = pageJpegs
+                )
+            } finally {
+                runCatching { tempFile.delete() }
+            }
+        }
+
+        val bytes = readBoundedBytes(
+            uri = uri,
+            maxBytes = maxDocBytes,
+            oversizeMessage = "File exceeds the 100 MB document analysis limit. Please select a smaller file."
+        )
         if (bytes.isEmpty()) {
             throw IllegalArgumentException("The selected file is empty.")
         }
 
         return when (kind) {
-            DocumentKind.PDF -> LoadedDocumentPayload(
-                displayName = fileName,
-                mimeType = OfficeDocumentExtractor.MIME_PDF,
-                kind = kind,
-                sizeBytes = bytes.size.toLong(),
-                rawBytes = bytes
-            )
             DocumentKind.DOCX -> {
                 val text = OfficeDocumentExtractor.extractDocxText(bytes)
                 if (text.isBlank()) throw IllegalArgumentException("No readable text found in Word document.")
@@ -369,8 +432,50 @@ class StudioViewModel(
                     extractedText = text
                 )
             }
-            DocumentKind.UNSUPPORTED -> throw IllegalArgumentException("Unsupported document type.")
+            DocumentKind.PDF, DocumentKind.UNSUPPORTED -> throw IllegalArgumentException("Unsupported document type.")
         }
+    }
+
+    private fun renderLargePdfPagesForStudio(file: File, hasExtractedText: Boolean): List<ByteArray> {
+        val jpegs = mutableListOf<ByteArray>()
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val plan = DocumentStorageManager.planPdfVisualPages(renderer.pageCount, hasExtractedText)
+                    val budgetBytes = 10 * 1024 * 1024 // keep comfortably below Gemini 20 MB inline cap
+                    var totalBytes = 0
+                    for (index in plan.pageIndices) {
+                        if (index !in 0 until renderer.pageCount) continue
+                        renderer.openPage(index).use { page ->
+                            val rawW = page.width.coerceAtLeast(1)
+                            val rawH = page.height.coerceAtLeast(1)
+                            val scale = minOf(plan.maxImagePx.toFloat() / maxOf(rawW, rawH).toFloat(), 2f)
+                                .coerceAtLeast(0.25f)
+                            val bitmap = Bitmap.createBitmap(
+                                (rawW * scale).toInt().coerceAtLeast(1),
+                                (rawH * scale).toInt().coerceAtLeast(1),
+                                Bitmap.Config.ARGB_8888
+                            )
+                            try {
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val out = ByteArrayOutputStream()
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, plan.jpegQuality, out)
+                                val data = out.toByteArray()
+                                if (jpegs.isNotEmpty() && totalBytes + data.size > budgetBytes) {
+                                    return@use
+                                }
+                                totalBytes += data.size
+                                jpegs += data
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return jpegs
     }
 
     private fun loadAudioPayload(
@@ -409,7 +514,11 @@ class StudioViewModel(
         return displayName to mime
     }
 
-    private fun readBoundedBytes(uri: Uri, maxBytes: Long): ByteArray {
+    private fun readBoundedBytes(
+        uri: Uri,
+        maxBytes: Long,
+        oversizeMessage: String = "File exceeds the 18 MB inline analysis limit. Please select a smaller file."
+    ): ByteArray {
         val resolver = app.contentResolver
         val stream = resolver.openInputStream(uri)
             ?: throw IllegalStateException("Could not open selected file.")
@@ -422,9 +531,7 @@ class StudioViewModel(
                 if (read <= 0) break
                 total += read
                 if (total > maxBytes) {
-                    throw IllegalArgumentException(
-                        "File exceeds the 18 MB inline analysis limit. Please select a smaller file."
-                    )
+                    throw IllegalArgumentException(oversizeMessage)
                 }
                 output.write(buffer, 0, read)
             }

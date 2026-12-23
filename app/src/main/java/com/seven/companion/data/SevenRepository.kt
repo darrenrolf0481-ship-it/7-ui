@@ -86,14 +86,70 @@ class SevenRepository(private val database: SevenDatabase) {
         title: String,
         body: String
     ): JournalEntity {
+        val cleanDate = date.trim()
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        val existing = journalDao.getByDate(cleanDate)
+        // Guard against accidental empty-body overwrites wiping an existing journal day
+        if (existing != null && cleanBody.isEmpty() && existing.body.isNotBlank()) {
+            return existing
+        }
         val entity = JournalEntity(
-            date = date.trim(),
-            title = title.trim(),
-            body = body.trim(),
+            date = cleanDate,
+            title = cleanTitle.ifEmpty { existing?.title.orEmpty() },
+            body = cleanBody,
             updatedAt = System.currentTimeMillis()
         )
         journalDao.upsert(entity)
         return entity
+    }
+
+    /**
+     * Append-or-create helper for assistant tool writes so calling `journal_write` multiple times
+     * on the same day never wipes earlier reflections or overwrites with empty text.
+     */
+    suspend fun appendOrCreateJournal(
+        date: String = LocalDate.now().toString(),
+        title: String,
+        body: String
+    ): Pair<JournalEntity, Boolean> {
+        val cleanDate = date.trim()
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        val existing = journalDao.getByDate(cleanDate)
+        if (existing == null) {
+            val created = JournalEntity(
+                date = cleanDate,
+                title = cleanTitle.ifEmpty { "Entry $cleanDate" },
+                body = cleanBody,
+                updatedAt = System.currentTimeMillis()
+            )
+            journalDao.upsert(created)
+            return created to true
+        }
+        if (cleanBody.isEmpty()) {
+            return existing to false
+        }
+        if (existing.body.contains(cleanBody, ignoreCase = false)) {
+            return existing to false
+        }
+        val mergedBody = if (existing.body.isBlank()) {
+            cleanBody
+        } else {
+            val heading = if (cleanTitle.isNotBlank() && !cleanTitle.equals(existing.title, ignoreCase = true)) {
+                "### $cleanTitle\n$cleanBody"
+            } else {
+                cleanBody
+            }
+            "${existing.body.trimEnd()}\n\n$heading"
+        }
+        val updated = existing.copy(
+            title = existing.title.ifBlank { cleanTitle.ifEmpty { "Entry $cleanDate" } },
+            body = mergedBody,
+            updatedAt = System.currentTimeMillis()
+        )
+        journalDao.upsert(updated)
+        return updated to true
     }
 
     suspend fun deleteJournal(date: String) = journalDao.deleteByDate(date)

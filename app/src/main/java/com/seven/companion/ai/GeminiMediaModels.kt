@@ -9,7 +9,8 @@ data class LoadedDocumentPayload(
     val kind: DocumentKind,
     val sizeBytes: Long,
     val rawBytes: ByteArray? = null,
-    val extractedText: String? = null
+    val extractedText: String? = null,
+    val renderedPageJpegs: List<ByteArray> = emptyList()
 )
 
 data class ExtractedField(

@@ -337,6 +337,24 @@ class GeminiMediaRepository {
         if (payload.kind == DocumentKind.PDF && payload.rawBytes != null) {
             inlineData(payload.rawBytes, OfficeDocumentExtractor.MIME_PDF)
             text(instruction)
+        } else if (payload.kind == DocumentKind.PDF && payload.renderedPageJpegs.isNotEmpty()) {
+            payload.renderedPageJpegs.forEach { jpeg ->
+                inlineData(jpeg, "image/jpeg")
+            }
+            val extracted = payload.extractedText.orEmpty()
+            if (extracted.isNotBlank()) {
+                text(
+                    """
+                    === UPLOADED PDF TEXT (${payload.displayName}) ===
+                    $extracted
+                    === END PDF TEXT ===
+
+                    $instruction
+                    """.trimIndent()
+                )
+            } else {
+                text(instruction)
+            }
         } else {
             val extracted = payload.extractedText.orEmpty()
             text(

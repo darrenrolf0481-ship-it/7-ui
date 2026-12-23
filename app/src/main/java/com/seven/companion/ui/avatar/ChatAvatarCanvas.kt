@@ -1,5 +1,6 @@
 package com.seven.companion.ui.avatar
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,20 +13,30 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.seven.companion.R
 import com.seven.companion.avatar.AvatarAttire
 import com.seven.companion.avatar.AvatarAura
 import com.seven.companion.avatar.AvatarConfig
@@ -140,6 +151,12 @@ fun ChatAvatarCanvas(
     isThinking: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val stormPigeonBitmap: ImageBitmap? = remember(context) {
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.seven_avatar_storm_pigeon)?.asImageBitmap()
+        }.getOrNull()
+    }
     val palette = resolvePalette(config.palette)
     val smoothEnergy by animateFloatAsState(
         targetValue = config.energy.coerceIn(0f, 1f),
@@ -242,17 +259,33 @@ fun ChatAvatarCanvas(
         )
 
         if (config.mode == AvatarMode.PORTRAIT) {
-            drawPortraitAvatar(
-                config = config,
-                palette = palette,
-                center = Offset(center.x, center.y + breathOffset * 0.55f),
-                radius = radius,
-                moodLift = moodLift,
-                eyeOpenness = eyeOpenness,
-                energy = smoothEnergy,
-                pulsePhase = pulsePhase,
-                highDetail = highDetail
-            )
+            if (stormPigeonBitmap != null) {
+                drawStormPigeonPortrait(
+                    bitmap = stormPigeonBitmap,
+                    config = config,
+                    palette = palette,
+                    center = center,
+                    radius = radius,
+                    moodLift = moodLift,
+                    energy = smoothEnergy,
+                    pulsePhase = pulsePhase,
+                    orbitDeg = orbitDeg,
+                    isThinking = isThinking,
+                    highDetail = highDetail
+                )
+            } else {
+                drawPortraitAvatar(
+                    config = config,
+                    palette = palette,
+                    center = Offset(center.x, center.y + breathOffset * 0.55f),
+                    radius = radius,
+                    moodLift = moodLift,
+                    eyeOpenness = eyeOpenness,
+                    energy = smoothEnergy,
+                    pulsePhase = pulsePhase,
+                    highDetail = highDetail
+                )
+            }
         } else {
             drawGeometricAvatar(
                 form = config.geometricForm,
@@ -305,6 +338,153 @@ fun ChatAvatarCanvas(
                 radius = radius * 1.03f,
                 center = center,
                 style = Stroke(width = if (highDetail) 2.4f else 1.5f)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawStormPigeonPortrait(
+    bitmap: ImageBitmap,
+    config: AvatarConfig,
+    palette: PaletteColors,
+    center: Offset,
+    radius: Float,
+    moodLift: Float,
+    energy: Float,
+    pulsePhase: Float,
+    orbitDeg: Float,
+    isThinking: Boolean,
+    highDetail: Boolean
+) {
+    val portraitRadius = radius * 0.94f
+    val clipCircle = Path().apply {
+        addOval(
+            Rect(
+                left = center.x - portraitRadius,
+                top = center.y - portraitRadius,
+                right = center.x + portraitRadius,
+                bottom = center.y + portraitRadius
+            )
+        )
+    }
+
+    val breathScale = 1.03f + sin(pulsePhase) * (0.015f + energy * 0.022f) + if (isThinking) 0.015f else 0f
+    val moodTilt = when (config.mood) {
+        AvatarMood.CURIOUS -> -3.5f + sin(pulsePhase) * 1.4f
+        AvatarMood.WARM -> 1.8f + sin(pulsePhase) * 1.0f
+        AvatarMood.ALERT -> -1.5f + sin(pulsePhase * 2f) * 1.2f
+        AvatarMood.MYSTIC -> sin(pulsePhase) * 2.2f
+        AvatarMood.FOCUSED -> 0.8f
+        AvatarMood.CALM -> sin(pulsePhase) * 0.8f
+    }
+
+    // Center-crop square biased slightly upward so the storm pigeon's eye, beak, iridescent neck & lightning shine
+    val imgW = bitmap.width
+    val imgH = bitmap.height
+    val side = minOf(imgW, imgH)
+    val srcX = ((imgW - side) / 2).coerceAtLeast(0)
+    val srcY = (((imgH - side) * 0.20f).toInt()).coerceIn(0, (imgH - side).coerceAtLeast(0))
+
+    val dstSizePx = (portraitRadius * 2f).toInt().coerceAtLeast(1)
+    val dstLeft = (center.x - portraitRadius).toInt()
+    val dstTop = (center.y - portraitRadius).toInt()
+
+    clipPath(clipCircle) {
+        scale(scale = breathScale, pivot = center) {
+            rotate(degrees = moodTilt, pivot = center) {
+                drawImage(
+                    image = bitmap,
+                    srcOffset = IntOffset(srcX, srcY),
+                    srcSize = IntSize(side, side),
+                    dstOffset = IntOffset(dstLeft, dstTop),
+                    dstSize = IntSize(dstSizePx, dstSizePx)
+                )
+            }
+        }
+
+        // Mood & Palette atmospheric rim lighting so every AI avatar control visibly transforms the Storm Pigeon
+        val moodTint = when (config.mood) {
+            AvatarMood.WARM -> Color(0xFFFFB300)
+            AvatarMood.ALERT -> Color(0xFFFF2A6D)
+            AvatarMood.MYSTIC -> Color(0xFFB84DFF)
+            AvatarMood.CURIOUS -> Color(0xFF00F3FF)
+            AvatarMood.FOCUSED -> palette.primary
+            AvatarMood.CALM -> palette.secondary
+        }
+        val washAlpha = (0.14f + energy * 0.14f + 0.05f * kotlin.math.abs(sin(pulsePhase))).coerceIn(0.08f, 0.34f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.0f to Color.Transparent,
+                0.62f to Color.Transparent,
+                0.88f to palette.primary.copy(alpha = washAlpha * 0.7f),
+                1.0f to moodTint.copy(alpha = washAlpha)
+            ),
+            radius = portraitRadius,
+            center = center
+        )
+
+        // PortraitStyle-driven finish overlays so style=cyber|ethereal|flowing|structured all have distinct looks
+        when (config.portraitStyle) {
+            PortraitStyle.CYBER -> {
+                val arcAlpha = (0.35f + energy * 0.35f + 0.18f * kotlin.math.abs(sin(pulsePhase * 1.6f))).coerceAtMost(0.85f)
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(Color.Transparent, palette.primary.copy(alpha = arcAlpha), palette.highlight.copy(alpha = arcAlpha), Color.Transparent),
+                        center = center
+                    ),
+                    startAngle = (orbitDeg * 1.4f) % 360f,
+                    sweepAngle = 70f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - portraitRadius * 0.92f, center.y - portraitRadius * 0.92f),
+                    size = Size(portraitRadius * 1.84f, portraitRadius * 1.84f),
+                    style = Stroke(width = if (highDetail) 2.4f else 1.5f, cap = StrokeCap.Round)
+                )
+            }
+            PortraitStyle.ETHEREAL -> {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to palette.highlight.copy(alpha = 0.06f + energy * 0.08f),
+                        0.75f to palette.secondary.copy(alpha = 0.10f),
+                        1.0f to palette.primary.copy(alpha = 0.24f)
+                    ),
+                    radius = portraitRadius,
+                    center = center
+                )
+            }
+            PortraitStyle.FLOWING -> {
+                drawArc(
+                    brush = Brush.linearGradient(
+                        listOf(palette.primary.copy(alpha = 0.42f), palette.secondary.copy(alpha = 0.36f))
+                    ),
+                    startAngle = 195f + sin(pulsePhase) * 18f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - portraitRadius * 0.90f, center.y - portraitRadius * 0.90f),
+                    size = Size(portraitRadius * 1.80f, portraitRadius * 1.80f),
+                    style = Stroke(width = if (highDetail) 2.2f else 1.3f, cap = StrokeCap.Round)
+                )
+            }
+            PortraitStyle.STRUCTURED -> {
+                drawCircle(
+                    color = palette.primary.copy(alpha = 0.32f + moodLift * 0.08f),
+                    radius = portraitRadius * 0.92f,
+                    center = center,
+                    style = Stroke(width = if (highDetail) 2.0f else 1.2f)
+                )
+            }
+        }
+
+        // Subtle inner glass vignette
+        if (highDetail) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.74f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = 0.36f),
+                    center = center,
+                    radius = portraitRadius
+                ),
+                radius = portraitRadius,
+                center = center
             )
         }
     }

@@ -45,11 +45,6 @@ class EncryptedSettingsManagerTest {
         assertFalse(snap.mcpEnabled)
         assertFalse(snap.discordEnabled)
         assertFalse(snap.hasLlmApiKey)
-        assertFalse(snap.elevenLabsEnabled)
-        assertEquals("", snap.elevenLabsVoiceId)
-        assertEquals("eleven_multilingual_v2", snap.elevenLabsModelId)
-        assertTrue(snap.elevenLabsFallbackToDevice)
-        assertFalse(snap.hasElevenLabsApiKey)
     }
 
     @Test
@@ -70,7 +65,6 @@ class EncryptedSettingsManagerTest {
                 allowedChannelId = "987654321098765432"
             ).isValid
         )
-        manager.saveElevenLabsApiKey("sk_elevenlabs_secret_0006")
 
         assertTrue(manager.state.value.hasLlmApiKey)
         assertTrue(manager.state.value.hasSupermemoryKey)
@@ -78,7 +72,6 @@ class EncryptedSettingsManagerTest {
         assertTrue(manager.state.value.hasGithubPat)
         assertTrue(manager.state.value.hasMcpToken)
         assertTrue(manager.state.value.hasDiscordBotToken)
-        assertTrue(manager.state.value.hasElevenLabsApiKey)
 
         manager.clearSecrets()
 
@@ -90,14 +83,12 @@ class EncryptedSettingsManagerTest {
         assertFalse(cleared.hasGithubPat)
         assertFalse(cleared.hasMcpToken)
         assertFalse(cleared.hasDiscordBotToken)
-        assertFalse(cleared.hasElevenLabsApiKey)
         assertEquals("", manager.getLlmApiKey())
         assertEquals("", manager.getSupermemoryApiKey())
         assertEquals("", manager.getPerplexityApiKey())
         assertEquals("", manager.getGithubPat())
         assertEquals("", manager.getMcpAuthToken())
         assertEquals("", manager.getDiscordBotToken())
-        assertEquals("", manager.getElevenLabsApiKey())
     }
 
     @Test
@@ -116,65 +107,5 @@ class EncryptedSettingsManagerTest {
         manager.clearSecrets()
         assertEquals(AppThemeMode.LIGHT, manager.state.value.themeMode)
         assertTrue(manager.state.value.dynamicColorEnabled)
-    }
-
-    @Test
-    fun elevenLabsApiKeySavesMasksAndClears() {
-        val store = InMemorySecureStore()
-        val manager = EncryptedSettingsManager(store)
-
-        manager.saveElevenLabsApiKey("   ")
-        assertFalse(manager.state.value.hasElevenLabsApiKey)
-        assertEquals("", manager.getElevenLabsApiKey())
-
-        manager.saveElevenLabsApiKey("  sk_elevenlabs_voice_987654  ")
-        val saved = EncryptedSettingsManager(store)
-        assertTrue(saved.state.value.hasElevenLabsApiKey)
-        assertEquals("sk_••••••••654", saved.state.value.maskedElevenLabsApiKey)
-        assertEquals("sk_elevenlabs_voice_987654", saved.getElevenLabsApiKey())
-
-        saved.clearElevenLabsApiKey()
-        assertFalse(saved.state.value.hasElevenLabsApiKey)
-        assertFalse(saved.state.value.elevenLabsEnabled)
-        assertEquals("", saved.state.value.maskedElevenLabsApiKey)
-        assertEquals("", saved.getElevenLabsApiKey())
-    }
-
-    @Test
-    fun elevenLabsConfigValidatesVoiceIdAndPersists() {
-        val store = InMemorySecureStore()
-        val manager = EncryptedSettingsManager(store)
-
-        assertFalse(
-            manager.saveElevenLabsConfig(
-                enabled = true,
-                voiceId = "../bad/id",
-                modelId = "eleven_flash_v2_5",
-                apiKey = "sk_el_1234567890",
-                fallbackToDevice = false
-            ).isValid
-        )
-        assertFalse(manager.state.value.elevenLabsEnabled)
-
-        assertTrue(
-            manager.saveElevenLabsConfig(
-                enabled = true,
-                voiceId = "21m00Tcm4TlvDq8ikWAM",
-                modelId = "eleven_flash_v2_5",
-                apiKey = "sk_el_1234567890",
-                fallbackToDevice = false
-            ).isValid
-        )
-
-        val reloaded = EncryptedSettingsManager(store)
-        assertTrue(reloaded.state.value.elevenLabsEnabled)
-        assertEquals("21m00Tcm4TlvDq8ikWAM", reloaded.state.value.elevenLabsVoiceId)
-        assertEquals("eleven_flash_v2_5", reloaded.state.value.elevenLabsModelId)
-        assertFalse(reloaded.state.value.elevenLabsFallbackToDevice)
-        assertTrue(reloaded.state.value.hasElevenLabsApiKey)
-
-        reloaded.clearElevenLabsApiKey()
-        assertFalse(reloaded.state.value.elevenLabsEnabled)
-        assertFalse(reloaded.state.value.hasElevenLabsApiKey)
     }
 }

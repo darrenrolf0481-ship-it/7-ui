@@ -370,7 +370,7 @@ fun MemoryVaultScreen(
                             Text("Upload Document (Text, PDF, Image, Audio…)", style = MaterialTheme.typography.labelMedium)
                         }
                         Text(
-                            text = "Documents stay locally (up to 5 MB each) and export outside the APK in SAF backups. Camera stays RAM-only.",
+                            text = "Documents stay locally (up to 100 MB each) and export outside the APK in SAF backups. Camera stays RAM-only.",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant
                         )

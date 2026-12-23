@@ -478,7 +478,7 @@ private fun DocumentHeroEmptyCard(onPickFile: () -> Unit) {
             }
 
             Text(
-                text = "Files up to 18 MB • Zero storage permissions required (Android SAF)",
+                text = "Files up to 100 MB • Zero storage permissions required (Android SAF)",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant
             )

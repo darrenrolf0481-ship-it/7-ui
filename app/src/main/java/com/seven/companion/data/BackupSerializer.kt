@@ -212,7 +212,7 @@ object BackupSerializer {
 
     /** Skip loading an entire vault into memory if Base64 alone exceeds the inline budget. */
     internal fun canEmbedDocuments(documents: List<DocumentEntity>): Boolean =
-        documents.all { it.byteSize in 1L..DocumentStorageManager.MAX_DOCUMENT_BYTES.toLong() } &&
+        documents.all { it.byteSize in 1L..DocumentStorageManager.MAX_INLINE_BACKUP_DOCUMENT_BYTES.toLong() } &&
             documents.sumOf { ((it.byteSize + 2) / 3) * 4 } <= MAX_INLINE_JSON_BYTES
 
     fun buildObsidianExport(

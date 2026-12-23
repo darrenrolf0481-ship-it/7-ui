@@ -11,10 +11,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 
 // ── Domain Models ─────────────────────────────────────────────────────
@@ -111,6 +114,10 @@ class ConditionActionEngine(
     private val parentScope: CoroutineScope
 ) {
     private val rules = mutableListOf<Rule>()
+    private val _lastTriggeredRule = MutableStateFlow<String?>(null)
+    val lastTriggeredRule: StateFlow<String?> = _lastTriggeredRule.asStateFlow()
+    private val _triggerCount = AtomicInteger(0)
+    val triggerCount: Int get() = _triggerCount.get()
 
     class Rule(
         val id: String,
@@ -120,45 +127,59 @@ class ConditionActionEngine(
         val condition: (SensoryPerception, HormonalProfile, Float) -> Boolean,
         val action: suspend () -> Unit
     ) {
-        private var lastExecuted = 0L
-        fun isReady() = System.currentTimeMillis() - lastExecuted >= cooldownMs
-        fun onExecuted() { lastExecuted = System.currentTimeMillis() }
+        private val lastExecuted = AtomicLong(0L)
+
+        fun isReady(nowMs: Long = System.currentTimeMillis()): Boolean {
+            val prev = lastExecuted.get()
+            return prev == 0L || (nowMs - prev) >= cooldownMs
+        }
+
+        fun tryAcquireCooldown(nowMs: Long = System.currentTimeMillis()): Boolean {
+            while (true) {
+                val prev = lastExecuted.get()
+                if (prev != 0L && (nowMs - prev) < cooldownMs) return false
+                if (lastExecuted.compareAndSet(prev, nowMs)) return true
+            }
+        }
+
+        fun onExecuted() {
+            lastExecuted.set(System.currentTimeMillis())
+        }
     }
 
     data class EvaluationReport(val triggered: List<String>, val errors: List<String>)
 
     fun rule(block: RuleBuilder.() -> Unit) {
         val b = RuleBuilder().apply(block)
-        val r = Rule(
-            id = b.id ?: "rule_${rules.size}",
-            priority = b.priority,
-            cooldownMs = b.cooldownMs,
-            oneShot = b.oneShot,
-            condition = b.condition,
-            action = b.action
-        )
-        synchronized(rules) { rules.add(r) }
-    }
-
-    suspend fun evaluate(perception: SensoryPerception, hormones: HormonalProfile, phi: Float): EvaluationReport {
-        return synchronized(rules) {
-            evaluateRules(perception, hormones, phi)
+        synchronized(rules) {
+            val r = Rule(
+                id = b.id ?: "rule_${rules.size}",
+                priority = b.priority,
+                cooldownMs = b.cooldownMs,
+                oneShot = b.oneShot,
+                condition = b.condition,
+                action = b.action
+            )
+            rules.add(r)
         }
     }
 
-    private fun evaluateRules(perception: SensoryPerception, hormones: HormonalProfile, phi: Float): EvaluationReport {
-        val sorted = rules.sortedByDescending { it.priority }
+    suspend fun evaluate(perception: SensoryPerception, hormones: HormonalProfile, phi: Float): EvaluationReport {
+        val sorted = synchronized(rules) { rules.sortedByDescending { it.priority } }
         val errors = mutableListOf<String>()
         val triggered = mutableListOf<String>()
+        val nowMs = System.currentTimeMillis()
 
         for (rule in sorted) {
-            if (!rule.isReady()) continue
+            if (!rule.isReady(nowMs)) continue
             if (rule.condition(perception, hormones, phi)) {
+                if (!rule.tryAcquireCooldown(nowMs)) continue
                 try {
                     parentScope.launch(dispatcher) { rule.action() }
                     triggered += rule.id
-                    rule.onExecuted()
-                    if (rule.oneShot) rules.remove(rule)
+                    _lastTriggeredRule.value = rule.id
+                    _triggerCount.incrementAndGet()
+                    if (rule.oneShot) synchronized(rules) { rules.remove(rule) }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     errors += "${rule.id}: ${e.message}"
@@ -204,6 +225,7 @@ class CentralNervousSystem(
     private val timeoutCount = AtomicInteger(0)
 
     private val logicEngine = ConditionActionEngine(defaultDispatcher, scope)
+    val lastTriggeredRule: StateFlow<String?> = logicEngine.lastTriggeredRule
 
     init {
         initRules()
@@ -269,6 +291,7 @@ class CentralNervousSystem(
             val response = executeReflex(raw, startTime, emotionalContext.hormonalProfile)
             memory.store(raw, emotionalContext.valence)
             updateOperatingMode(emotionalContext)
+            consecutiveErrors.set(0)
             // Observability only: rules do not affect the returned response
             scope.launch(defaultDispatcher) {
                 val perception = createPerception(raw, emotionalContext.arousal)
@@ -397,11 +420,18 @@ class CentralNervousSystem(
 
     private suspend fun enrichWithPythonAnalysis(decision: CognitiveDecision, stimulus: RawStimulus): CognitiveDecision {
         val bridge = pythonBridge ?: return decision
-        val result = bridge.execute(
-            "analyze_stimulus.py",
-            mapOf("type" to stimulus.type.name, "magnitude" to stimulus.magnitude)
-        )
-        return decision.copy(reasoning = "${decision.reasoning} | Python: ${result.getOrNull() ?: "unavailable"}")
+        val innerTimeoutMs = minOf(config.processingTimeoutMs / 2L, 2_000L).coerceAtLeast(250L)
+        return try {
+            withTimeout(innerTimeoutMs) {
+                val result = bridge.execute(
+                    "analyze_stimulus.py",
+                    mapOf("type" to stimulus.type.name, "magnitude" to stimulus.magnitude)
+                )
+                decision.copy(reasoning = "${decision.reasoning} | Python: ${result.getOrNull() ?: "unavailable"}")
+            }
+        } catch (_: TimeoutCancellationException) {
+            decision.copy(reasoning = "${decision.reasoning} | Python: timeout")
+        }
     }
 
     private fun throttleDelayMs(): Long {
@@ -430,6 +460,7 @@ class CentralNervousSystem(
         "reflex_responses" to reflexCount.get(),
         "cognitive_processed" to processedCount.get(),
         "timeouts" to timeoutCount.get(),
+        "rules_triggered" to logicEngine.triggerCount,
         "current_mode" to _operatingMode.value.ordinal
     )
 }

@@ -14,8 +14,11 @@ class SevenToolExecutionBackend(
     private val hapticFeedbackManager: HapticFeedbackManager,
     private val externalToolClients: ExternalToolClients,
     private val documentStorageManager: DocumentStorageManager? = null,
-    private val appContext: android.content.Context? = null
+    private val appContext: android.content.Context? = null,
+    private val bioContextProvider: () -> String = { "" }
 ) : ToolExecutionBackend {
+
+    override suspend fun getLiveBioContext(): String = bioContextProvider()
 
     override suspend fun getPinnedAndRecentMemories(): String {
         val all = repository.getAllMemoriesSnapshot()
@@ -74,11 +77,17 @@ class SevenToolExecutionBackend(
         }
     }
 
-    override suspend fun documentRead(idOrName: String, offset: Int, maxChars: Int): String {
+    override suspend fun documentRead(
+        idOrName: String,
+        offset: Int,
+        maxChars: Int,
+        startPage: Int?,
+        endPage: Int?
+    ): String {
         val doc = repository.findDocumentByIdOrName(idOrName)
             ?: return "No uploaded document found matching '$idOrName'."
         val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
-        val fullText = (documentStorageManager?.readFullText(doc) ?: doc.extractedText)
+        val fullText = (documentStorageManager?.readFullText(doc, startPage = startPage, endPage = endPage) ?: doc.extractedText)
         val safeMax = maxChars.coerceIn(1_000, DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
         val safeOffset = offset.coerceIn(0, fullText.length)
         val endIndex = minOf(fullText.length, safeOffset + safeMax)
@@ -117,8 +126,15 @@ class SevenToolExecutionBackend(
 
     override suspend fun journalWrite(date: String?, title: String, body: String): String {
         val targetDate = resolveEntryDate(date) ?: return "ERROR: date must be a real calendar date in YYYY-MM-DD form."
-        val saved = repository.saveJournal(date = targetDate, title = title, body = body)
-        return "Saved journal entry for ${saved.date} ('${saved.title}')."
+        if (title.isBlank() && body.isBlank()) {
+            return "ERROR: journal_write requires a non-empty title or body."
+        }
+        val (saved, changed) = repository.appendOrCreateJournal(date = targetDate, title = title, body = body)
+        return if (changed) {
+            "Saved journal entry for ${saved.date} ('${saved.title}')."
+        } else {
+            "Journal entry for ${saved.date} already contains this content (preserved existing entry)."
+        }
     }
 
     override suspend fun dreamLogRead(query: String?): String {

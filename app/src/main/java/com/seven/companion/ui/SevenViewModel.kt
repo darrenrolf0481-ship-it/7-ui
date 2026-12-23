@@ -65,7 +65,7 @@ private data class WidgetSyncCounts(
 
 class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
-    internal val brain = SevenBrain(viewModelScope, app.getSystemService(PowerManager::class.java))
+    internal val brain: SevenBrain = app.brain
 
     val chatMessages: StateFlow<List<ChatMessageEntity>> = app.repository.chatMessages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -354,7 +354,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             return false
         }
 
-        brain.onChatMessage(text.length, snapshot != null || attachments.isNotEmpty())
+        brain.onChatMessage(text, snapshot != null || attachments.isNotEmpty(), source = "chat")
         _isSending.value = true
         _agentProgress.value = null
         activeChatJob = viewModelScope.launch {

@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import java.util.Locale
 
 interface ToolExecutionBackend {
+    suspend fun getLiveBioContext(): String = ""
     suspend fun getPinnedAndRecentMemories(): String
     suspend fun getRecentJournals(): String
     suspend fun getRecentDreamLogs(): String
@@ -24,7 +25,9 @@ interface ToolExecutionBackend {
     suspend fun documentRead(
         idOrName: String,
         offset: Int = 0,
-        maxChars: Int = com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS
+        maxChars: Int = com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS,
+        startPage: Int? = null,
+        endPage: Int? = null
     ): String = "Document not found."
     suspend fun journalRead(date: String?): String
     suspend fun journalWrite(date: String?, title: String, body: String): String
@@ -148,12 +151,14 @@ class ToolCallingOrchestrator(
             )
             list += LlmToolDefinition(
                 name = TOOL_DOCUMENT_READ,
-                description = "Read extracted text, notes, and metadata of a user-uploaded document by ID or filename (up to 120,000 chars per call; pass offset to continue longer docs).",
+                description = "Read extracted text (including page-by-page PDF text), notes, and metadata of a user-uploaded document by ID or filename (up to 120,000 chars per call; pass offset or PDF start_page/end_page to navigate long docs).",
                 parametersSchema = objectSchema(
                     properties = mapOf(
                         "id_or_name" to stringProp("Document ID (or prefix) or filename"),
                         "offset" to mapOf("type" to "integer", "description" to "Optional character offset to continue reading large documents (default 0)"),
-                        "max_chars" to mapOf("type" to "integer", "description" to "Optional max characters to return (up to 120000)")
+                        "max_chars" to mapOf("type" to "integer", "description" to "Optional max characters to return (up to 120000)"),
+                        "start_page" to mapOf("type" to "integer", "description" to "Optional 1-based start page for PDF documents"),
+                        "end_page" to mapOf("type" to "integer", "description" to "Optional 1-based end page for PDF documents")
                     ),
                     required = listOf("id_or_name")
                 )
@@ -401,12 +406,17 @@ class ToolCallingOrchestrator(
         hasEnabledTools: Boolean = false
     ): String = buildString {
         appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
+        val bioContext = backend.getLiveBioContext().trim()
+        if (bioContext.isNotEmpty()) {
+            appendLine(bioContext)
+        }
         if (settings.allowAiAvatarControl) {
             val hapticHint = if (settings.sensorHapticsEnabled) ", haptic=heartbeat|nudge|spark" else ""
             appendLine(
-                "You may optionally include an avatar directive tag such as " +
-                    "[[avatar: mood=focused, palette=neon_cyan, aura=halo_ring, energy=0.7, phi=0.72$hapticHint]] " +
-                    "which updates the resonance glow & avatar and is hidden from the user."
+                "Your portrait avatar is your canon Storm Pigeon form (and you can also switch mode=geometric). " +
+                    "You may optionally include an avatar directive tag such as " +
+                    "[[avatar: mode=portrait|geometric, style=cyber|ethereal|flowing|structured, mood=calm|focused|warm|curious|alert|mystic, palette=neon_cyan|cosmic_violet|amber_pulse|emerald_void|crimson_synth|silver_lunar, aura=none|halo_ring|orbit_particles|solar_flare|prism_shield, energy=0.7, phi=0.72$hapticHint]] " +
+                    "which updates your avatar styling, resonance glow, and aura and is hidden from the user."
             )
         }
         if (settings.includeMemoryContext) {
@@ -713,12 +723,18 @@ class ToolCallingOrchestrator(
                         ?: args["max_chars"]?.toString()?.toIntOrNull()
                         ?: com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
                         .coerceIn(1_000, com.seven.companion.data.DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
+                    val startPage = ((args["start_page"] as? Number)?.toInt()
+                        ?: args["start_page"]?.toString()?.toIntOrNull())?.coerceAtLeast(1)
+                    val endPage = ((args["end_page"] as? Number)?.toInt()
+                        ?: args["end_page"]?.toString()?.toIntOrNull())?.coerceAtLeast(1)
                     finish(
                         DiagnosticAction.TOOL_DOCUMENT_READ,
                         backend.documentRead(
                             idOrName = args["id_or_name"]?.toString().orEmpty(),
                             offset = offset,
-                            maxChars = maxChars
+                            maxChars = maxChars,
+                            startPage = startPage,
+                            endPage = endPage
                         )
                     )
                 }

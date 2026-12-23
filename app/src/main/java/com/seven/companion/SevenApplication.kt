@@ -1,8 +1,10 @@
 package com.seven.companion
 
 import android.app.Application
+import android.os.PowerManager
 import com.seven.companion.background.SevenBackgroundScheduler
 import com.seven.companion.background.SevenNotificationManager
+import com.seven.companion.bio.SevenBrain
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.SafBackupManager
 import com.seven.companion.data.SevenDatabase
@@ -19,6 +21,10 @@ import com.seven.companion.security.DiagnosticLog
 import com.seven.companion.security.EncryptedSettingsManager
 import com.seven.companion.sensors.HapticFeedbackManager
 import com.seven.companion.sensors.PhoneSensorsManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 class SevenApplication : Application() {
@@ -51,6 +57,9 @@ class SevenApplication : Application() {
         private set
     lateinit var documentStorageManager: DocumentStorageManager
         private set
+    lateinit var brain: SevenBrain
+        private set
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
@@ -75,13 +84,20 @@ class SevenApplication : Application() {
         externalToolClients = ExternalToolClients(httpClient, settingsManager, diagnosticLog)
         llmClient = OpenAiCompatibleLlmClient(httpClient, diagnosticLog)
 
+        brain = SevenBrain(
+            scope = appScope,
+            powerManager = getSystemService(PowerManager::class.java)
+        )
+        appScope.launch { brain.runTicks() }
+
         val backend = SevenToolExecutionBackend(
             repository = repository,
             sensorsManager = sensorsManager,
             hapticFeedbackManager = hapticFeedbackManager,
             externalToolClients = externalToolClients,
             documentStorageManager = documentStorageManager,
-            appContext = this.applicationContext
+            appContext = this.applicationContext,
+            bioContextProvider = { brain.formatLiveBioContext() }
         )
         orchestrator = ToolCallingOrchestrator(llmClient, backend, diagnosticLog)
         safBackupManager = SafBackupManager(this, repository, diagnosticLog, documentStorageManager)

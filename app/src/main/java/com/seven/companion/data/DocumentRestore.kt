@@ -34,23 +34,29 @@ internal suspend fun <T> restoreDocuments(
             require(record.byteSize in 1L..DocumentStorageManager.MAX_DOCUMENT_BYTES.toLong()) {
                 "Invalid document size in backup."
             }
-            val bytes = if (record.contentBase64 != null) {
-                try {
+            val file = File.createTempFile("restored-", ".bin", directory)
+            staged.add(file)
+            val writtenSize = if (record.contentBase64 != null) {
+                val bytes = try {
                     Base64.getDecoder().decode(record.contentBase64)
                 } catch (e: IllegalArgumentException) {
                     throw IllegalArgumentException("Invalid document data in backup.", e)
                 }
+                file.writeBytes(bytes)
+                bytes.size.toLong()
             } else {
                 val name = BackupSerializer.externalDocumentFilename(record.id, record.fileName)
                 require(externalNames.add(name.lowercase())) { "Backup contains duplicate document filenames." }
-                openExternal?.invoke(name)?.use { DocumentStorageManager.readBytesBounded(it) }
-                    ?: error("A file is missing. Select the matching Obsidian/Documents folder.")
+                openExternal?.invoke(name)?.use { input ->
+                    DocumentStorageManager.copyStreamBounded(
+                        stream = input,
+                        targetFile = file,
+                        maxBytes = DocumentStorageManager.MAX_DOCUMENT_BYTES.toLong(),
+                        oversizeMessage = DocumentStorageManager.OVERSIZE_MESSAGE
+                    )
+                } ?: error("A file is missing. Select the matching Obsidian/Documents folder.")
             }
-            require(bytes.size.toLong() == record.byteSize) { "Document size does not match the backup." }
-
-            val file = File.createTempFile("restored-", ".bin", directory)
-            staged.add(file)
-            file.writeBytes(bytes)
+            require(writtenSize == record.byteSize) { "Document size does not match the backup." }
             val mime = record.mimeType.ifBlank { DocumentStorageManager.inferMimeFromFileName(record.fileName) }
             DocumentEntity(
                 id = id,
