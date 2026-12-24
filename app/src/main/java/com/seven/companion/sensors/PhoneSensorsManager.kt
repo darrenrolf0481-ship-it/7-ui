@@ -321,7 +321,6 @@ class PhoneSensorsManager(
                 text = validated,
                 model = snap.eistTtsModel,
                 voice = snap.eistTtsVoice,
-                speed = liveVocalParams.speechRate,
                 responseFormat = EistTtsClient.DEFAULT_FORMAT
             )
             if (eistResult.isSuccess) {
@@ -329,7 +328,8 @@ class PhoneSensorsManager(
                 val playResult = playAudioBytesOnce(
                     audioBytes = audio.bytes,
                     extension = audio.format,
-                    volume = liveVocalParams.volume
+                    volume = liveVocalParams.volume,
+                    playbackSpeed = liveVocalParams.speechRate
                 )
                 if (playResult.isSuccess) {
                     diagnosticLog.record(DiagnosticAction.SENSOR_TTS, true)
@@ -356,7 +356,8 @@ class PhoneSensorsManager(
     private suspend fun playAudioBytesOnce(
         audioBytes: ByteArray,
         extension: String = "mp3",
-        volume: Float = 1.0f
+        volume: Float = 1.0f,
+        playbackSpeed: Float = 1.0f
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val safeExt = extension.lowercase().takeIf { it in setOf("mp3", "wav", "ogg", "opus") } ?: "mp3"
         val tempFile = File(context.cacheDir, "seven_tts_${UUID.randomUUID()}.$safeExt")
@@ -364,6 +365,7 @@ class PhoneSensorsManager(
         try {
             tempFile.writeBytes(audioBytes)
             val clampedVol = volume.coerceIn(0.1f, 1.0f)
+            val clampedSpeed = playbackSpeed.coerceIn(0.65f, 1.45f)
             withTimeout(45_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     val mp = MediaPlayer()
@@ -388,6 +390,9 @@ class PhoneSensorsManager(
                         true
                     }
                     mp.prepare()
+                    if (kotlin.math.abs(clampedSpeed - 1.0f) >= 0.01f) {
+                        runCatching { mp.playbackParams = mp.playbackParams.setSpeed(clampedSpeed) }
+                    }
                     mp.start()
                     cont.invokeOnCancellation {
                         runCatching { if (mp.isPlaying) mp.stop() }

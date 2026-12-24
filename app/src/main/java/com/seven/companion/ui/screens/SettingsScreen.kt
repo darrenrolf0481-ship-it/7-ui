@@ -649,7 +649,7 @@ fun SettingsScreen(
                     ) {
                         ToggleRow(
                             title = "Primary Cloud Voice: Éist API",
-                            subtitle = "OpenAI-compatible /v1/audio/speech (no card required). Speed & volume track live CNS modulation when enabled.",
+                            subtitle = "AI voice by Éist (eist.app) · /v1/audio/speech (no card required). Biometric speed & volume modulate local playback.",
                             checked = settings.eistTtsEnabled,
                             onCheckedChange = { enabled ->
                                 viewModel.saveEistTtsConfig(
@@ -699,6 +699,15 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("eist_model_input")
+                        )
+                        OutlinedTextField(
+                            value = eistVoice,
+                            onValueChange = { eistVoice = it },
+                            label = { Text("Voice ID (e.g. af_heart, af_nova, bf_emma, am_michael)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("eist_voice_input")
                         )
                         @OptIn(ExperimentalLayoutApi::class)
                         FlowRow(

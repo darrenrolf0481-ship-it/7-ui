@@ -114,7 +114,7 @@ class EistTtsAndBiometricVoiceTest {
                 apiKey = secretKey,
                 text = "Seven online.",
                 model = "eist-1",
-                voice = "nova",
+                voice = "af_heart",
                 speed = 0.88f,
                 responseFormat = "mp3"
             )
@@ -124,9 +124,9 @@ class EistTtsAndBiometricVoiceTest {
             assertTrue(wire.startsWith("POST /v1/audio/speech"))
             assertTrue(wire.contains("Bearer $secretKey"))
             assertTrue(wire.contains("\"model\":\"eist-1\""))
-            assertTrue(wire.contains("\"voice\":\"nova\""))
+            assertTrue(wire.contains("\"voice\":\"af_heart\""))
             assertTrue(wire.contains("\"input\":\"Seven online.\""))
-            assertTrue(wire.contains("\"speed\":0.88"))
+            assertFalse("Must omit speed field so Éist never refuses with HTTP 400", wire.contains("\"speed\""))
 
             val fail = client.synthesizeSpeech(
                 rawBaseUrl = "http://127.0.0.1:$port/v1",
@@ -258,5 +258,31 @@ class EistTtsAndBiometricVoiceTest {
         assertFalse(mgr.state.value.eistTtsEnabled)
         assertFalse(mgr.state.value.hasEistTtsApiKey)
         assertEquals("", mgr.getEistTtsApiKey())
+    }
+
+    @Test
+    fun eistClientParsesOpenAiErrorsAndSplitsLongInputsWithinLimits() {
+        val client = EistTtsClient(HttpClientFactory.createStandardClient())
+
+        val speedErr = client.parseErrorDetail(
+            httpCode = 400,
+            rawBody = """{"error":{"message":"A speed other than 1 is not available yet.","code":"invalid_request"}}"""
+        )
+        assertEquals("invalid_request", speedErr.code)
+        assertTrue(speedErr.userMessage.contains("invalid_request"))
+        assertTrue(speedErr.userMessage.contains("speed other than 1"))
+
+        val dailyErr = client.parseErrorDetail(
+            httpCode = 429,
+            rawBody = """{"error":{"message":"Daily limit reached","code":"daily_limit_reached","resets_at_ms":1798070400000,"fit_s":42.5}}"""
+        )
+        assertEquals("daily_limit_reached", dailyErr.code)
+        assertTrue(dailyErr.userMessage.contains("daily limit reached", ignoreCase = true))
+        assertTrue(dailyErr.userMessage.contains("Remaining fit: 42s"))
+
+        val manySentences = (1..300).joinToString(" ") { "Sentence $it." }
+        val chunks = EistTtsClient.splitInputChunks(manySentences)
+        assertTrue("Expected >1 chunk for 300 sentences", chunks.size >= 2)
+        assertTrue(chunks.all { it.length <= EistTtsClient.MAX_INPUT_CHARS })
     }
 }

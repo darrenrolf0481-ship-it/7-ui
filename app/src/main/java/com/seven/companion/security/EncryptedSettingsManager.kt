@@ -200,7 +200,7 @@ data class AppSettingsSnapshot(
         val DEFAULT_WEB_SEARCH_PROVIDER = WebSearchProvider.FREE_WEB
         const val DEFAULT_EIST_TTS_ENDPOINT = "https://speech.eist.app/v1"
         const val DEFAULT_EIST_TTS_MODEL = "eist-1"
-        const val DEFAULT_EIST_TTS_VOICE = "nova"
+        const val DEFAULT_EIST_TTS_VOICE = "af_heart"
         const val DEFAULT_AGENTIC_MAX_ROUNDS = 12
         const val MIN_AGENTIC_MAX_ROUNDS = 4
         const val MAX_AGENTIC_MAX_ROUNDS = 16

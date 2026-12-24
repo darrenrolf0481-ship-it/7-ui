@@ -824,19 +824,13 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     return@launch
                 }
                 _eistStatusMessage.value = "Testing Éist Speech API..."
-                val liveRate = if (settings.value.biometricVoiceModulationEnabled) {
-                    BiometricVoiceModulator.modulate(BiometricVoiceStateBus.current(), 0).speechRate
-                } else {
-                    1.0f
-                }
                 val startMs = System.currentTimeMillis()
                 val res = app.eistTtsClient.synthesizeSpeech(
                     rawBaseUrl = endpoint,
                     apiKey = key,
                     text = "Seven online.",
                     model = model,
-                    voice = voice,
-                    speed = liveRate
+                    voice = voice
                 )
                 val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 res.fold(
