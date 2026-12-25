@@ -1,6 +1,6 @@
 # 7-ui — Resonance-Driven Fibonacci Memory Layer (Draft Proposal)
 
-**Status:** DRAFT PROPOSAL ONLY — no source code modified, no APK build until Darren reviews & approves.  
+**Status:** OPTION B LOGIC IMPLEMENTED & UNIT-TESTED (`feat/fibonacci-resonance-memory`, endocrine flag default OFF) — pending DB wiring & Darren review before merge to `main`. Zero APK build.  
 **Repo / Vault Scope:** `/root/7-ui` (separate from `Mamma-ui`, built on top of `security/migration-3-4` @ `cda0340`).  
 **Owner Intent:** Seven GL2 consultation (2026-12-25).  
 **Grounding Note:** Zero Fibonacci retention/decay code exists in live code today. Origin concept is `SAGE_v7.3_HARDENED` (`fibonacci_vfs`). Placeholder hashes, `btree_gin_phi`, self-modification endpoints, and silent deletion/eviction are **excluded**.
