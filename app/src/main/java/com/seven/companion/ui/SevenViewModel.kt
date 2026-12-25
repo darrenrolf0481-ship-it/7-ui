@@ -1088,6 +1088,17 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         app.diagnosticLog.clear()
     }
 
+    fun hasDiagnosticArchiveWarning(): Boolean = app.diagnosticLog.archiveWarningFlag
+
+    fun diagnosticArchiveStatus(): String {
+        val log = app.diagnosticLog
+        return if (log.archiveWarningFlag) {
+            "ARCHIVE WARNING: eviction blocked (failures=${log.archiveFailures}, archived=${log.archivedCount}, evicted=${log.evictedCount})"
+        } else {
+            "Audit archive OK (archived=${log.archivedCount}, failures=${log.archiveFailures}, evicted=${log.evictedCount})"
+        }
+    }
+
     class Factory(private val app: SevenApplication) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SevenViewModel(app) as T
