@@ -95,17 +95,54 @@ object DiagnosticRedactor {
         DiagnosticAction.entries.any { it.code == code }
 }
 
-class DiagnosticLog(private val maxEntries: Int = 100) {
+class DiagnosticLog(
+    private val maxEntries: Int = 100,
+    private val archiveDir: java.io.File? = null,
+    private val archiveWriter: com.seven.companion.data.AuditArchiveWriter = com.seven.companion.data.AtomicGzipArchiveWriter
+) {
 
     private val lock = Any()
     private val buffer = ArrayDeque<DiagnosticEntry>(maxEntries)
     private val _entries = MutableStateFlow<List<DiagnosticEntry>>(emptyList())
     val entries: StateFlow<List<DiagnosticEntry>> = _entries.asStateFlow()
 
+    @Volatile var archivedCount: Long = 0L
+        private set
+    @Volatile var archiveFailures: Long = 0L
+        private set
+    @Volatile var evictedCount: Long = 0L
+        private set
+    @Volatile var archiveWarningFlag: Boolean = false
+        private set
+
     fun record(action: DiagnosticAction, ok: Boolean, timestampMs: Long = System.currentTimeMillis()) {
         synchronized(lock) {
             if (buffer.size >= maxEntries) {
-                buffer.removeFirst()
+                val oldest = buffer.first()
+                val dir = archiveDir
+                if (dir != null) {
+                    val day = java.time.Instant.ofEpochMilli(timestampMs).toString().take(10).replace("-", "")
+                    val archived = archiveWriter.writeCompressedJsonl(
+                        dir = dir,
+                        fileName = "diagnostic_log_${day}_${timestampMs}.jsonl.gz",
+                        lines = listOf(
+                            """{"timestampMs":${oldest.timestampMs},"action":"${oldest.action.code}","ok":${oldest.ok}}"""
+                        )
+                    )
+                    if (!archived) {
+                        archiveFailures += 1L
+                        archiveWarningFlag = true
+                        // Archive failure blocks eviction — retain oldest entry.
+                    } else {
+                        buffer.removeFirst()
+                        archivedCount += 1L
+                        evictedCount += 1L
+                    }
+                } else {
+                    // No archiveDir configured (e.g. unit test without disk): do not drop silently.
+                    archiveFailures += 1L
+                    archiveWarningFlag = true
+                }
             }
             buffer.addLast(DiagnosticEntry(timestampMs = timestampMs, action = action, ok = ok))
             _entries.value = buffer.toList().asReversed()

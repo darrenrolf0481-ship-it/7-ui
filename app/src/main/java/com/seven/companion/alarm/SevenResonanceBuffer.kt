@@ -21,7 +21,11 @@ data class ResonanceBufferNote(
  * Pure-JVM store for Seven's "Resonance Buffer" — a fast, zero-LLM holding pen
  * for quick daytime thoughts & sentiments queued until Nightly Void Synthesis.
  */
-class SevenResonanceBufferStore(private val file: File) {
+class SevenResonanceBufferStore(
+    private val file: File,
+    private val archiveDir: File? = file.parentFile?.let { File(it, "audit") },
+    private val archiveWriter: com.seven.companion.data.AuditArchiveWriter = com.seven.companion.data.AtomicGzipArchiveWriter
+) {
     companion object {
         const val MAX_ITEMS = 30
         const val MAX_CHARS = 400
@@ -29,6 +33,15 @@ class SevenResonanceBufferStore(private val file: File) {
     }
 
     private val lock = Any()
+
+    @Volatile var archivedCount: Long = 0L
+        private set
+    @Volatile var archiveFailures: Long = 0L
+        private set
+    @Volatile var evictedCount: Long = 0L
+        private set
+    @Volatile var archiveWarningFlag: Boolean = false
+        private set
 
     fun list(): List<ResonanceBufferNote> = synchronized(lock) {
         if (!file.isFile) return emptyList()
@@ -57,7 +70,40 @@ class SevenResonanceBufferStore(private val file: File) {
             createdAtUtc = Instant.ofEpochMilli(nowMs).toString(),
             createdAtMs = nowMs
         )
-        val updated = (list() + note).takeLast(MAX_ITEMS)
+        val combined = list() + note
+        val overflowCount = (combined.size - MAX_ITEMS).coerceAtLeast(0)
+        val updated = if (overflowCount > 0) {
+            val toArchive = combined.take(overflowCount)
+            val lines = toArchive.map { n ->
+                AgentJson.encode(
+                    json(
+                        "id" to n.id,
+                        "text" to n.text,
+                        "created_at_utc" to n.createdAtUtc,
+                        "created_at_ms" to n.createdAtMs
+                    )
+                )
+            }
+            val day = Instant.ofEpochMilli(nowMs).toString().take(10).replace("-", "")
+            val dir = archiveDir
+            val archived = dir != null && archiveWriter.writeCompressedJsonl(
+                dir = dir,
+                fileName = "resonance_buffer_${day}_${nowMs}.jsonl.gz",
+                lines = lines
+            )
+            if (!archived) {
+                archiveFailures += 1L
+                archiveWarningFlag = true
+                // Archive failure blocks eviction — retain all items instead of dropping oldest.
+                combined
+            } else {
+                archivedCount += overflowCount.toLong()
+                evictedCount += overflowCount.toLong()
+                combined.drop(overflowCount)
+            }
+        } else {
+            combined
+        }
         persist(updated)
         note
     }

@@ -61,6 +61,12 @@ interface MemoryDao {
 
     @Query("DELETE FROM memories WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query(
+        "UPDATE memories SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
+            "quarantine_reason = :reason WHERE id = :id"
+    )
+    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String)
 }
 
 @Dao
@@ -99,6 +105,12 @@ interface JournalDao {
 
     @Query("DELETE FROM journals WHERE date = :date")
     suspend fun deleteByDate(date: String)
+
+    @Query(
+        "UPDATE journals SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
+            "quarantine_reason = :reason WHERE date = :date"
+    )
+    suspend fun quarantineByDate(date: String, quarantinedAt: Long, reason: String)
 }
 
 @Dao
@@ -135,6 +147,12 @@ interface DreamLogDao {
 
     @Query("DELETE FROM dream_logs WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query(
+        "UPDATE dream_logs SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
+            "quarantine_reason = :reason WHERE id = :id"
+    )
+    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String)
 }
 
 @Dao
@@ -173,4 +191,44 @@ interface DocumentDao {
 
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query(
+        "UPDATE documents SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
+            "quarantine_reason = :reason WHERE id = :id"
+    )
+    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String)
+}
+
+@Dao
+interface RetrievalManifestDao {
+    @Insert
+    suspend fun insert(entry: RetrievalManifestEntity): Long
+
+    @Query("SELECT * FROM retrieval_manifest ORDER BY timestamp_ms DESC, id DESC LIMIT :limit")
+    suspend fun getLatest(limit: Int = 50): List<RetrievalManifestEntity>
+
+    @Query("SELECT COUNT(*) FROM retrieval_manifest")
+    suspend fun count(): Int
+
+    @Query(
+        "SELECT * FROM retrieval_manifest WHERE id NOT IN " +
+            "(SELECT id FROM retrieval_manifest ORDER BY timestamp_ms DESC, id DESC LIMIT :keepCount) " +
+            "ORDER BY timestamp_ms ASC, id ASC"
+    )
+    suspend fun getOlderThanLatest(keepCount: Int = SecurityContextPolicy.MAX_RETRIEVAL_MANIFEST_ROWS): List<RetrievalManifestEntity>
+
+    @Query("DELETE FROM retrieval_manifest WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+}
+
+@Dao
+interface AuditMetaDao {
+    @Query("SELECT * FROM audit_meta WHERE id = 1 LIMIT 1")
+    suspend fun get(): AuditMetaEntity?
+
+    @Query("SELECT * FROM audit_meta WHERE id = 1 LIMIT 1")
+    fun observe(): Flow<AuditMetaEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(meta: AuditMetaEntity)
 }

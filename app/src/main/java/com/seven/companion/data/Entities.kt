@@ -1,6 +1,8 @@
 package com.seven.companion.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "chat_messages")
@@ -20,7 +22,15 @@ data class MemoryEntity(
     val tags: String, // comma-separated normalized tags
     val pinned: Boolean,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @ColumnInfo(name = "provenance")
+    val provenance: String = Provenance.PRESENTED_UNVERIFIED.name,
+    @ColumnInfo(name = "is_quarantined")
+    val isQuarantined: Boolean = false,
+    @ColumnInfo(name = "quarantined_at")
+    val quarantinedAt: Long? = null,
+    @ColumnInfo(name = "quarantine_reason")
+    val quarantineReason: String? = null
 )
 
 @Entity(tableName = "journals")
@@ -28,7 +38,15 @@ data class JournalEntity(
     @PrimaryKey val date: String, // YYYY-MM-DD
     val title: String,
     val body: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @ColumnInfo(name = "provenance")
+    val provenance: String = Provenance.PRESENTED_UNVERIFIED.name,
+    @ColumnInfo(name = "is_quarantined")
+    val isQuarantined: Boolean = false,
+    @ColumnInfo(name = "quarantined_at")
+    val quarantinedAt: Long? = null,
+    @ColumnInfo(name = "quarantine_reason")
+    val quarantineReason: String? = null
 )
 
 @Entity(tableName = "dream_logs")
@@ -40,7 +58,15 @@ data class DreamLogEntity(
     val themes: String, // comma-separated normalized themes
     val phiPeak: Float, // 0f..1f resonance level during synthesis
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @ColumnInfo(name = "provenance")
+    val provenance: String = Provenance.PRESENTED_UNVERIFIED.name,
+    @ColumnInfo(name = "is_quarantined")
+    val isQuarantined: Boolean = false,
+    @ColumnInfo(name = "quarantined_at")
+    val quarantinedAt: Long? = null,
+    @ColumnInfo(name = "quarantine_reason")
+    val quarantineReason: String? = null
 )
 
 @Entity(tableName = "documents")
@@ -55,5 +81,54 @@ data class DocumentEntity(
     val extractedText: String = "",
     val storageFileName: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @ColumnInfo(name = "provenance")
+    val provenance: String = Provenance.PRESENTED_UNVERIFIED.name,
+    @ColumnInfo(name = "is_quarantined")
+    val isQuarantined: Boolean = false,
+    @ColumnInfo(name = "quarantined_at")
+    val quarantinedAt: Long? = null,
+    @ColumnInfo(name = "quarantine_reason")
+    val quarantineReason: String? = null
+)
+
+/**
+ * Per-turn retrieval audit manifest. Stores hashes, IDs, scores, char counts, and toggle state
+ * ONLY — never raw body text.
+ */
+@Entity(
+    tableName = "retrieval_manifest",
+    indices = [Index(value = ["timestamp_ms"])]
+)
+data class RetrievalManifestEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    @ColumnInfo(name = "turn_id") val turnId: String,
+    @ColumnInfo(name = "timestamp_ms") val timestampMs: Long,
+    @ColumnInfo(name = "surfaces_queried") val surfacesQueried: String,
+    @ColumnInfo(name = "toggle_state_json") val toggleStateJson: String,
+    @ColumnInfo(name = "included_items_json") val includedItemsJson: String,
+    @ColumnInfo(name = "excluded_items_json") val excludedItemsJson: String,
+    @ColumnInfo(name = "overflow_items_json") val overflowItemsJson: String,
+    @ColumnInfo(name = "total_prompt_chars") val totalPromptChars: Int,
+    @ColumnInfo(name = "prompt_char_budget") val promptCharBudget: Int,
+    @ColumnInfo(name = "budget_exceeded") val budgetExceeded: Boolean = false
+)
+
+/**
+ * Singleton row (`id = 1`) holding persistent archive/eviction counters and warning flag.
+ */
+@Entity(tableName = "audit_meta")
+data class AuditMetaEntity(
+    @PrimaryKey val id: Int = 1,
+    @ColumnInfo(name = "retrieval_manifest_archived_count") val retrievalManifestArchivedCount: Long = 0L,
+    @ColumnInfo(name = "retrieval_manifest_archive_failures") val retrievalManifestArchiveFailures: Long = 0L,
+    @ColumnInfo(name = "retrieval_manifest_unarchived_evictions") val retrievalManifestUnarchivedEvictions: Long = 0L,
+    @ColumnInfo(name = "diagnostic_log_archived_count") val diagnosticLogArchivedCount: Long = 0L,
+    @ColumnInfo(name = "diagnostic_log_archive_failures") val diagnosticLogArchiveFailures: Long = 0L,
+    @ColumnInfo(name = "diagnostic_log_evicted_count") val diagnosticLogEvictedCount: Long = 0L,
+    @ColumnInfo(name = "resonance_buffer_archived_count") val resonanceBufferArchivedCount: Long = 0L,
+    @ColumnInfo(name = "resonance_buffer_archive_failures") val resonanceBufferArchiveFailures: Long = 0L,
+    @ColumnInfo(name = "resonance_buffer_evicted_count") val resonanceBufferEvictedCount: Long = 0L,
+    @ColumnInfo(name = "archive_warning_flag") val archiveWarningFlag: Boolean = false,
+    @ColumnInfo(name = "updated_at_ms") val updatedAtMs: Long = 0L
 )

@@ -22,32 +22,74 @@ class SevenToolExecutionBackend(
 
     override suspend fun getPinnedAndRecentMemories(): String {
         val all = repository.getAllMemoriesSnapshot()
-        val pinned = all.filter { it.pinned }.take(10)
-        val recent = all.filterNot { it.pinned }.take(5)
+        val eligible = all.filter { m ->
+            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                id = m.id,
+                provenanceRaw = m.provenance,
+                isQuarantined = m.isQuarantined
+            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+        }
+        val pinned = eligible.filter { it.pinned }.take(10)
+        val recent = eligible.filterNot { it.pinned }.take(5)
         val combined = pinned + recent
         if (combined.isEmpty()) return ""
         return combined.joinToString("\n") { m ->
             val tagInfo = if (m.tags.isNotBlank()) " [${m.tags}]" else ""
             val pinMark = if (m.pinned) "[PINNED] " else ""
-            "- $pinMark${m.title}$tagInfo: ${m.body.take(400)}"
+            val labelPrefix = if (m.provenance == com.seven.companion.data.Provenance.TRANSCRIPT.name) {
+                "[RAW TRANSCRIPT — NOT VERIFIED FACT] "
+            } else {
+                ""
+            }
+            val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+                id = m.id,
+                body = m.body,
+                maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_MEMORY_PROMPT_CHARS,
+                readToolName = "memory_read"
+            )
+            "- $labelPrefix$pinMark${m.title}$tagInfo: ${truncated.text}"
         }
     }
 
     override suspend fun getRecentJournals(): String {
-        val recent = repository.getRecentJournalsSnapshot(5)
+        val recent = repository.getRecentJournalsSnapshot(5).filter { j ->
+            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                id = j.date,
+                provenanceRaw = j.provenance,
+                isQuarantined = j.isQuarantined
+            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+        }
         if (recent.isEmpty()) return ""
         return recent.joinToString("\n") { j ->
-            "- ${j.date} (${j.title.ifBlank { "Journal" }}): ${j.body.take(450)}"
+            val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+                id = j.date,
+                body = j.body,
+                maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_JOURNAL_PROMPT_CHARS,
+                readToolName = "journal_read"
+            )
+            "- ${j.date} (${j.title.ifBlank { "Journal" }}): ${truncated.text}"
         }
     }
 
     override suspend fun getRecentDreamLogs(): String {
-        val recent = repository.getRecentDreamLogsSnapshot(5)
+        val recent = repository.getRecentDreamLogsSnapshot(5).filter { d ->
+            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                id = d.id,
+                provenanceRaw = d.provenance,
+                isQuarantined = d.isQuarantined
+            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+        }
         if (recent.isEmpty()) return ""
         return recent.joinToString("\n") { d ->
             val phiText = String.format(Locale.US, "%.2f", d.phiPeak)
             val themeInfo = if (d.themes.isNotBlank()) " [${d.themes}]" else ""
-            "- ${d.date} (Phi $phiText | ${d.title.ifBlank { "Morning Report" }})$themeInfo: ${d.summary.take(400)}"
+            val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+                id = d.id,
+                body = d.summary,
+                maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_DREAM_PROMPT_CHARS,
+                readToolName = "dream_log_read"
+            )
+            "- ${d.date} (Phi $phiText | ${d.title.ifBlank { "Morning Report" }})$themeInfo: ${truncated.text}"
         }
     }
 
