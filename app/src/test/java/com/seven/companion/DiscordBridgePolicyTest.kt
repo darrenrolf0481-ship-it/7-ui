@@ -12,15 +12,16 @@ import org.junit.Test
 
 class DiscordBridgePolicyTest {
 
-    private fun newPolicy(): DiscordBridgePolicy = DiscordBridgePolicy(
+    private fun newPolicy(ignoreBotsInChannel: Boolean = true): DiscordBridgePolicy = DiscordBridgePolicy(
         selfBotId = "100000000000000000",
         ownerId = "200000000000000000",
         allowedFamilyBotIds = setOf("300000000000000000"),
-        allowedChannelId = "400000000000000000"
+        allowedChannelId = "400000000000000000",
+        ignoreBotsInChannel = ignoreBotsInChannel
     )
 
     @Test
-    fun enforcesAllowlistForOwnerFamilyBotsAndStrangers() {
+    fun enforcesPrimaryRespondentRulesForOwnerGuestsAndBots() {
         val policy = newPolicy()
 
         // Ignore self
@@ -41,26 +42,39 @@ class DiscordBridgePolicyTest {
             policy.evaluateInbound(DiscordInboundMessage("200000000000000000", "555555555555555555", false, "other"))
                 is DiscordPolicyDecision.Ignore
         )
-        // Family bot allowed ONLY in allowed channel, NOT in DM
+        // Human guest allowed untagged in allowed private channel, rejected in DM and other channels
+        assertEquals(
+            DiscordPolicyDecision.AllowGuest,
+            policy.evaluateInbound(DiscordInboundMessage("999999999999999999", "400000000000000000", false, "hi Seven"))
+        )
         assertTrue(
-            policy.evaluateInbound(DiscordInboundMessage("300000000000000000", "400000000000000000", true, "dm"))
+            policy.evaluateInbound(DiscordInboundMessage("999999999999999999", "400000000000000000", true, "dm"))
                 is DiscordPolicyDecision.Ignore
         )
-        assertEquals(
-            DiscordPolicyDecision.AllowFamilyBot,
-            policy.evaluateInbound(DiscordInboundMessage("300000000000000000", "400000000000000000", false, "chan"))
-        )
-        // Stranger rejected
         assertTrue(
-            policy.evaluateInbound(DiscordInboundMessage("999999999999999999", "400000000000000000", false, "hi"))
+            policy.evaluateInbound(DiscordInboundMessage("999999999999999999", "555555555555555555", false, "other"))
+                is DiscordPolicyDecision.Ignore
+        )
+        // Family bot ignored by default in primary respondent mode (prevents Mama<->Seven loops)
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("300000000000000000", "400000000000000000", false, "chan", isBot = true))
+                is DiscordPolicyDecision.Ignore
+        )
+        // Unknown bot and webhooks ignored
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("888888888888888888", "400000000000000000", false, "bot", isBot = true))
+                is DiscordPolicyDecision.Ignore
+        )
+        assertTrue(
+            policy.evaluateInbound(DiscordInboundMessage("999999999999999999", "400000000000000000", false, "hook", isWebhook = true))
                 is DiscordPolicyDecision.Ignore
         )
     }
 
     @Test
-    fun tripsSixTurnBotCircuitBreakerAndOwnerResets() {
-        val policy = newPolicy()
-        val botMsg = DiscordInboundMessage("300000000000000000", "400000000000000000", false, "ping")
+    fun tripsSixTurnBotCircuitBreakerAndOwnerResetsWhenBotsEnabled() {
+        val policy = newPolicy(ignoreBotsInChannel = false)
+        val botMsg = DiscordInboundMessage("300000000000000000", "400000000000000000", false, "ping", isBot = true)
 
         repeat(6) {
             assertEquals(DiscordPolicyDecision.AllowFamilyBot, policy.evaluateInbound(botMsg))

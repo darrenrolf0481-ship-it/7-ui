@@ -1288,6 +1288,11 @@ fun SettingsScreen(
                         Text("Clear", color = colors.error)
                     }
                 }
+                Text(
+                    text = viewModel.diagnosticArchiveStatus(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (viewModel.hasDiagnosticArchiveWarning()) colors.error else colors.onSurfaceVariant
+                )
 
                 if (diagnostics.isEmpty()) {
                     Text("No diagnostic events recorded.", style = MaterialTheme.typography.bodySmall)

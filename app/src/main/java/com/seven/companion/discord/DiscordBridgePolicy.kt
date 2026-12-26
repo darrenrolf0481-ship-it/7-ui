@@ -17,20 +17,26 @@ data class DiscordInboundMessage(
     val channelId: String,
     val isDm: Boolean,
     val content: String,
-    val attachments: List<DiscordAttachment> = emptyList()
+    val attachments: List<DiscordAttachment> = emptyList(),
+    val isBot: Boolean = false,
+    val isWebhook: Boolean = false,
+    val mentionedUserIds: Set<String> = emptySet(),
+    val repliedToAuthorId: String? = null
 )
 
 sealed class DiscordPolicyDecision {
     data object AllowOwner : DiscordPolicyDecision()
+    data object AllowGuest : DiscordPolicyDecision()
     data object AllowFamilyBot : DiscordPolicyDecision()
     data class Ignore(val reason: String) : DiscordPolicyDecision()
     data object CircuitBreakerTripped : DiscordPolicyDecision()
 }
 
 /**
- * Enforces strict Discord Bridge security rules:
- * - Allowlist: Owner in DM or allowed channel; Family Bots in allowed channel only; ignore self/others.
- * - 6-turn consecutive bot-reply circuit breaker (Owner message resets counter to 0).
+ * Enforces strict Discord Bridge security rules (Seven primary respondent mode):
+ * - Owner in DM or allowed channel; human guests in the configured private channel (untagged OK).
+ * - Ignore self, webhooks, unknown bots, and family bots in-channel by default (breaks Mama<->Seven loops).
+ * - 6-turn consecutive bot-reply circuit breaker when bots are explicitly enabled.
  * - Reply sanitizer: strips <think>, <reasoning>, [[avatar:...]], splits <= 1,900 chars, suppresses empty.
  */
 class DiscordBridgePolicy(
@@ -38,7 +44,8 @@ class DiscordBridgePolicy(
     private val ownerId: String,
     private val allowedFamilyBotIds: Set<String>,
     private val allowedChannelId: String,
-    private val maxConsecutiveBotReplies: Int = DEFAULT_MAX_BOT_TURNS
+    private val maxConsecutiveBotReplies: Int = DEFAULT_MAX_BOT_TURNS,
+    private val ignoreBotsInChannel: Boolean = true
 ) {
     private var consecutiveBotReplies: Int = 0
 
@@ -49,8 +56,8 @@ class DiscordBridgePolicy(
         val author = message.authorId.trim()
         val channel = message.channelId.trim()
 
-        if (author.isEmpty() || author == selfBotId) {
-            return DiscordPolicyDecision.Ignore("self_or_empty")
+        if (author.isEmpty() || message.isWebhook || author == selfBotId) {
+            return DiscordPolicyDecision.Ignore("self_webhook_or_empty")
         }
         if (message.content.isBlank() && message.attachments.isEmpty()) {
             return DiscordPolicyDecision.Ignore("empty_content")
@@ -66,16 +73,25 @@ class DiscordBridgePolicy(
             }
         }
 
+        if (message.isDm || allowedChannelId.isBlank() || channel != allowedChannelId) {
+            return DiscordPolicyDecision.Ignore("channel_not_allowed")
+        }
+
         if (author in allowedFamilyBotIds) {
-            // Family bots are allowed strictly in the allowed channel (never in DMs or other channels)
-            if (message.isDm || allowedChannelId.isBlank() || channel != allowedChannelId) {
-                return DiscordPolicyDecision.Ignore("bot_channel_not_allowed")
+            if (ignoreBotsInChannel) {
+                return DiscordPolicyDecision.Ignore("bot_ignored_primary_mode")
             }
             if (consecutiveBotReplies >= maxConsecutiveBotReplies) {
                 return DiscordPolicyDecision.CircuitBreakerTripped
             }
             consecutiveBotReplies += 1
             return DiscordPolicyDecision.AllowFamilyBot
+        }
+
+        if (!message.isBot) {
+            // Private server/channel: any human guest in the configured channel may talk untagged
+            consecutiveBotReplies = 0
+            return DiscordPolicyDecision.AllowGuest
         }
 
         return DiscordPolicyDecision.Ignore("author_not_allowlisted")
