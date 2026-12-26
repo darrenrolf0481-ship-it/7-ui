@@ -300,6 +300,16 @@ class DiscordGatewayClient(
         val activePolicy = policy ?: return
         val author = d["author"] as? Map<*, *> ?: return
         val authorId = author["id"]?.toString().orEmpty()
+        val isBot = (author["bot"] as? Boolean) ?: false
+        val isWebhook = d["webhook_id"] != null
+        val mentionedUserIds = (d["mentions"] as? List<*>)
+            ?.mapNotNull { (it as? Map<*, *>)?.get("id")?.toString() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            .orEmpty()
+        val repliedToAuthorId = ((d["referenced_message"] as? Map<*, *>)
+            ?.get("author") as? Map<*, *>)
+            ?.get("id")?.toString()
         val channelId = d["channel_id"]?.toString().orEmpty()
         val isDm = d["guild_id"] == null
         val content = d["content"]?.toString().orEmpty()
@@ -310,11 +320,16 @@ class DiscordGatewayClient(
             channelId = channelId,
             isDm = isDm,
             content = content,
-            attachments = attachments
+            attachments = attachments,
+            isBot = isBot,
+            isWebhook = isWebhook,
+            mentionedUserIds = mentionedUserIds,
+            repliedToAuthorId = repliedToAuthorId
         )
 
         when (activePolicy.evaluateInbound(inbound)) {
             is DiscordPolicyDecision.AllowOwner,
+            is DiscordPolicyDecision.AllowGuest,
             is DiscordPolicyDecision.AllowFamilyBot -> {
                 scope.launch(Dispatchers.IO) {
                     val rawReply = try {
@@ -339,7 +354,12 @@ class DiscordGatewayClient(
 
     private fun sendChannelMessage(channelId: String, text: String) {
         val url = "https://discord.com/api/v10/channels/$channelId/messages"
-        val body = mapAdapter.toJson(mapOf("content" to text)).toRequestBody(jsonMediaType)
+        val body = mapAdapter.toJson(
+            mapOf(
+                "content" to text,
+                "allowed_mentions" to mapOf("parse" to listOf("users"))
+            )
+        ).toRequestBody(jsonMediaType)
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bot $botToken")

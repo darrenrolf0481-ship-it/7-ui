@@ -487,6 +487,7 @@ class ToolCallingOrchestrator(
         attachments: List<LlmAttachment> = emptyList(),
         maxToolRoundsOverride: Int? = null,
         allowAutoContinueOverride: Boolean? = null,
+        extraSystemPrompt: String? = null,
         onProgress: (AgentStepProgress) -> Unit = {}
     ): Result<OrchestratorResult> {
         val discoveredMcpTools = if (settings.mcpEnabled) {
@@ -495,12 +496,17 @@ class ToolCallingOrchestrator(
             emptyList()
         }
         val (enabledTools, mcpWireToRemote) = buildEnabledToolsWithMcpMap(settings, discoveredMcpTools)
-        val systemPrompt = buildSystemPrompt(
+        val baseSystemPrompt = buildSystemPrompt(
             settings = settings,
             userMessage = userMessage,
             discoveredMcpWireNames = mcpWireToRemote.keys.toList(),
             hasEnabledTools = enabledTools.isNotEmpty()
         )
+        val systemPrompt = if (extraSystemPrompt.isNullOrBlank()) {
+            baseSystemPrompt
+        } else {
+            "$baseSystemPrompt\n\n$extraSystemPrompt"
+        }
 
         val workingMessages = mutableListOf<LlmTurnMessage>()
         workingMessages += LlmTurnMessage(role = "system", content = systemPrompt)

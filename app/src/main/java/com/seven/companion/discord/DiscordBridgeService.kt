@@ -50,6 +50,7 @@ class DiscordBridgeService : Service() {
     private val turnMutex = Mutex()
     private val channelHistory = LinkedHashMap<String, ArrayDeque<LlmTurnMessage>>()
     private var gatewayClient: DiscordGatewayClient? = null
+    @Volatile private var cachedConstitution: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -118,10 +119,11 @@ class DiscordBridgeService : Service() {
         inbound: DiscordInboundMessage
     ): String {
         val currentSnap = app.settingsManager.state.value
+        val discordSafeSettings = currentSnap.copy(mcpEnabled = false) // No MCP access from Seven's Discord chat
         val llmKey = app.settingsManager.getLlmApiKey()
         val isOwner = currentSnap.discordOwnerId.isNotBlank() &&
             inbound.authorId.trim() == currentSnap.discordOwnerId.trim()
-        val speakerTag = if (isOwner) "[Discord • Owner]" else "[Discord • Family]"
+        val speakerTag = if (isOwner) "[Discord • Owner]" else "[Discord • Guest]"
 
         val (rawPromptText, mediaAttachments) = prepareDiscordMessageForLlm(app, inbound)
         if (rawPromptText.isBlank() && mediaAttachments.isEmpty()) return ""
@@ -135,15 +137,17 @@ class DiscordBridgeService : Service() {
 
         val attributedPrompt = "$speakerTag $rawPromptText"
         val priorHistory = snapshotChannelHistory(inbound.channelId)
+        val discordConstitution = loadDiscordConstitution(app)
 
         val res = app.orchestrator.runConversationTurn(
-            settings = currentSnap,
+            settings = discordSafeSettings,
             apiKey = llmKey,
             historyMessages = priorHistory,
             userMessage = attributedPrompt,
             attachments = mediaAttachments,
             maxToolRoundsOverride = 6,
-            allowAutoContinueOverride = true
+            allowAutoContinueOverride = true,
+            extraSystemPrompt = discordConstitution
         )
         return res.fold(
             onSuccess = { turnResult ->
@@ -178,6 +182,17 @@ class DiscordBridgeService : Service() {
                 }
             }
         )
+    }
+
+    private fun loadDiscordConstitution(app: SevenApplication): String? {
+        cachedConstitution?.let { return it }
+        val loaded = runCatching {
+            app.assets.open("Seven-Discord-Constitution.md").bufferedReader().use { it.readText() }.trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        if (loaded != null) {
+            cachedConstitution = loaded
+        }
+        return loaded
     }
 
     private fun snapshotChannelHistory(channelId: String): List<LlmTurnMessage> {
