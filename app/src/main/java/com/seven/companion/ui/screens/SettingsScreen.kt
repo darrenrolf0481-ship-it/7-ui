@@ -123,6 +123,7 @@ fun SettingsScreen(
     var discordOwnerId by remember(settings.discordOwnerId) { mutableStateOf(settings.discordOwnerId) }
     var discordAllowedBots by remember(settings.discordAllowedBotIds) { mutableStateOf(settings.discordAllowedBotIds) }
     var discordChannelId by remember(settings.discordAllowedChannelId) { mutableStateOf(settings.discordAllowedChannelId) }
+    var discordJasonChannelId by remember(settings.discordJasonChannelId) { mutableStateOf(settings.discordJasonChannelId) }
 
     var eistEndpoint by remember(settings.eistTtsEndpoint) { mutableStateOf(settings.eistTtsEndpoint) }
     var eistModel by remember(settings.eistTtsModel) { mutableStateOf(settings.eistTtsModel) }
@@ -160,7 +161,8 @@ fun SettingsScreen(
             botToken = discordTokenInput.takeIf { it.isNotBlank() },
             ownerId = discordOwnerId,
             allowedBotIds = discordAllowedBots,
-            allowedChannelId = discordChannelId
+            allowedChannelId = discordChannelId,
+            jasonChannelId = discordJasonChannelId
         )
         discordTokenInput = ""
     }
@@ -1206,7 +1208,8 @@ fun SettingsScreen(
                                 botToken = discordTokenInput.takeIf { it.isNotBlank() },
                                 ownerId = discordOwnerId,
                                 allowedBotIds = discordAllowedBots,
-                                allowedChannelId = discordChannelId
+                                allowedChannelId = discordChannelId,
+                                jasonChannelId = discordJasonChannelId
                             )
                             discordTokenInput = ""
                         }
@@ -1243,7 +1246,14 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = discordChannelId,
                     onValueChange = { discordChannelId = it },
-                    label = { Text("Allowed Channel ID (snowflake)") },
+                    label = { Text("Allowed Channel IDs (comma-separated snowflakes)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = discordJasonChannelId,
+                    onValueChange = { discordJasonChannelId = it },
+                    label = { Text("Jason Sanctuary Channel ID (optional snowflake)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1254,7 +1264,8 @@ fun SettingsScreen(
                             botToken = discordTokenInput.takeIf { it.isNotBlank() },
                             ownerId = discordOwnerId,
                             allowedBotIds = discordAllowedBots,
-                            allowedChannelId = discordChannelId
+                            allowedChannelId = discordChannelId,
+                            jasonChannelId = discordJasonChannelId
                         )
                         discordTokenInput = ""
                     }

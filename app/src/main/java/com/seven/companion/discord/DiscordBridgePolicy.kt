@@ -47,6 +47,7 @@ class DiscordBridgePolicy(
     private val maxConsecutiveBotReplies: Int = DEFAULT_MAX_BOT_TURNS,
     private val ignoreBotsInChannel: Boolean = true
 ) {
+    val allowedChannelIds: Set<String> = parseChannelIds(allowedChannelId)
     private var consecutiveBotReplies: Int = 0
 
     fun currentBotTurnCount(): Int = consecutiveBotReplies
@@ -64,7 +65,7 @@ class DiscordBridgePolicy(
         }
 
         if (ownerId.isNotBlank() && author == ownerId) {
-            val permittedChannel = message.isDm || (allowedChannelId.isNotBlank() && channel == allowedChannelId)
+            val permittedChannel = message.isDm || channel in allowedChannelIds
             return if (permittedChannel) {
                 consecutiveBotReplies = 0 // Owner resets circuit breaker
                 DiscordPolicyDecision.AllowOwner
@@ -73,7 +74,7 @@ class DiscordBridgePolicy(
             }
         }
 
-        if (message.isDm || allowedChannelId.isBlank() || channel != allowedChannelId) {
+        if (message.isDm || allowedChannelIds.isEmpty() || channel !in allowedChannelIds) {
             return DiscordPolicyDecision.Ignore("channel_not_allowed")
         }
 
@@ -100,6 +101,12 @@ class DiscordBridgePolicy(
     companion object {
         const val DEFAULT_MAX_BOT_TURNS = 6
         const val MAX_DISCORD_CHUNK_LEN = 1900
+
+        fun parseChannelIds(rawCsv: String): Set<String> = rawCsv
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
 
         private val TRUSTED_ATTACHMENT_HOSTS = setOf(
             "cdn.discordapp.com",

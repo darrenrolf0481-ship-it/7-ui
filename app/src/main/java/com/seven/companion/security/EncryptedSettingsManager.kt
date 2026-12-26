@@ -176,6 +176,7 @@ data class AppSettingsSnapshot(
     val discordOwnerId: String = "",
     val discordAllowedBotIds: String = "",
     val discordAllowedChannelId: String = "",
+    val discordJasonChannelId: String = "",
 
     val alwaysOnBackgroundEnabled: Boolean = false,
     val pushNotificationsEnabled: Boolean = false,
@@ -300,6 +301,7 @@ class EncryptedSettingsManager(
             discordOwnerId = store.getString(KEY_DISCORD_OWNER_ID, ""),
             discordAllowedBotIds = store.getString(KEY_DISCORD_ALLOWED_BOT_IDS, ""),
             discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, ""),
+            discordJasonChannelId = store.getString(KEY_DISCORD_JASON_CHANNEL_ID, ""),
 
             alwaysOnBackgroundEnabled = store.getBoolean(KEY_ALWAYS_ON_BACKGROUND, false),
             pushNotificationsEnabled = store.getBoolean(KEY_PUSH_NOTIFICATIONS_ENABLED, false),
@@ -513,18 +515,23 @@ class EncryptedSettingsManager(
         botToken: String?,
         ownerId: String,
         allowedBotIds: String,
-        allowedChannelId: String
+        allowedChannelId: String,
+        jasonChannelId: String = ""
     ): ValidationResult {
         val owner = ownerId.trim()
-        val channel = allowedChannelId.trim()
         if (enabled && owner.isEmpty()) {
             return ValidationResult.Invalid("Enter an Owner User ID before starting the Discord bridge.")
         }
         if (owner.isNotEmpty() && !EndpointValidator.isValidSnowflake(owner)) {
             return ValidationResult.Invalid("Owner User ID must be a valid Discord snowflake (17–20 digits).")
         }
-        if (channel.isNotEmpty() && !EndpointValidator.isValidSnowflake(channel)) {
-            return ValidationResult.Invalid("Allowed Channel ID must be a valid Discord snowflake (17–20 digits).")
+        val channelValidation = EndpointValidator.validateSnowflakeList(allowedChannelId)
+        if (channelValidation is ValidationResult.Invalid) {
+            return ValidationResult.Invalid("Allowed Channel IDs must be comma-separated Discord snowflakes (17–20 digits).")
+        }
+        val jasonValidation = EndpointValidator.validateSnowflakeList(jasonChannelId)
+        if (jasonValidation is ValidationResult.Invalid) {
+            return ValidationResult.Invalid("Jason Channel ID must be a valid Discord snowflake (17–20 digits).")
         }
         val botsValidation = EndpointValidator.validateSnowflakeList(allowedBotIds)
         if (botsValidation is ValidationResult.Invalid) {
@@ -534,7 +541,8 @@ class EncryptedSettingsManager(
         store.putBoolean(KEY_DISCORD_ENABLED, enabled)
         store.putString(KEY_DISCORD_OWNER_ID, owner)
         store.putString(KEY_DISCORD_ALLOWED_BOT_IDS, (botsValidation as ValidationResult.Valid).normalized)
-        store.putString(KEY_DISCORD_ALLOWED_CHANNEL_ID, channel)
+        store.putString(KEY_DISCORD_ALLOWED_CHANNEL_ID, (channelValidation as ValidationResult.Valid).normalized)
+        store.putString(KEY_DISCORD_JASON_CHANNEL_ID, (jasonValidation as ValidationResult.Valid).normalized)
         if (!botToken.isNullOrBlank()) {
             store.putString(KEY_DISCORD_BOT_TOKEN, botToken.trim())
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
@@ -680,6 +688,7 @@ class EncryptedSettingsManager(
         private const val KEY_DISCORD_OWNER_ID = "discord_owner_id"
         private const val KEY_DISCORD_ALLOWED_BOT_IDS = "discord_allowed_bot_ids"
         private const val KEY_DISCORD_ALLOWED_CHANNEL_ID = "discord_allowed_channel_id"
+        private const val KEY_DISCORD_JASON_CHANNEL_ID = "discord_jason_channel_id"
 
         private const val KEY_ALWAYS_ON_BACKGROUND = "bg_always_on_enabled"
         private const val KEY_PUSH_NOTIFICATIONS_ENABLED = "bg_push_notifications_enabled"

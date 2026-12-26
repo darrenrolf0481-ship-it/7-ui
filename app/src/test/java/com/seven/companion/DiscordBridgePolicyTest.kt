@@ -72,6 +72,31 @@ class DiscordBridgePolicyTest {
     }
 
     @Test
+    fun supportsMultiChannelAllowlistForMainAndJasonChannels() {
+        val jasonChannelId = "777777777777777777"
+        val mainChannelId = "400000000000000000"
+        val multiPolicy = DiscordBridgePolicy(
+            selfBotId = "100000000000000000",
+            ownerId = "200000000000000000",
+            allowedFamilyBotIds = setOf("300000000000000000"),
+            allowedChannelId = " $mainChannelId , $jasonChannelId "
+        )
+        assertEquals(setOf(mainChannelId, jasonChannelId), multiPolicy.allowedChannelIds)
+        assertEquals(
+            DiscordPolicyDecision.AllowGuest,
+            multiPolicy.evaluateInbound(DiscordInboundMessage("999999999999999999", jasonChannelId, false, "hello"))
+        )
+        assertEquals(
+            DiscordPolicyDecision.AllowGuest,
+            multiPolicy.evaluateInbound(DiscordInboundMessage("999999999999999999", mainChannelId, false, "hello"))
+        )
+        assertTrue(
+            multiPolicy.evaluateInbound(DiscordInboundMessage("999999999999999999", "888888888888888888", false, "no"))
+                is DiscordPolicyDecision.Ignore
+        )
+    }
+
+    @Test
     fun tripsSixTurnBotCircuitBreakerAndOwnerResetsWhenBotsEnabled() {
         val policy = newPolicy(ignoreBotsInChannel = false)
         val botMsg = DiscordInboundMessage("300000000000000000", "400000000000000000", false, "ping", isBot = true)
