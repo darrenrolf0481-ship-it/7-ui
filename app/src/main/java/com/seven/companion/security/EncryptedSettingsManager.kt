@@ -122,6 +122,10 @@ data class AppSettingsSnapshot(
     val llmEndpoint: String = DEFAULT_LLM_ENDPOINT,
     val llmModel: String = DEFAULT_LLM_MODEL,
     val llmFallbackModels: String = DEFAULT_LLM_FALLBACK_MODELS,
+    val openRouterAudioEndpointUrl: String = "",
+    val openRouterAudioModelId: String = "",
+    val openRouterVideoEndpointUrl: String = "",
+    val openRouterVideoModelId: String = "",
     val hasLlmApiKey: Boolean = false,
     val maskedLlmApiKey: String = "",
 
@@ -230,6 +234,10 @@ class EncryptedSettingsManager(
             llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
             llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
             llmFallbackModels = store.getString(KEY_LLM_FALLBACK_MODELS, AppSettingsSnapshot.DEFAULT_LLM_FALLBACK_MODELS),
+            openRouterAudioEndpointUrl = store.getString(KEY_OPENROUTER_AUDIO_ENDPOINT, ""),
+            openRouterAudioModelId = store.getString(KEY_OPENROUTER_AUDIO_MODEL, ""),
+            openRouterVideoEndpointUrl = store.getString(KEY_OPENROUTER_VIDEO_ENDPOINT, ""),
+            openRouterVideoModelId = store.getString(KEY_OPENROUTER_VIDEO_MODEL, ""),
             hasLlmApiKey = llmKey.isNotBlank(),
             maskedLlmApiKey = DiagnosticRedactor.maskSecret(llmKey),
 
@@ -336,17 +344,47 @@ class EncryptedSettingsManager(
         endpoint: String,
         model: String,
         apiKey: String?,
-        fallbackModels: String? = null
+        fallbackModels: String? = null,
+        openRouterAudioEndpointUrl: String? = null,
+        openRouterAudioModelId: String? = null,
+        openRouterVideoEndpointUrl: String? = null,
+        openRouterVideoModelId: String? = null
     ): ValidationResult {
         val validation = EndpointValidator.validateEndpointUrl(endpoint)
         if (validation is ValidationResult.Invalid) {
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
             return validation
         }
+        val audioEndpoint = openRouterAudioEndpointUrl?.trim()
+        if (!audioEndpoint.isNullOrEmpty()) {
+            val audioValidation = EndpointValidator.validateEndpointUrl(audioEndpoint)
+            if (audioValidation is ValidationResult.Invalid) {
+                return ValidationResult.Invalid("Audio endpoint: ${audioValidation.reason}")
+            }
+        }
+        val videoEndpoint = openRouterVideoEndpointUrl?.trim()
+        if (!videoEndpoint.isNullOrEmpty()) {
+            val videoValidation = EndpointValidator.validateEndpointUrl(videoEndpoint)
+            if (videoValidation is ValidationResult.Invalid) {
+                return ValidationResult.Invalid("Video endpoint: ${videoValidation.reason}")
+            }
+        }
         store.putString(KEY_LLM_ENDPOINT, (validation as ValidationResult.Valid).normalized)
         store.putString(KEY_LLM_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_LLM_MODEL })
         if (fallbackModels != null) {
             store.putString(KEY_LLM_FALLBACK_MODELS, fallbackModels.trim())
+        }
+        if (audioEndpoint != null) {
+            store.putString(KEY_OPENROUTER_AUDIO_ENDPOINT, audioEndpoint)
+        }
+        if (openRouterAudioModelId != null) {
+            store.putString(KEY_OPENROUTER_AUDIO_MODEL, openRouterAudioModelId.trim())
+        }
+        if (videoEndpoint != null) {
+            store.putString(KEY_OPENROUTER_VIDEO_ENDPOINT, videoEndpoint)
+        }
+        if (openRouterVideoModelId != null) {
+            store.putString(KEY_OPENROUTER_VIDEO_MODEL, openRouterVideoModelId.trim())
         }
         if (!apiKey.isNullOrBlank()) {
             store.putString(KEY_LLM_API_KEY, apiKey.trim())
@@ -641,6 +679,10 @@ class EncryptedSettingsManager(
         private const val KEY_LLM_ENDPOINT = "llm_endpoint"
         private const val KEY_LLM_MODEL = "llm_model"
         private const val KEY_LLM_FALLBACK_MODELS = "llm_fallback_models"
+        private const val KEY_OPENROUTER_AUDIO_ENDPOINT = "openrouter_audio_endpoint_url"
+        private const val KEY_OPENROUTER_AUDIO_MODEL = "openrouter_audio_model_id"
+        private const val KEY_OPENROUTER_VIDEO_ENDPOINT = "openrouter_video_endpoint_url"
+        private const val KEY_OPENROUTER_VIDEO_MODEL = "openrouter_video_model_id"
         private const val KEY_LLM_API_KEY = "secret_llm_api_key"
 
         private const val KEY_INCLUDE_MEMORY_CONTEXT = "ctx_include_memory"
