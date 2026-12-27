@@ -105,6 +105,10 @@ fun SettingsScreen(
     var llmEndpoint by remember(settings.llmEndpoint) { mutableStateOf(settings.llmEndpoint) }
     var llmModel by remember(settings.llmModel) { mutableStateOf(settings.llmModel) }
     var llmFallbackModels by remember(settings.llmFallbackModels) { mutableStateOf(settings.llmFallbackModels) }
+    var openRouterAudioEndpointUrl by remember(settings.openRouterAudioEndpointUrl) { mutableStateOf(settings.openRouterAudioEndpointUrl) }
+    var openRouterAudioModelId by remember(settings.openRouterAudioModelId) { mutableStateOf(settings.openRouterAudioModelId) }
+    var openRouterVideoEndpointUrl by remember(settings.openRouterVideoEndpointUrl) { mutableStateOf(settings.openRouterVideoEndpointUrl) }
+    var openRouterVideoModelId by remember(settings.openRouterVideoModelId) { mutableStateOf(settings.openRouterVideoModelId) }
     var llmApiKeyInput by remember { mutableStateOf("") }
 
     var supermemoryNamespace by remember(settings.supermemoryNamespace) { mutableStateOf(settings.supermemoryNamespace) }
@@ -123,6 +127,7 @@ fun SettingsScreen(
     var discordOwnerId by remember(settings.discordOwnerId) { mutableStateOf(settings.discordOwnerId) }
     var discordAllowedBots by remember(settings.discordAllowedBotIds) { mutableStateOf(settings.discordAllowedBotIds) }
     var discordChannelId by remember(settings.discordAllowedChannelId) { mutableStateOf(settings.discordAllowedChannelId) }
+    var discordJasonChannelId by remember(settings.discordJasonChannelId) { mutableStateOf(settings.discordJasonChannelId) }
 
     var eistEndpoint by remember(settings.eistTtsEndpoint) { mutableStateOf(settings.eistTtsEndpoint) }
     var eistModel by remember(settings.eistTtsModel) { mutableStateOf(settings.eistTtsModel) }
@@ -160,7 +165,8 @@ fun SettingsScreen(
             botToken = discordTokenInput.takeIf { it.isNotBlank() },
             ownerId = discordOwnerId,
             allowedBotIds = discordAllowedBots,
-            allowedChannelId = discordChannelId
+            allowedChannelId = discordChannelId,
+            jasonChannelId = discordJasonChannelId
         )
         discordTokenInput = ""
     }
@@ -529,6 +535,36 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("llm_apikey_input")
                 )
+                OutlinedTextField(
+                    value = openRouterAudioEndpointUrl,
+                    onValueChange = { openRouterAudioEndpointUrl = it },
+                    label = { Text("OpenRouter Audio Endpoint URL (optional)") },
+                    placeholder = { Text("https://openrouter.ai/api/v1/...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("openrouter_audio_endpoint_input")
+                )
+                OutlinedTextField(
+                    value = openRouterAudioModelId,
+                    onValueChange = { openRouterAudioModelId = it },
+                    label = { Text("OpenRouter Audio Model ID (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("openrouter_audio_model_input")
+                )
+                OutlinedTextField(
+                    value = openRouterVideoEndpointUrl,
+                    onValueChange = { openRouterVideoEndpointUrl = it },
+                    label = { Text("OpenRouter Video Endpoint URL (optional)") },
+                    placeholder = { Text("https://openrouter.ai/api/v1/...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("openrouter_video_endpoint_input")
+                )
+                OutlinedTextField(
+                    value = openRouterVideoModelId,
+                    onValueChange = { openRouterVideoModelId = it },
+                    label = { Text("OpenRouter Video Model ID (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("openrouter_video_model_input")
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -539,7 +575,11 @@ fun SettingsScreen(
                                 endpoint = llmEndpoint,
                                 model = llmModel,
                                 apiKey = llmApiKeyInput.takeIf { it.isNotBlank() },
-                                fallbackModels = llmFallbackModels
+                                fallbackModels = llmFallbackModels,
+                                openRouterAudioEndpointUrl = openRouterAudioEndpointUrl,
+                                openRouterAudioModelId = openRouterAudioModelId,
+                                openRouterVideoEndpointUrl = openRouterVideoEndpointUrl,
+                                openRouterVideoModelId = openRouterVideoModelId
                             )
                             llmApiKeyInput = ""
                         },
@@ -1206,7 +1246,8 @@ fun SettingsScreen(
                                 botToken = discordTokenInput.takeIf { it.isNotBlank() },
                                 ownerId = discordOwnerId,
                                 allowedBotIds = discordAllowedBots,
-                                allowedChannelId = discordChannelId
+                                allowedChannelId = discordChannelId,
+                                jasonChannelId = discordJasonChannelId
                             )
                             discordTokenInput = ""
                         }
@@ -1243,7 +1284,14 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = discordChannelId,
                     onValueChange = { discordChannelId = it },
-                    label = { Text("Allowed Channel ID (snowflake)") },
+                    label = { Text("Allowed Channel IDs (comma-separated snowflakes)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = discordJasonChannelId,
+                    onValueChange = { discordJasonChannelId = it },
+                    label = { Text("Jason Sanctuary Channel ID (optional snowflake)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1254,7 +1302,8 @@ fun SettingsScreen(
                             botToken = discordTokenInput.takeIf { it.isNotBlank() },
                             ownerId = discordOwnerId,
                             allowedBotIds = discordAllowedBots,
-                            allowedChannelId = discordChannelId
+                            allowedChannelId = discordChannelId,
+                            jasonChannelId = discordJasonChannelId
                         )
                         discordTokenInput = ""
                     }

@@ -719,9 +719,24 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         endpoint: String,
         model: String,
         apiKey: String?,
-        fallbackModels: String? = null
+        fallbackModels: String? = null,
+        openRouterAudioEndpointUrl: String? = null,
+        openRouterAudioModelId: String? = null,
+        openRouterVideoEndpointUrl: String? = null,
+        openRouterVideoModelId: String? = null
     ) {
-        when (val res = app.settingsManager.saveLlmConfig(endpoint, model, apiKey, fallbackModels)) {
+        when (
+            val res = app.settingsManager.saveLlmConfig(
+                endpoint = endpoint,
+                model = model,
+                apiKey = apiKey,
+                fallbackModels = fallbackModels,
+                openRouterAudioEndpointUrl = openRouterAudioEndpointUrl,
+                openRouterAudioModelId = openRouterAudioModelId,
+                openRouterVideoEndpointUrl = openRouterVideoEndpointUrl,
+                openRouterVideoModelId = openRouterVideoModelId
+            )
+        ) {
             is ValidationResult.Valid -> _settingsBanner.value = "LLM configuration saved securely."
             is ValidationResult.Invalid -> _settingsBanner.value = res.reason
         }
@@ -939,7 +954,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         botToken: String?,
         ownerId: String,
         allowedBotIds: String,
-        allowedChannelId: String
+        allowedChannelId: String,
+        jasonChannelId: String = app.settingsManager.state.value.discordJasonChannelId
     ) {
         when (
             val res = app.settingsManager.saveDiscordConfig(
@@ -947,7 +963,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 botToken = botToken,
                 ownerId = ownerId,
                 allowedBotIds = allowedBotIds,
-                allowedChannelId = allowedChannelId
+                allowedChannelId = allowedChannelId,
+                jasonChannelId = jasonChannelId
             )
         ) {
             is ValidationResult.Invalid -> {

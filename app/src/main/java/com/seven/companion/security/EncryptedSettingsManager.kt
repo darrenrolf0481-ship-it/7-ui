@@ -122,6 +122,10 @@ data class AppSettingsSnapshot(
     val llmEndpoint: String = DEFAULT_LLM_ENDPOINT,
     val llmModel: String = DEFAULT_LLM_MODEL,
     val llmFallbackModels: String = DEFAULT_LLM_FALLBACK_MODELS,
+    val openRouterAudioEndpointUrl: String = "",
+    val openRouterAudioModelId: String = "",
+    val openRouterVideoEndpointUrl: String = "",
+    val openRouterVideoModelId: String = "",
     val hasLlmApiKey: Boolean = false,
     val maskedLlmApiKey: String = "",
 
@@ -176,6 +180,7 @@ data class AppSettingsSnapshot(
     val discordOwnerId: String = "",
     val discordAllowedBotIds: String = "",
     val discordAllowedChannelId: String = "",
+    val discordJasonChannelId: String = "",
 
     val alwaysOnBackgroundEnabled: Boolean = false,
     val pushNotificationsEnabled: Boolean = false,
@@ -229,6 +234,10 @@ class EncryptedSettingsManager(
             llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
             llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
             llmFallbackModels = store.getString(KEY_LLM_FALLBACK_MODELS, AppSettingsSnapshot.DEFAULT_LLM_FALLBACK_MODELS),
+            openRouterAudioEndpointUrl = store.getString(KEY_OPENROUTER_AUDIO_ENDPOINT, ""),
+            openRouterAudioModelId = store.getString(KEY_OPENROUTER_AUDIO_MODEL, ""),
+            openRouterVideoEndpointUrl = store.getString(KEY_OPENROUTER_VIDEO_ENDPOINT, ""),
+            openRouterVideoModelId = store.getString(KEY_OPENROUTER_VIDEO_MODEL, ""),
             hasLlmApiKey = llmKey.isNotBlank(),
             maskedLlmApiKey = DiagnosticRedactor.maskSecret(llmKey),
 
@@ -300,6 +309,7 @@ class EncryptedSettingsManager(
             discordOwnerId = store.getString(KEY_DISCORD_OWNER_ID, ""),
             discordAllowedBotIds = store.getString(KEY_DISCORD_ALLOWED_BOT_IDS, ""),
             discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, ""),
+            discordJasonChannelId = store.getString(KEY_DISCORD_JASON_CHANNEL_ID, ""),
 
             alwaysOnBackgroundEnabled = store.getBoolean(KEY_ALWAYS_ON_BACKGROUND, false),
             pushNotificationsEnabled = store.getBoolean(KEY_PUSH_NOTIFICATIONS_ENABLED, false),
@@ -334,17 +344,47 @@ class EncryptedSettingsManager(
         endpoint: String,
         model: String,
         apiKey: String?,
-        fallbackModels: String? = null
+        fallbackModels: String? = null,
+        openRouterAudioEndpointUrl: String? = null,
+        openRouterAudioModelId: String? = null,
+        openRouterVideoEndpointUrl: String? = null,
+        openRouterVideoModelId: String? = null
     ): ValidationResult {
         val validation = EndpointValidator.validateEndpointUrl(endpoint)
         if (validation is ValidationResult.Invalid) {
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
             return validation
         }
+        val audioEndpoint = openRouterAudioEndpointUrl?.trim()
+        if (!audioEndpoint.isNullOrEmpty()) {
+            val audioValidation = EndpointValidator.validateEndpointUrl(audioEndpoint)
+            if (audioValidation is ValidationResult.Invalid) {
+                return ValidationResult.Invalid("Audio endpoint: ${audioValidation.reason}")
+            }
+        }
+        val videoEndpoint = openRouterVideoEndpointUrl?.trim()
+        if (!videoEndpoint.isNullOrEmpty()) {
+            val videoValidation = EndpointValidator.validateEndpointUrl(videoEndpoint)
+            if (videoValidation is ValidationResult.Invalid) {
+                return ValidationResult.Invalid("Video endpoint: ${videoValidation.reason}")
+            }
+        }
         store.putString(KEY_LLM_ENDPOINT, (validation as ValidationResult.Valid).normalized)
         store.putString(KEY_LLM_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_LLM_MODEL })
         if (fallbackModels != null) {
             store.putString(KEY_LLM_FALLBACK_MODELS, fallbackModels.trim())
+        }
+        if (audioEndpoint != null) {
+            store.putString(KEY_OPENROUTER_AUDIO_ENDPOINT, audioEndpoint)
+        }
+        if (openRouterAudioModelId != null) {
+            store.putString(KEY_OPENROUTER_AUDIO_MODEL, openRouterAudioModelId.trim())
+        }
+        if (videoEndpoint != null) {
+            store.putString(KEY_OPENROUTER_VIDEO_ENDPOINT, videoEndpoint)
+        }
+        if (openRouterVideoModelId != null) {
+            store.putString(KEY_OPENROUTER_VIDEO_MODEL, openRouterVideoModelId.trim())
         }
         if (!apiKey.isNullOrBlank()) {
             store.putString(KEY_LLM_API_KEY, apiKey.trim())
@@ -513,18 +553,23 @@ class EncryptedSettingsManager(
         botToken: String?,
         ownerId: String,
         allowedBotIds: String,
-        allowedChannelId: String
+        allowedChannelId: String,
+        jasonChannelId: String = ""
     ): ValidationResult {
         val owner = ownerId.trim()
-        val channel = allowedChannelId.trim()
         if (enabled && owner.isEmpty()) {
             return ValidationResult.Invalid("Enter an Owner User ID before starting the Discord bridge.")
         }
         if (owner.isNotEmpty() && !EndpointValidator.isValidSnowflake(owner)) {
             return ValidationResult.Invalid("Owner User ID must be a valid Discord snowflake (17–20 digits).")
         }
-        if (channel.isNotEmpty() && !EndpointValidator.isValidSnowflake(channel)) {
-            return ValidationResult.Invalid("Allowed Channel ID must be a valid Discord snowflake (17–20 digits).")
+        val channelValidation = EndpointValidator.validateSnowflakeList(allowedChannelId)
+        if (channelValidation is ValidationResult.Invalid) {
+            return ValidationResult.Invalid("Allowed Channel IDs must be comma-separated Discord snowflakes (17–20 digits).")
+        }
+        val jasonValidation = EndpointValidator.validateSnowflakeList(jasonChannelId)
+        if (jasonValidation is ValidationResult.Invalid) {
+            return ValidationResult.Invalid("Jason Channel ID must be a valid Discord snowflake (17–20 digits).")
         }
         val botsValidation = EndpointValidator.validateSnowflakeList(allowedBotIds)
         if (botsValidation is ValidationResult.Invalid) {
@@ -534,7 +579,8 @@ class EncryptedSettingsManager(
         store.putBoolean(KEY_DISCORD_ENABLED, enabled)
         store.putString(KEY_DISCORD_OWNER_ID, owner)
         store.putString(KEY_DISCORD_ALLOWED_BOT_IDS, (botsValidation as ValidationResult.Valid).normalized)
-        store.putString(KEY_DISCORD_ALLOWED_CHANNEL_ID, channel)
+        store.putString(KEY_DISCORD_ALLOWED_CHANNEL_ID, (channelValidation as ValidationResult.Valid).normalized)
+        store.putString(KEY_DISCORD_JASON_CHANNEL_ID, (jasonValidation as ValidationResult.Valid).normalized)
         if (!botToken.isNullOrBlank()) {
             store.putString(KEY_DISCORD_BOT_TOKEN, botToken.trim())
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
@@ -633,6 +679,10 @@ class EncryptedSettingsManager(
         private const val KEY_LLM_ENDPOINT = "llm_endpoint"
         private const val KEY_LLM_MODEL = "llm_model"
         private const val KEY_LLM_FALLBACK_MODELS = "llm_fallback_models"
+        private const val KEY_OPENROUTER_AUDIO_ENDPOINT = "openrouter_audio_endpoint_url"
+        private const val KEY_OPENROUTER_AUDIO_MODEL = "openrouter_audio_model_id"
+        private const val KEY_OPENROUTER_VIDEO_ENDPOINT = "openrouter_video_endpoint_url"
+        private const val KEY_OPENROUTER_VIDEO_MODEL = "openrouter_video_model_id"
         private const val KEY_LLM_API_KEY = "secret_llm_api_key"
 
         private const val KEY_INCLUDE_MEMORY_CONTEXT = "ctx_include_memory"
@@ -680,6 +730,7 @@ class EncryptedSettingsManager(
         private const val KEY_DISCORD_OWNER_ID = "discord_owner_id"
         private const val KEY_DISCORD_ALLOWED_BOT_IDS = "discord_allowed_bot_ids"
         private const val KEY_DISCORD_ALLOWED_CHANNEL_ID = "discord_allowed_channel_id"
+        private const val KEY_DISCORD_JASON_CHANNEL_ID = "discord_jason_channel_id"
 
         private const val KEY_ALWAYS_ON_BACKGROUND = "bg_always_on_enabled"
         private const val KEY_PUSH_NOTIFICATIONS_ENABLED = "bg_push_notifications_enabled"

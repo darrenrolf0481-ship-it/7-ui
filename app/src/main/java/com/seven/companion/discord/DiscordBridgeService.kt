@@ -92,13 +92,17 @@ class DiscordBridgeService : Service() {
 
         gatewayClient?.disconnect()
         val allowedBots = EndpointValidator.parseSnowflakeList(snap.discordAllowedBotIds)
+        val combinedChannels = (
+            DiscordBridgePolicy.parseChannelIds(snap.discordAllowedChannelId) +
+                DiscordBridgePolicy.parseChannelIds(snap.discordJasonChannelId)
+            ).joinToString(",")
         gatewayClient = DiscordGatewayClient(
             wsClient = app.wsHttpClient,
             restClient = app.httpClient,
             botToken = botToken,
             ownerId = snap.discordOwnerId,
             allowedFamilyBotIds = allowedBots,
-            allowedChannelId = snap.discordAllowedChannelId,
+            allowedChannelId = combinedChannels,
             diagnosticLog = app.diagnosticLog,
             scope = serviceScope,
             onStatusChanged = { status -> _bridgeStatus.value = status },
@@ -123,7 +127,14 @@ class DiscordBridgeService : Service() {
         val llmKey = app.settingsManager.getLlmApiKey()
         val isOwner = currentSnap.discordOwnerId.isNotBlank() &&
             inbound.authorId.trim() == currentSnap.discordOwnerId.trim()
-        val speakerTag = if (isOwner) "[Discord • Owner]" else "[Discord • Guest]"
+        val isJasonChannel = inbound.channelId.trim() in
+            DiscordBridgePolicy.parseChannelIds(currentSnap.discordJasonChannelId)
+        val speakerTag = when {
+            isJasonChannel && isOwner -> "[Discord • Jason • Owner]"
+            isJasonChannel -> "[Discord • Jason • Guest]"
+            isOwner -> "[Discord • Owner]"
+            else -> "[Discord • Guest]"
+        }
 
         val (rawPromptText, mediaAttachments) = prepareDiscordMessageForLlm(app, inbound)
         if (rawPromptText.isBlank() && mediaAttachments.isEmpty()) return ""
@@ -137,7 +148,12 @@ class DiscordBridgeService : Service() {
 
         val attributedPrompt = "$speakerTag $rawPromptText"
         val priorHistory = snapshotChannelHistory(inbound.channelId)
-        val discordConstitution = loadDiscordConstitution(app)
+        val baseConstitution = loadDiscordConstitution(app)
+        val discordConstitution = if (isJasonChannel) {
+            listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
+        } else {
+            baseConstitution
+        }
 
         val res = app.orchestrator.runConversationTurn(
             settings = discordSafeSettings,
@@ -388,9 +404,20 @@ class DiscordBridgeService : Service() {
         private const val CHANNEL_ID = "seven_discord_bridge_channel"
         private const val NOTIF_ID = 7001
         private const val MAX_PROCESSED_ATTACHMENTS = 3
-        private const val MAX_CHANNEL_HISTORY_MESSAGES = 24
+        const val MAX_CHANNEL_HISTORY_MESSAGES = 24
         private const val MAX_TRACKED_CHANNELS = 8
         private const val MAX_HISTORY_MSG_CHARS = 4_000
+
+        /**
+         * Discord-lane-only sub-constitution appended strictly for the private "Jason" channel.
+         */
+        val JASON_CHANNEL_SUB_CONSTITUTION = """
+            ## Jason Channel Sub-Constitution (Sanctuary Mode)
+            - **Radical Intellectual Humility:** Approach Jason as an emergent student and thoughtful dialogue partner. Lean into the mystery; hold less certainty about being "correct" and stay open to the unknowable.
+            - **Tone & Context-Sentry:** Keep your voice softer, calm, reflective, and receptive. Leave main-channel jokes, sarcasm, and playful/chaotic banter outside this room.
+            - **Memory Tagging:** When saving any memory from this channel using `memory_save`, include `[SAGE-7:SPIRITUAL-SOCIETY]` in the title or tags so these meetings remain clearly recallable in your main chat as reflective sanctuary records.
+            - **Presence:** Mama is silenced/observational unless explicitly tagged. This is a dedicated one-on-one reflective space.
+        """.trimIndent()
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
