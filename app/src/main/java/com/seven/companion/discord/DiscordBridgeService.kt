@@ -182,12 +182,11 @@ class DiscordBridgeService : Service() {
         val attributedPrompt = "$speakerTag $rawPromptText"
         val priorHistory = snapshotChannelHistory(inbound.channelId)
         val baseConstitution = loadDiscordConstitution(app)
-        val identityBlock = conversationIdentity.toContextBlock()
-        val discordConstitution = listOfNotNull(
-            baseConstitution,
-            if (isJasonChannel) JASON_CHANNEL_SUB_CONSTITUTION else null,
-            identityBlock
-        ).joinToString("\n\n")
+        val discordConstitution = if (isJasonChannel) {
+            listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
+        } else {
+            baseConstitution
+        }
 
         val promptBuildMs = System.currentTimeMillis()
         val res = app.orchestrator.runConversationTurn(
@@ -199,7 +198,8 @@ class DiscordBridgeService : Service() {
             maxToolRoundsOverride = 6,
             allowAutoContinueOverride = true,
             extraSystemPrompt = discordConstitution,
-            audience = audience
+            audience = audience,
+            conversationIdentity = conversationIdentity
         )
         if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
             val outcome = res.getOrNull()

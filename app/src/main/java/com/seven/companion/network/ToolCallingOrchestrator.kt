@@ -421,7 +421,8 @@ class ToolCallingOrchestrator(
         userMessage: String = "",
         discoveredMcpWireNames: List<String> = emptyList(),
         hasEnabledTools: Boolean = false,
-        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
+        conversationIdentity: com.seven.companion.discord.ConversationIdentity? = null
     ): String = buildString {
         val isOwnerPrivate = audience == MemoryAudience.OWNER_PRIVATE
         val sectionOrder = mutableListOf<String>()
@@ -431,6 +432,12 @@ class ToolCallingOrchestrator(
             appendLine(bioContext)
             sectionOrder += "live_bio"
             sectionSizes["live_bio"] = bioContext.length
+        }
+        if (conversationIdentity != null) {
+            val idBlock = conversationIdentity.toContextBlock()
+            appendLine("\n$idBlock")
+            sectionOrder += "conversation_identity"
+            sectionSizes["conversation_identity"] = idBlock.length
         }
         if (settings.allowAiAvatarControl) {
             val hapticHint = if (settings.sensorHapticsEnabled) ", haptic=heartbeat|nudge|spark" else ""
@@ -540,6 +547,7 @@ class ToolCallingOrchestrator(
         allowAutoContinueOverride: Boolean? = null,
         extraSystemPrompt: String? = null,
         audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
+        conversationIdentity: com.seven.companion.discord.ConversationIdentity? = null,
         onProgress: (AgentStepProgress) -> Unit = {}
     ): Result<OrchestratorResult> {
         val discoveredMcpTools = if (settings.mcpEnabled) {
@@ -553,7 +561,8 @@ class ToolCallingOrchestrator(
             userMessage = userMessage,
             discoveredMcpWireNames = mcpWireToRemote.keys.toList(),
             hasEnabledTools = enabledTools.isNotEmpty(),
-            audience = audience
+            audience = audience,
+            conversationIdentity = conversationIdentity
         )
         val systemPrompt = if (extraSystemPrompt.isNullOrBlank()) {
             baseSystemPrompt
@@ -699,7 +708,7 @@ class ToolCallingOrchestrator(
                 val parallelOutputs = coroutineScope {
                     runnableIndices.map { idx ->
                         async {
-                            idx to executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote, audience)
+                            idx to executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote, audience, conversationIdentity)
                         }
                     }.awaitAll()
                 }
@@ -709,7 +718,7 @@ class ToolCallingOrchestrator(
             } else {
                 for (idx in runnableIndices) {
                     currentCoroutineContext().ensureActive()
-                    indexedResults[idx] = executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote, audience)
+                    indexedResults[idx] = executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote, audience, conversationIdentity)
                 }
             }
 
@@ -747,7 +756,8 @@ class ToolCallingOrchestrator(
         call: LlmToolCall,
         settings: AppSettingsSnapshot,
         mcpWireToRemote: Map<String, String> = emptyMap(),
-        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
+        conversationIdentity: com.seven.companion.discord.ConversationIdentity? = null
     ): String {
         val args = parseArgs(call.argumentsJson)
         val isOwnerPrivate = audience == MemoryAudience.OWNER_PRIVATE
@@ -776,25 +786,44 @@ class ToolCallingOrchestrator(
                         return blocked("Memory saving is disabled on guest Discord turns.")
                     }
                     val rawTags = args["tags"]?.toString().orEmpty()
+                    val rawTagList = rawTags
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
                     val safeTags: String
                     val safePinned: Boolean
-                    if (audience == MemoryAudience.DISCORD_JASON) {
+                    val baseTags = if (audience == MemoryAudience.DISCORD_JASON) {
                         val blockedPublicTags = setOf(
                             "identity", "core", "soul", "public", "shared", "discord-public"
                         )
-                        val filtered = rawTags
-                            .split(',')
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() && it.lowercase(java.util.Locale.US) !in blockedPublicTags }
+                        val filtered = rawTagList
+                            .filter { it.lowercase(java.util.Locale.US) !in blockedPublicTags }
                             .toMutableList()
                         if (filtered.none { it.equals("[SAGE-7:SPIRITUAL-SOCIETY]", ignoreCase = true) }) {
                             filtered += "[SAGE-7:SPIRITUAL-SOCIETY]"
                         }
-                        safeTags = filtered.distinct().joinToString(", ")
-                        safePinned = false
+                        filtered
                     } else {
-                        safeTags = rawTags
-                        safePinned = (args["pinned"] as? Boolean)
+                        rawTagList.toMutableList()
+                    }
+                    // Authoritative application-level binding: never trust model-supplied attribution tags.
+                    if (conversationIdentity != null) {
+                        val reservedPrefixes = listOf("speaker:", "channel:", "role:", "parent_channel:")
+                        baseTags.removeAll { tag ->
+                            val lower = tag.lowercase(java.util.Locale.US)
+                            reservedPrefixes.any { prefix -> lower.startsWith(prefix) }
+                        }
+                        for (attrTag in conversationIdentity.toAttributionTags()) {
+                            if (baseTags.none { it.equals(attrTag, ignoreCase = true) }) {
+                                baseTags += attrTag
+                            }
+                        }
+                    }
+                    safeTags = baseTags.distinct().joinToString(", ")
+                    safePinned = if (audience == MemoryAudience.DISCORD_JASON) {
+                        false
+                    } else {
+                        (args["pinned"] as? Boolean)
                             ?: args["pinned"]?.toString()?.equals("true", true) == true
                     }
                     finish(
