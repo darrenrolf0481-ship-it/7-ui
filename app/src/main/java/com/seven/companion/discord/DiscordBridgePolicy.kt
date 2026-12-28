@@ -22,8 +22,94 @@ data class DiscordInboundMessage(
     val isWebhook: Boolean = false,
     val mentionedUserIds: Set<String> = emptySet(),
     val repliedToAuthorId: String? = null,
-    val authorDisplayName: String = ""
+    val authorDisplayName: String = "",
+    val guildId: String? = null,
+    val messageId: String = "",
+    val parentChannelId: String? = null
 )
+
+enum class DiscordSpeakerRole(val label: String) {
+    OWNER("Owner"),
+    GUEST("Guest"),
+    FAMILY_BOT("FamilyBot")
+}
+
+/**
+ * Stable, ID-anchored identity and spatial (channel/thread) attribution for one conversation turn.
+ * Display names are sanitized metadata labels only and are NEVER used for authorization.
+ */
+data class ConversationIdentity(
+    val speakerId: String,
+    val speakerName: String,
+    val speakerRole: DiscordSpeakerRole,
+    val channelId: String,
+    val isDm: Boolean = false,
+    val isJasonChannel: Boolean = false,
+    val parentChannelId: String? = null
+) {
+    fun toAttributionTags(): List<String> = buildList {
+        val cleanSpeaker = speakerId.trim()
+        val cleanChannel = channelId.trim()
+        if (cleanSpeaker.isNotEmpty()) add("speaker:$cleanSpeaker")
+        if (cleanChannel.isNotEmpty()) add("channel:$cleanChannel")
+        add("role:${speakerRole.label.lowercase(Locale.US)}")
+        if (!parentChannelId.isNullOrBlank()) add("parent_channel:${parentChannelId.trim()}")
+    }
+
+    fun toContextBlock(): String = buildString {
+        val safeName = DiscordBridgePolicy.sanitizeSpeakerName(speakerName)
+        appendLine("[Active Conversation Identity]")
+        if (speakerId.isNotBlank()) {
+            val nameSuffix = if (safeName.isNotEmpty()) " (label: $safeName)" else ""
+            appendLine("- Speaker ID: ${speakerId.trim()}$nameSuffix")
+        }
+        appendLine("- Speaker Role: ${speakerRole.label}")
+        if (channelId.isNotBlank()) {
+            val chType = if (isDm) "DM" else if (isJasonChannel) "Jason Channel" else "Channel/Thread"
+            appendLine("- Channel ID: ${channelId.trim()} ($chType)")
+        }
+        if (!parentChannelId.isNullOrBlank()) {
+            appendLine("- Parent Channel ID: ${parentChannelId.trim()}")
+        }
+        append("- Identity rule: Identify speakers by stable Discord ID, never display name alone. Renamed users keep the same ID. Do not use display names for authorization.")
+    }
+}
+
+/**
+ * Persisted turn record keyed by channelId for restart-safe speaker & channel separation.
+ */
+data class PersistedHistoryEntry(
+    val role: String,
+    val content: String,
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorRole: String = "",
+    val channelId: String = ""
+) {
+    fun toMap(): Map<String, String> = buildMap {
+        put("role", role)
+        put("content", content)
+        if (authorId.isNotEmpty()) put("author_id", authorId)
+        if (authorName.isNotEmpty()) put("author_name", authorName)
+        if (authorRole.isNotEmpty()) put("author_role", authorRole)
+        if (channelId.isNotEmpty()) put("channel_id", channelId)
+    }
+
+    companion object {
+        fun fromMap(map: Map<String, String>, fallbackChannelId: String): PersistedHistoryEntry? {
+            val role = map["role"]?.takeIf { it == "user" || it == "assistant" } ?: return null
+            val content = map["content"]?.takeIf { it.isNotBlank() } ?: return null
+            return PersistedHistoryEntry(
+                role = role,
+                content = content,
+                authorId = map["author_id"].orEmpty(),
+                authorName = map["author_name"].orEmpty(),
+                authorRole = map["author_role"].orEmpty(),
+                channelId = map["channel_id"].orEmpty().ifBlank { fallbackChannelId }
+            )
+        }
+    }
+}
 
 sealed class DiscordPolicyDecision {
     data object AllowOwner : DiscordPolicyDecision()
@@ -115,27 +201,31 @@ class DiscordBridgePolicy(
             .trim()
             .take(maxLen)
 
+        fun resolveSpeakerRole(isOwner: Boolean, isFamilyBot: Boolean): DiscordSpeakerRole = when {
+            isOwner -> DiscordSpeakerRole.OWNER
+            isFamilyBot -> DiscordSpeakerRole.FAMILY_BOT
+            else -> DiscordSpeakerRole.GUEST
+        }
+
         fun formatSpeakerTag(
             isOwner: Boolean,
             isJasonChannel: Boolean,
-            authorDisplayName: String = ""
+            authorDisplayName: String = "",
+            authorId: String = "",
+            channelId: String = "",
+            isFamilyBot: Boolean = false
         ): String {
             val cleanName = sanitizeSpeakerName(authorDisplayName)
-            val label = when {
-                cleanName.isNotEmpty() -> cleanName
-                isOwner -> "Owner"
-                else -> "Guest"
-            }
-            return when {
-                isJasonChannel && isOwner && cleanName.isNotEmpty() -> "[Discord • Jason • $label (Owner)]"
-                isJasonChannel && isOwner -> "[Discord • Jason • Owner]"
-                isJasonChannel && cleanName.isNotEmpty() -> "[Discord • Jason • $label (Guest)]"
-                isJasonChannel -> "[Discord • Jason • Guest]"
-                isOwner && cleanName.isNotEmpty() -> "[Discord • $label (Owner)]"
-                isOwner -> "[Discord • Owner]"
-                cleanName.isNotEmpty() -> "[Discord • $label (Guest)]"
-                else -> "[Discord • Guest]"
-            }
+            val cleanId = authorId.trim()
+            val cleanChannel = channelId.trim()
+            val role = resolveSpeakerRole(isOwner = isOwner, isFamilyBot = isFamilyBot)
+            val parts = mutableListOf("Discord")
+            if (isJasonChannel) parts += "Jason"
+            if (cleanId.isNotEmpty()) parts += "id:$cleanId"
+            if (cleanChannel.isNotEmpty()) parts += "ch:$cleanChannel"
+            val labelPart = if (cleanName.isNotEmpty()) "$cleanName (${role.label})" else role.label
+            parts += labelPart
+            return "[${parts.joinToString(" • ")}]"
         }
 
         private val TRUSTED_ATTACHMENT_HOSTS = setOf(

@@ -317,7 +317,10 @@ class DiscordGatewayClient(
             ?.get("author") as? Map<*, *>)
             ?.get("id")?.toString()
         val channelId = d["channel_id"]?.toString().orEmpty()
-        val isDm = d["guild_id"] == null
+        val guildId = d["guild_id"]?.toString()
+        val messageId = d["id"]?.toString().orEmpty()
+        val parentChannelId = (d["channel"] as? Map<*, *>)?.get("parent_id")?.toString()
+        val isDm = guildId == null
         val content = d["content"]?.toString().orEmpty()
         val attachments = parseAttachments(d["attachments"])
 
@@ -331,7 +334,10 @@ class DiscordGatewayClient(
             isWebhook = isWebhook,
             mentionedUserIds = mentionedUserIds,
             repliedToAuthorId = repliedToAuthorId,
-            authorDisplayName = authorDisplayName
+            authorDisplayName = authorDisplayName,
+            guildId = guildId,
+            messageId = messageId,
+            parentChannelId = parentChannelId
         )
 
         when (activePolicy.evaluateInbound(inbound)) {
