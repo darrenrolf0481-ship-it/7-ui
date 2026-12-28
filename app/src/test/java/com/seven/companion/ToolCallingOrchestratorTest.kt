@@ -605,4 +605,85 @@ class ToolCallingOrchestratorTest {
         job.join()
         assertTrue(cancelled)
     }
+
+    @Test
+    fun bindsAuthoritativeIdentityAndStripsModelSpoofedMemorySaveTags() = runTest {
+        var savedTags = ""
+        var savedPinned = true
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String {
+                savedTags = tags
+                savedPinned = pinned
+                return "Saved"
+            }
+        }
+        val log = DiagnosticLog()
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String,
+                model: String,
+                apiKey: String,
+                messages: List<LlmTurnMessage>,
+                tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = Result.success(LlmCompletionResponse("ok"))
+        }
+        val orchestrator = ToolCallingOrchestrator(gateway, backend, log)
+        val settings = AppSettingsSnapshot(includeMemoryContext = true)
+        val verifiedIdentity = com.seven.companion.discord.ConversationIdentity(
+            speakerId = "111222333444",
+            speakerName = "Jason",
+            speakerRole = com.seven.companion.discord.DiscordSpeakerRole.GUEST,
+            channelId = "777888999000",
+            isDm = false,
+            isJasonChannel = true,
+            parentChannelId = "555666777888"
+        )
+
+        // 1. Model attempts to spoof speaker/channel/role/parent_channel and public tags on DISCORD_JASON
+        val call = LlmToolCall(
+            id = "save1",
+            name = ToolCallingOrchestrator.TOOL_MEMORY_SAVE,
+            argumentsJson = """{"title":"Note","body":"Hello","tags":"public, core, speaker:999, channel:888, role:owner, parent_channel:777, reflection","pinned":true}"""
+        )
+        orchestrator.executeToolCall(
+            call = call,
+            settings = settings,
+            audience = com.seven.companion.network.MemoryAudience.DISCORD_JASON,
+            conversationIdentity = verifiedIdentity
+        )
+        val tagSet = savedTags.split(',').map { it.trim() }.toSet()
+        assertTrue(tagSet.contains("speaker:111222333444"))
+        assertTrue(tagSet.contains("channel:777888999000"))
+        assertTrue(tagSet.contains("role:guest"))
+        assertTrue(tagSet.contains("parent_channel:555666777888"))
+        assertTrue(tagSet.contains("[SAGE-7:SPIRITUAL-SOCIETY]"))
+        assertTrue(tagSet.contains("reflection"))
+        assertFalse(tagSet.contains("speaker:999"))
+        assertFalse(tagSet.contains("channel:888"))
+        assertFalse(tagSet.contains("role:owner"))
+        assertFalse(tagSet.contains("parent_channel:777"))
+        assertFalse(tagSet.contains("public"))
+        assertFalse(tagSet.contains("core"))
+        assertFalse(savedPinned)
+
+        // 2. Guest audience remains blocked from memory_save even with identity attached
+        val guestBlocked = orchestrator.executeToolCall(
+            call = call,
+            settings = settings,
+            audience = com.seven.companion.network.MemoryAudience.DISCORD_GUEST,
+            conversationIdentity = verifiedIdentity
+        )
+        assertTrue(guestBlocked.contains("disabled", ignoreCase = true))
+
+        // 3. System prompt contains verified [Active Conversation Identity] block
+        val prompt = orchestrator.buildSystemPrompt(
+            settings = settings,
+            audience = com.seven.companion.network.MemoryAudience.DISCORD_JASON,
+            conversationIdentity = verifiedIdentity
+        )
+        assertTrue(prompt.contains("[Active Conversation Identity]"))
+        assertTrue(prompt.contains("111222333444"))
+        assertTrue(prompt.contains("777888999000"))
+        assertTrue(prompt.contains("555666777888"))
+    }
 }

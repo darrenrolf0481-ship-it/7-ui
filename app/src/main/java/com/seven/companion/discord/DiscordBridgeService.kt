@@ -52,7 +52,7 @@ class DiscordBridgeService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val turnMutex = Mutex()
-    private val channelHistory = LinkedHashMap<String, ArrayDeque<LlmTurnMessage>>()
+    private val channelHistory = LinkedHashMap<String, ArrayDeque<PersistedHistoryEntry>>()
     private val historyMoshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val historyMapType = Types.newParameterizedType(
         Map::class.java,
@@ -139,12 +139,27 @@ class DiscordBridgeService : Service() {
         val llmKey = app.settingsManager.getLlmApiKey()
         val isOwner = currentSnap.discordOwnerId.isNotBlank() &&
             inbound.authorId.trim() == currentSnap.discordOwnerId.trim()
+        val allowedBotIds = EndpointValidator.parseSnowflakeList(currentSnap.discordAllowedBotIds)
+        val isFamilyBot = !isOwner && inbound.authorId.trim() in allowedBotIds
+        val speakerRole = DiscordBridgePolicy.resolveSpeakerRole(isOwner = isOwner, isFamilyBot = isFamilyBot)
         val isJasonChannel = inbound.channelId.trim() in
             DiscordBridgePolicy.parseChannelIds(currentSnap.discordJasonChannelId)
         val speakerTag = DiscordBridgePolicy.formatSpeakerTag(
             isOwner = isOwner,
             isJasonChannel = isJasonChannel,
-            authorDisplayName = inbound.authorDisplayName
+            authorDisplayName = inbound.authorDisplayName,
+            authorId = inbound.authorId,
+            channelId = inbound.channelId,
+            isFamilyBot = isFamilyBot
+        )
+        val conversationIdentity = ConversationIdentity(
+            speakerId = inbound.authorId.trim(),
+            speakerName = DiscordBridgePolicy.sanitizeSpeakerName(inbound.authorDisplayName),
+            speakerRole = speakerRole,
+            channelId = inbound.channelId.trim(),
+            isDm = inbound.isDm,
+            isJasonChannel = isJasonChannel,
+            parentChannelId = inbound.parentChannelId?.trim()?.takeIf { it.isNotEmpty() }
         )
         val audience = when {
             isOwner && inbound.isDm -> MemoryAudience.OWNER_PRIVATE
@@ -183,7 +198,8 @@ class DiscordBridgeService : Service() {
             maxToolRoundsOverride = 6,
             allowAutoContinueOverride = true,
             extraSystemPrompt = discordConstitution,
-            audience = audience
+            audience = audience,
+            conversationIdentity = conversationIdentity
         )
         if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
             val outcome = res.getOrNull()
@@ -241,7 +257,10 @@ class DiscordBridgeService : Service() {
                     appendChannelHistory(
                         channelId = inbound.channelId,
                         userSummary = attributedPrompt.take(MAX_HISTORY_MSG_CHARS),
-                        assistantReply = cleanReply.take(MAX_HISTORY_MSG_CHARS)
+                        assistantReply = cleanReply.take(MAX_HISTORY_MSG_CHARS),
+                        authorId = conversationIdentity.speakerId,
+                        authorName = conversationIdentity.speakerName,
+                        authorRole = conversationIdentity.speakerRole.label
                     )
                 }
                 cleanReply
@@ -283,13 +302,10 @@ class DiscordBridgeService : Service() {
             val decoded = historyAdapter.fromJson(raw) ?: return
             for ((channelId, entries) in decoded) {
                 if (channelId.isBlank()) continue
-                val deque = ArrayDeque<LlmTurnMessage>()
+                val deque = ArrayDeque<PersistedHistoryEntry>()
                 for (entry in entries.takeLast(MAX_CHANNEL_HISTORY_MESSAGES)) {
-                    val role = entry["role"]?.takeIf { it == "user" || it == "assistant" } ?: continue
-                    val content = entry["content"]?.take(MAX_HISTORY_MSG_CHARS) ?: continue
-                    if (content.isNotBlank()) {
-                        deque.addLast(LlmTurnMessage(role = role, content = content))
-                    }
+                    val parsed = PersistedHistoryEntry.fromMap(entry, fallbackChannelId = channelId) ?: continue
+                    deque.addLast(parsed.copy(content = parsed.content.take(MAX_HISTORY_MSG_CHARS)))
                 }
                 if (deque.isNotEmpty()) {
                     channelHistory[channelId] = deque
@@ -306,9 +322,8 @@ class DiscordBridgeService : Service() {
         runCatching {
             val payload = LinkedHashMap<String, List<Map<String, String>>>()
             for ((channelId, deque) in channelHistory) {
-                payload[channelId] = deque.mapNotNull { msg ->
-                    val content = msg.content ?: return@mapNotNull null
-                    mapOf("role" to msg.role, "content" to content.take(MAX_HISTORY_MSG_CHARS))
+                payload[channelId] = deque.map { msg ->
+                    msg.copy(content = msg.content.take(MAX_HISTORY_MSG_CHARS)).toMap()
                 }
             }
             val target = historyFile()
@@ -324,16 +339,43 @@ class DiscordBridgeService : Service() {
     private fun snapshotChannelHistory(channelId: String): List<LlmTurnMessage> {
         synchronized(channelHistory) {
             ensureHistoryLoadedLocked()
-            return channelHistory[channelId]?.toList() ?: emptyList()
+            return channelHistory[channelId]?.map { entry ->
+                LlmTurnMessage(role = entry.role, content = entry.content)
+            } ?: emptyList()
         }
     }
 
-    private fun appendChannelHistory(channelId: String, userSummary: String, assistantReply: String) {
+    private fun appendChannelHistory(
+        channelId: String,
+        userSummary: String,
+        assistantReply: String,
+        authorId: String = "",
+        authorName: String = "",
+        authorRole: String = ""
+    ) {
         synchronized(channelHistory) {
             ensureHistoryLoadedLocked()
             val deque = channelHistory.getOrPut(channelId) { ArrayDeque() }
-            deque.addLast(LlmTurnMessage(role = "user", content = userSummary))
-            deque.addLast(LlmTurnMessage(role = "assistant", content = assistantReply))
+            deque.addLast(
+                PersistedHistoryEntry(
+                    role = "user",
+                    content = userSummary,
+                    authorId = authorId,
+                    authorName = authorName,
+                    authorRole = authorRole,
+                    channelId = channelId
+                )
+            )
+            deque.addLast(
+                PersistedHistoryEntry(
+                    role = "assistant",
+                    content = assistantReply,
+                    authorId = "",
+                    authorName = "Seven",
+                    authorRole = "self",
+                    channelId = channelId
+                )
+            )
             while (deque.size > MAX_CHANNEL_HISTORY_MESSAGES) {
                 deque.removeFirst()
             }
