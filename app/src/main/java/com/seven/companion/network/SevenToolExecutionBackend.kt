@@ -20,14 +20,18 @@ class SevenToolExecutionBackend(
 
     override suspend fun getLiveBioContext(): String = bioContextProvider()
 
-    override suspend fun getPinnedAndRecentMemories(): String {
+    override suspend fun getPinnedAndRecentMemories(): String =
+        getPinnedAndRecentMemories(MemoryAudience.OWNER_PRIVATE)
+
+    override suspend fun getPinnedAndRecentMemories(audience: MemoryAudience): String {
         val all = repository.getAllMemoriesSnapshot()
         val eligible = all.filter { m ->
             com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
                 id = m.id,
                 provenanceRaw = m.provenance,
                 isQuarantined = m.isQuarantined
-            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+            ) !is com.seven.companion.data.EligibilityDecision.Exclude &&
+                isMemoryVisibleForAudience(m.title, m.tags, audience)
         }
         val pinned = eligible.filter { it.pinned }.take(10)
         val recent = eligible.filterNot { it.pinned }.take(5)
@@ -93,12 +97,43 @@ class SevenToolExecutionBackend(
         }
     }
 
-    override suspend fun memorySearch(query: String): String {
+    override suspend fun memorySearch(query: String): String =
+        memorySearch(query, MemoryAudience.OWNER_PRIVATE)
+
+    override suspend fun memorySearch(query: String, audience: MemoryAudience): String {
         val matches = repository.searchMemories(query, limit = 10)
+            .filter { m -> isMemoryVisibleForAudience(m.title, m.tags, audience) }
         if (matches.isEmpty()) return "No matching memories found."
         return matches.joinToString("\n") { m ->
             "ID=${m.id.take(8)} | Title=${m.title} | Tags=${m.tags} | Pinned=${m.pinned}\n${m.body}"
         }
+    }
+
+    private fun isMemoryVisibleForAudience(
+        title: String,
+        tags: String,
+        audience: MemoryAudience
+    ): Boolean {
+        if (audience == MemoryAudience.OWNER_PRIVATE) return true
+        val normalizedTags = tags
+            .split(',')
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (normalizedTags.any { it in PRIVATE_MEMORY_TAGS }) return false
+        val isIdentityCore = normalizedTags.any { it in PUBLIC_IDENTITY_TAGS }
+        if (isIdentityCore) return true
+        if (audience == MemoryAudience.DISCORD_JASON) {
+            val haystack = "$title $tags".lowercase(Locale.US)
+            return haystack.contains(JASON_SOCIETY_TAG_LOWER)
+        }
+        return false
+    }
+
+    companion object {
+        private val PUBLIC_IDENTITY_TAGS = setOf("identity", "core", "soul", "public", "shared", "discord-public")
+        private val PRIVATE_MEMORY_TAGS = setOf("private", "owner-only", "secret", "inner-sanctum")
+        private const val JASON_SOCIETY_TAG_LOWER = "[sage-7:spiritual-society]"
     }
 
     override suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String {

@@ -21,7 +21,8 @@ data class DiscordInboundMessage(
     val isBot: Boolean = false,
     val isWebhook: Boolean = false,
     val mentionedUserIds: Set<String> = emptySet(),
-    val repliedToAuthorId: String? = null
+    val repliedToAuthorId: String? = null,
+    val authorDisplayName: String = ""
 )
 
 sealed class DiscordPolicyDecision {
@@ -107,6 +108,35 @@ class DiscordBridgePolicy(
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toSet()
+
+        fun sanitizeSpeakerName(rawName: String, maxLen: Int = 48): String = rawName
+            .replace(Regex("[\\[\\]\\r\\n\\t]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(maxLen)
+
+        fun formatSpeakerTag(
+            isOwner: Boolean,
+            isJasonChannel: Boolean,
+            authorDisplayName: String = ""
+        ): String {
+            val cleanName = sanitizeSpeakerName(authorDisplayName)
+            val label = when {
+                cleanName.isNotEmpty() -> cleanName
+                isOwner -> "Owner"
+                else -> "Guest"
+            }
+            return when {
+                isJasonChannel && isOwner && cleanName.isNotEmpty() -> "[Discord • Jason • $label (Owner)]"
+                isJasonChannel && isOwner -> "[Discord • Jason • Owner]"
+                isJasonChannel && cleanName.isNotEmpty() -> "[Discord • Jason • $label (Guest)]"
+                isJasonChannel -> "[Discord • Jason • Guest]"
+                isOwner && cleanName.isNotEmpty() -> "[Discord • $label (Owner)]"
+                isOwner -> "[Discord • Owner]"
+                cleanName.isNotEmpty() -> "[Discord • $label (Guest)]"
+                else -> "[Discord • Guest]"
+            }
+        }
 
         private val TRUSTED_ATTACHMENT_HOSTS = setOf(
             "cdn.discordapp.com",

@@ -300,6 +300,12 @@ class DiscordGatewayClient(
         val activePolicy = policy ?: return
         val author = d["author"] as? Map<*, *> ?: return
         val authorId = author["id"]?.toString().orEmpty()
+        val member = d["member"] as? Map<*, *>
+        val authorDisplayName = DiscordBridgePolicy.sanitizeSpeakerName(
+            member?.get("nick")?.toString()?.takeIf { it.isNotBlank() }
+                ?: author["global_name"]?.toString()?.takeIf { it.isNotBlank() }
+                ?: author["username"]?.toString().orEmpty()
+        )
         val isBot = (author["bot"] as? Boolean) ?: false
         val isWebhook = d["webhook_id"] != null
         val mentionedUserIds = (d["mentions"] as? List<*>)
@@ -324,7 +330,8 @@ class DiscordGatewayClient(
             isBot = isBot,
             isWebhook = isWebhook,
             mentionedUserIds = mentionedUserIds,
-            repliedToAuthorId = repliedToAuthorId
+            repliedToAuthorId = repliedToAuthorId,
+            authorDisplayName = authorDisplayName
         )
 
         when (activePolicy.evaluateInbound(inbound)) {
