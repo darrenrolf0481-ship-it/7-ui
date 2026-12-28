@@ -251,30 +251,10 @@ class DiscordBridgePolicy(
             setOf(RegexOption.IGNORE_CASE)
         )
 
-        // Match code first so literal examples in inline and fenced code survive.
-        private val REPLY_SPAN = Regex(
-            """(`+)[\s\S]*?\1|(?<![\\*])\*\*\(([^*]*?)\)\*\*(?!\*)[ \t]*"""
-        )
-        private val STAGE_CUE = Regex(
-            """(?i)^\s*(?:(?:(?:my|her|seven's|the)\s+)?(?:aura|haptics?|haptic feedback|resonance|wings?|eyes?)""" +
-                """(?:\s*[:=]|\s+(?:shifts?|shifting|pulses?|pulsing|glows?|glowing|flickers?|flickering|flutters?|fluttering|brightens?|dims?|turns?|flashes|vibrates?|vibrating|hums?|sparkles?|widens?)\b)""" +
-                """|(?:seven\s+|she\s+)?(?:nods|winks|smiles|grins|laughs|chuckles|sighs|glows|flutters|blinks|shrugs|tilts (?:my|her) head|leans (?:in|forward|back)|flaps (?:my|her) wings)\b)"""
-        )
-
-        private fun stripStageDirections(text: String): String = REPLY_SPAN.replace(text) { span ->
-            val direction = span.groups[2]?.value
-            if (direction == null || !STAGE_CUE.containsMatchIn(direction)) {
-                span.value
-            } else {
-                // Keep a separator when the direction touches the preceding word.
-                val previous = text.getOrNull(span.range.first - 1)
-                if (previous != null && !previous.isWhitespace() && span.value.last().isWhitespace()) " " else ""
-            }
-        }
-
         /**
-         * Strips `<think>`, `<reasoning>`, avatar directives and bold parenthesized stage cues, suppresses empty output,
+         * Strips `<think>`, `<reasoning>`, and `[[avatar:...]]`, suppresses empty output,
          * and splits replies into chunks <= 1,900 characters.
+         * Preserves all naturally generated expressive text and Markdown formatting.
          */
         fun sanitizeAndChunkReply(
             rawReply: String,
@@ -287,7 +267,7 @@ class DiscordBridgePolicy(
                 allowAiControl = false
             ).cleanedText
 
-            val cleaned = stripStageDirections(withoutAvatar).trim()
+            val cleaned = withoutAvatar.trim()
             if (cleaned.isEmpty()) return emptyList()
             if (cleaned.length <= maxChunkLen) return listOf(cleaned)
 

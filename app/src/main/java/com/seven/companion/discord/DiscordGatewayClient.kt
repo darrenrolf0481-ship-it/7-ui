@@ -36,7 +36,8 @@ class DiscordGatewayClient(
     private val diagnosticLog: DiagnosticLog,
     private val scope: CoroutineScope,
     private val onStatusChanged: (String) -> Unit,
-    private val onMessageForLlm: suspend (DiscordInboundMessage) -> String
+    private val onMessageForLlm: suspend (DiscordInboundMessage) -> String,
+    private val onReplyDeliveryFinished: (DiscordInboundMessage, List<String>) -> Unit = { _, _ -> }
 ) {
     private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
@@ -352,10 +353,17 @@ class DiscordGatewayClient(
                         return@launch
                     }
                     val chunks = DiscordBridgePolicy.sanitizeAndChunkReply(rawReply)
-                    if (chunks.isEmpty()) return@launch
-                    for (chunk in chunks) {
-                        sendChannelMessage(channelId, chunk)
+                    val deliveredChunks = mutableListOf<String>()
+                    if (chunks.isNotEmpty()) {
+                        for (chunk in chunks) {
+                            if (sendChannelMessage(channelId, chunk)) {
+                                deliveredChunks += chunk
+                            } else {
+                                break
+                            }
+                        }
                     }
+                    onReplyDeliveryFinished(inbound, deliveredChunks)
                 }
             }
             DiscordPolicyDecision.CircuitBreakerTripped -> {
@@ -365,7 +373,7 @@ class DiscordGatewayClient(
         }
     }
 
-    private fun sendChannelMessage(channelId: String, text: String) {
+    private fun sendChannelMessage(channelId: String, text: String): Boolean {
         val url = "https://discord.com/api/v10/channels/$channelId/messages"
         val body = mapAdapter.toJson(
             mapOf(
@@ -379,12 +387,14 @@ class DiscordGatewayClient(
             .header("Accept", "application/json")
             .post(body)
             .build()
-        try {
+        return try {
             restClient.newCall(req).execute().use { res ->
                 diagnosticLog.record(DiagnosticAction.DISCORD_REPLY, res.isSuccessful)
+                res.isSuccessful
             }
         } catch (_: Exception) {
             diagnosticLog.record(DiagnosticAction.DISCORD_REPLY, false)
+            false
         }
     }
 
