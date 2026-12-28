@@ -114,6 +114,7 @@ class DiagnosticLog(
         private set
     @Volatile var archiveWarningFlag: Boolean = false
         private set
+    private var archiveSeq: Long = 0L
 
     fun record(action: DiagnosticAction, ok: Boolean, timestampMs: Long = System.currentTimeMillis()) {
         synchronized(lock) {
@@ -121,10 +122,11 @@ class DiagnosticLog(
                 val oldest = buffer.first()
                 val dir = archiveDir
                 if (dir != null) {
+                    val seq = ++archiveSeq
                     val day = java.time.Instant.ofEpochMilli(timestampMs).toString().take(10).replace("-", "")
                     val archived = archiveWriter.writeCompressedJsonl(
                         dir = dir,
-                        fileName = "diagnostic_log_${day}_${timestampMs}.jsonl.gz",
+                        fileName = "diagnostic_log_${day}_${timestampMs}_${seq}.jsonl.gz",
                         lines = listOf(
                             """{"timestampMs":${oldest.timestampMs},"action":"${oldest.action.code}","ok":${oldest.ok}}"""
                         )
@@ -139,9 +141,9 @@ class DiagnosticLog(
                         evictedCount += 1L
                     }
                 } else {
-                    // No archiveDir configured (e.g. unit test without disk): do not drop silently.
-                    archiveFailures += 1L
-                    archiveWarningFlag = true
+                    // Pure in-memory ring-buffer mode (no archiveDir configured): enforce maxEntries cap.
+                    buffer.removeFirst()
+                    evictedCount += 1L
                 }
             }
             buffer.addLast(DiagnosticEntry(timestampMs = timestampMs, action = action, ok = ok))

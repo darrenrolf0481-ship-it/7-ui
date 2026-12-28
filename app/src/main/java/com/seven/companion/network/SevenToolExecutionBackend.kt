@@ -101,8 +101,16 @@ class SevenToolExecutionBackend(
         memorySearch(query, MemoryAudience.OWNER_PRIVATE)
 
     override suspend fun memorySearch(query: String, audience: MemoryAudience): String {
-        val matches = repository.searchMemories(query, limit = 10)
-            .filter { m -> isMemoryVisibleForAudience(m.title, m.tags, audience) }
+        val matches = repository.searchMemories(query, limit = 100)
+            .filter { m ->
+                com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                    id = m.id,
+                    provenanceRaw = m.provenance,
+                    isQuarantined = m.isQuarantined
+                ) !is com.seven.companion.data.EligibilityDecision.Exclude &&
+                    isMemoryVisibleForAudience(m.title, m.tags, audience)
+            }
+            .take(10)
         if (matches.isEmpty()) return "No matching memories found."
         return matches.joinToString("\n") { m ->
             "ID=${m.id.take(8)} | Title=${m.title} | Tags=${m.tags} | Pinned=${m.pinned}\n${m.body}"
@@ -145,7 +153,15 @@ class SevenToolExecutionBackend(
     }
 
     override suspend fun documentList(query: String?): String {
-        val matches = repository.searchDocuments(query.orEmpty(), limit = 15)
+        val matches = repository.searchDocuments(query.orEmpty(), limit = 50)
+            .filter { doc ->
+                com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                    id = doc.id,
+                    provenanceRaw = doc.provenance,
+                    isQuarantined = doc.isQuarantined
+                ) !is com.seven.companion.data.EligibilityDecision.Exclude
+            }
+            .take(15)
         if (matches.isEmpty()) return "No uploaded documents found."
         return matches.joinToString("\n") { doc ->
             val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
@@ -163,6 +179,14 @@ class SevenToolExecutionBackend(
     ): String {
         val doc = repository.findDocumentByIdOrName(idOrName)
             ?: return "No uploaded document found matching '$idOrName'."
+        if (com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                id = doc.id,
+                provenanceRaw = doc.provenance,
+                isQuarantined = doc.isQuarantined
+            ) is com.seven.companion.data.EligibilityDecision.Exclude
+        ) {
+            return "No uploaded document found matching '$idOrName'."
+        }
         val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
         val fullText = (documentStorageManager?.readFullText(doc, startPage = startPage, endPage = endPage) ?: doc.extractedText)
         val safeMax = maxChars.coerceIn(1_000, DocumentStorageManager.MAX_DOCUMENT_READ_CHARS)
@@ -194,9 +218,25 @@ class SevenToolExecutionBackend(
         if (cleaned.isNotEmpty()) {
             val item = repository.getJournalByDate(cleaned)
                 ?: return "No journal entry found for $cleaned."
+            if (com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                    id = item.date,
+                    provenanceRaw = item.provenance,
+                    isQuarantined = item.isQuarantined
+                ) is com.seven.companion.data.EligibilityDecision.Exclude
+            ) {
+                return "No journal entry found for $cleaned."
+            }
             return "${item.date} — ${item.title}\n${item.body}"
         }
-        val recent = repository.getRecentJournalsSnapshot(5)
+        val recent = repository.getRecentJournalsSnapshot(25)
+            .filter { j ->
+                com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                    id = j.date,
+                    provenanceRaw = j.provenance,
+                    isQuarantined = j.isQuarantined
+                ) !is com.seven.companion.data.EligibilityDecision.Exclude
+            }
+            .take(5)
         if (recent.isEmpty()) return "No journal entries yet."
         return recent.joinToString("\n---\n") { "${it.date} — ${it.title}\n${it.body}" }
     }
@@ -217,10 +257,16 @@ class SevenToolExecutionBackend(
     override suspend fun dreamLogRead(query: String?): String {
         val cleaned = query?.trim().orEmpty()
         val matches = if (cleaned.isNotEmpty()) {
-            repository.searchDreamLogs(cleaned, limit = 8)
+            repository.searchDreamLogs(cleaned, limit = 40)
         } else {
-            repository.getRecentDreamLogsSnapshot(5)
-        }
+            repository.getRecentDreamLogsSnapshot(25)
+        }.filter { d ->
+            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                id = d.id,
+                provenanceRaw = d.provenance,
+                isQuarantined = d.isQuarantined
+            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+        }.take(if (cleaned.isNotEmpty()) 8 else 5)
         if (matches.isEmpty()) {
             return if (cleaned.isNotEmpty()) "No Dream-Log reports matched '$cleaned'."
             else "No Dream-Log morning reports yet."

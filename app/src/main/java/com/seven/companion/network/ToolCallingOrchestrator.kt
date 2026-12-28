@@ -747,13 +747,35 @@ class ToolCallingOrchestrator(
                     if (!isOwnerPrivate && audience != MemoryAudience.DISCORD_JASON) {
                         return blocked("Memory saving is disabled on guest Discord turns.")
                     }
+                    val rawTags = args["tags"]?.toString().orEmpty()
+                    val safeTags: String
+                    val safePinned: Boolean
+                    if (audience == MemoryAudience.DISCORD_JASON) {
+                        val blockedPublicTags = setOf(
+                            "identity", "core", "soul", "public", "shared", "discord-public"
+                        )
+                        val filtered = rawTags
+                            .split(',')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() && it.lowercase(java.util.Locale.US) !in blockedPublicTags }
+                            .toMutableList()
+                        if (filtered.none { it.equals("[SAGE-7:SPIRITUAL-SOCIETY]", ignoreCase = true) }) {
+                            filtered += "[SAGE-7:SPIRITUAL-SOCIETY]"
+                        }
+                        safeTags = filtered.distinct().joinToString(", ")
+                        safePinned = false
+                    } else {
+                        safeTags = rawTags
+                        safePinned = (args["pinned"] as? Boolean)
+                            ?: args["pinned"]?.toString()?.equals("true", true) == true
+                    }
                     finish(
                         DiagnosticAction.TOOL_MEMORY_SAVE,
                         backend.memorySave(
                             title = args["title"]?.toString().orEmpty(),
                             body = args["body"]?.toString().orEmpty(),
-                            tags = args["tags"]?.toString().orEmpty(),
-                            pinned = (args["pinned"] as? Boolean) ?: args["pinned"]?.toString()?.equals("true", true) == true
+                            tags = safeTags,
+                            pinned = safePinned
                         )
                     )
                 }
