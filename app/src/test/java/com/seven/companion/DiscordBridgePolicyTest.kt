@@ -279,4 +279,26 @@ class DiscordBridgePolicyTest {
         assertEquals(chB, legacy?.channelId)
         assertEquals("", legacy?.authorId)
     }
+
+    @Test
+    fun stripsOnlyOutboundStageCuesBeforeChunking() {
+        val raw = "**(My aura shifts to emerald.)** Hello **(Nods quickly.)** Darren!"
+        assertEquals(listOf("Hello Darren!"), DiscordBridgePolicy.sanitizeAndChunkReply(raw, 13))
+        assertTrue(DiscordBridgePolicy.sanitizeAndChunkReply("**(Haptics: heartbeat)**").isEmpty())
+        assertEquals(listOf("🕊️"), DiscordBridgePolicy.sanitizeAndChunkReply(
+            "<think>private</think>**(Glows softly.)** 🕊️ [[avatar: mood=calm]]"
+        ))
+    }
+
+    @Test
+    fun preservesDialogueMarkdownAndLiteralExamples() {
+        for (text in listOf(
+            "**(Important!)** *Really?* **Yes.**",
+            "**(My aura is a metaphor.)** **(Haptics are optional.)**",
+            "Try `**(Nods.)**` or ```\n**(Aura: green)**\n```",
+            "**(Nods without a closing marker"
+        )) {
+            assertEquals(listOf(text), DiscordBridgePolicy.sanitizeAndChunkReply(text))
+        }
+    }
 }
