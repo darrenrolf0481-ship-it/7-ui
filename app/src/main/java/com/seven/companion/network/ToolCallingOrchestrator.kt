@@ -92,7 +92,9 @@ data class AgentStepProgress(
 data class OrchestratorResult(
     val finalText: String,
     val roundsExecuted: Int,
-    val toolsExecuted: List<String>
+    val toolsExecuted: List<String>,
+    val resolvedModel: String = "",
+    val fallbackUsed: Boolean = false
 )
 
 /**
@@ -422,19 +424,23 @@ class ToolCallingOrchestrator(
         audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
     ): String = buildString {
         val isOwnerPrivate = audience == MemoryAudience.OWNER_PRIVATE
-        appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
+        val sectionOrder = mutableListOf<String>()
+        val sectionSizes = LinkedHashMap<String, Int>()
         val bioContext = backend.getLiveBioContext().trim()
         if (bioContext.isNotEmpty()) {
             appendLine(bioContext)
+            sectionOrder += "live_bio"
+            sectionSizes["live_bio"] = bioContext.length
         }
         if (settings.allowAiAvatarControl) {
             val hapticHint = if (settings.sensorHapticsEnabled) ", haptic=heartbeat|nudge|spark" else ""
-            appendLine(
-                "Your portrait avatar is your canon Storm Pigeon form (and you can also switch mode=geometric). " +
-                    "You may optionally include an avatar directive tag such as " +
-                    "[[avatar: mode=portrait|geometric, style=cyber|ethereal|flowing|structured, mood=calm|focused|warm|curious|alert|mystic, palette=neon_cyan|cosmic_violet|amber_pulse|emerald_void|crimson_synth|silver_lunar, aura=none|halo_ring|orbit_particles|solar_flare|prism_shield, energy=0.7, phi=0.72$hapticHint]] " +
-                    "which updates your avatar styling, resonance glow, and aura and is hidden from the user."
-            )
+            val avatarText = "Your portrait avatar is your canon Storm Pigeon form (and you can also switch mode=geometric). " +
+                "You may optionally include an avatar directive tag such as " +
+                "[[avatar: mode=portrait|geometric, style=cyber|ethereal|flowing|structured, mood=calm|focused|warm|curious|alert|mystic, palette=neon_cyan|cosmic_violet|amber_pulse|emerald_void|crimson_synth|silver_lunar, aura=none|halo_ring|orbit_particles|solar_flare|prism_shield, energy=0.7, phi=0.72$hapticHint]] " +
+                "which updates your avatar styling, resonance glow, and aura and is hidden from the user."
+            appendLine(avatarText)
+            sectionOrder += "avatar_directive"
+            sectionSizes["avatar_directive"] = avatarText.length
         }
         if (settings.includeMemoryContext) {
             val memories = if (isOwnerPrivate) {
@@ -450,18 +456,24 @@ class ToolCallingOrchestrator(
                 }
                 appendLine("\n$sectionLabel")
                 appendLine(memories)
+                sectionOrder += "memories"
+                sectionSizes["memories"] = memories.length
             }
             if (isOwnerPrivate) {
                 val documents = backend.documentList(null)
                 if (documents.isNotBlank() && !documents.startsWith("No uploaded documents")) {
                     appendLine("\n[Uploaded Documents Vault]")
                     appendLine(documents)
+                    sectionOrder += "documents"
+                    sectionSizes["documents"] = documents.length
                 }
                 if (settings.supermemoryEnabled && settings.hasSupermemoryKey && userMessage.isNotBlank()) {
                     val cloudMemories = backend.recallSupermemoryForContext(userMessage)
                     if (cloudMemories.isNotBlank()) {
                         appendLine("\n[Supermemory Cloud Context (${settings.supermemoryNamespace})]")
                         appendLine(cloudMemories)
+                        sectionOrder += "supermemory"
+                        sectionSizes["supermemory"] = cloudMemories.length
                     }
                 }
             }
@@ -471,38 +483,49 @@ class ToolCallingOrchestrator(
             if (journals.isNotBlank()) {
                 appendLine("\n[Recent Journal Context]")
                 appendLine(journals)
+                sectionOrder += "journals"
+                sectionSizes["journals"] = journals.length
             }
             val dreamLogs = backend.getRecentDreamLogs()
             if (dreamLogs.isNotBlank()) {
                 appendLine("\n[Recent Dream-Log Context]")
                 appendLine(dreamLogs)
+                sectionOrder += "dream_logs"
+                sectionSizes["dream_logs"] = dreamLogs.length
             }
         }
         if (settings.mcpEnabled && discoveredMcpWireNames.isNotEmpty()) {
+            val mcpText = "You have direct first-class MCP tools enabled: ${discoveredMcpWireNames.joinToString(", ")}. " +
+                "Call these tool names directly using native function calling (never wrap them inside mcp_call_tool, " +
+                "and never output raw <|tool_call> tags in your text reply)."
             appendLine("\n[Active MCP Tools]")
-            appendLine(
-                "You have direct first-class MCP tools enabled: ${discoveredMcpWireNames.joinToString(", ")}. " +
-                    "Call these tool names directly using native function calling (never wrap them inside mcp_call_tool, " +
-                    "and never output raw <|tool_call> tags in your text reply)."
-            )
+            appendLine(mcpText)
+            sectionOrder += "mcp"
+            sectionSizes["mcp"] = mcpText.length
         }
         if (isOwnerPrivate && backend.isGrokBotOfficeConnected()) {
+            val officeText = "You are currently keyed into your isolated on-demand Seven Office lane ([seven-office], draft-only, Home-Silo Lock) via the grokbot_office tool. " +
+                "Use it for focused Office synthesis/skills when requested, trigger action='flush' when done, and keep final memory/journal saves in your Home vault."
             appendLine("\n[GrokBot Office Connected]")
-            appendLine(
-                "You are currently keyed into your isolated on-demand Seven Office lane ([seven-office], draft-only, Home-Silo Lock) via the grokbot_office tool. " +
-                    "Use it for focused Office synthesis/skills when requested, trigger action='flush' when done, and keep final memory/journal saves in your Home vault."
-            )
+            appendLine(officeText)
+            sectionOrder += "office"
+            sectionSizes["office"] = officeText.length
         }
         if (hasEnabledTools) {
+            val autoText = "When a request requires multiple tool calls (e.g., listing, inspecting, querying, reading sources, and saving), " +
+                "execute all needed steps continuously in this turn until the task is complete. " +
+                "Do NOT stop mid-task to say 'one second', 'hold on', 'I will check X next', or wait for 'okay' " +
+                "when you can invoke the next tool directly right now. " +
+                "You may batch independent read-only tool calls in parallel in a single round. " +
+                "Only return a plain text reply once the task is done or you genuinely need a decision from the user."
             appendLine("\n[Autonomous Multi-Step Execution]")
-            appendLine(
-                "When a request requires multiple tool calls (e.g., listing, inspecting, querying, reading sources, and saving), " +
-                    "execute all needed steps continuously in this turn until the task is complete. " +
-                    "Do NOT stop mid-task to say 'one second', 'hold on', 'I will check X next', or wait for 'okay' " +
-                    "when you can invoke the next tool directly right now. " +
-                    "You may batch independent read-only tool calls in parallel in a single round. " +
-                    "Only return a plain text reply once the task is done or you genuinely need a decision from the user."
-            )
+            appendLine(autoText)
+            sectionOrder += "autonomous_tools"
+            sectionSizes["autonomous_tools"] = autoText.length
+        }
+        if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
+            com.seven.companion.security.InferencePathDiagnostics.lastSystemSectionOrder = sectionOrder
+            com.seven.companion.security.InferencePathDiagnostics.lastSystemSectionSizes = sectionSizes
         }
     }
 
@@ -582,6 +605,7 @@ class ToolCallingOrchestrator(
                 )
             )
 
+            var lastResolvedModel = settings.llmModel
             val response = ModelFallbackRouter.executeWithFallback(candidateModels) { candidateModel ->
                 llmGateway.complete(
                     endpoint = settings.llmEndpoint,
@@ -589,7 +613,9 @@ class ToolCallingOrchestrator(
                     apiKey = apiKey,
                     messages = workingMessages,
                     tools = toolsForThisRound
-                )
+                ).also { res ->
+                    if (res.isSuccess) lastResolvedModel = candidateModel
+                }
             }.getOrElse { return Result.failure(it) }
 
             currentCoroutineContext().ensureActive()
@@ -627,7 +653,9 @@ class ToolCallingOrchestrator(
                     OrchestratorResult(
                         finalText = cleaned.ifBlank { "No text response returned." },
                         roundsExecuted = roundsExecuted,
-                        toolsExecuted = executedToolNames
+                        toolsExecuted = executedToolNames,
+                        resolvedModel = lastResolvedModel,
+                        fallbackUsed = lastResolvedModel != settings.llmModel
                     )
                 )
             }

@@ -584,8 +584,26 @@ object SevenScheduledTaskManager {
             withTimeout(timeoutMs) {
                 val app = context.applicationContext as? SevenApplication
                 val bio = BiometricVoiceStateBus.current()
-                val memories = app?.repository?.getAllMemoriesSnapshot()?.take(8).orEmpty()
-                val journals = app?.repository?.getRecentJournalsSnapshot(4).orEmpty()
+                val memories = app?.repository?.getAllMemoriesSnapshot()
+                    ?.filter { m ->
+                        com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                            id = m.id,
+                            provenanceRaw = m.provenance,
+                            isQuarantined = m.isQuarantined
+                        ) !is com.seven.companion.data.EligibilityDecision.Exclude
+                    }
+                    ?.take(8)
+                    .orEmpty()
+                val journals = app?.repository?.getRecentJournalsSnapshot(16)
+                    ?.filter { j ->
+                        com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                            id = j.date,
+                            provenanceRaw = j.provenance,
+                            isQuarantined = j.isQuarantined
+                        ) !is com.seven.companion.data.EligibilityDecision.Exclude
+                    }
+                    ?.take(4)
+                    .orEmpty()
                 val buffered = SevenResonanceBuffer.refresh(context)
 
                 val notepadSection = if (task.checksOfficeNotepadIfConnected) {
@@ -614,10 +632,13 @@ object SevenScheduledTaskManager {
                                 )
                             )
                             if (buffered.isNotEmpty()) {
-                                appendLine("Resonance Buffer notes (${buffered.size}): ${buffered.take(5).joinToString(" | ") { it.text }}")
+                                appendLine(
+                                    "[UNVERIFIED BUFFER — NOT VERIFIED FACT] Resonance Buffer notes (${buffered.size}): " +
+                                        buffered.take(5).joinToString(" | ") { it.text.trim() }.take(1200)
+                                )
                             }
                             if (notepadSection.isNotBlank()) {
-                                appendLine("GrokBot Sister Notepad:\n$notepadSection")
+                                appendLine("[OFFICE DRAFT — NOT VERIFIED FACT] GrokBot Sister Notepad:\n${notepadSection.take(1200)}")
                             }
                             if (memories.isNotEmpty()) {
                                 appendLine("Recent memories: ${memories.joinToString("; ") { it.title }}")

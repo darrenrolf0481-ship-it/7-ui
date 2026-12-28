@@ -354,7 +354,6 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
             return false
         }
 
-        brain.onChatMessage(text, snapshot != null || attachments.isNotEmpty(), source = "chat")
         _isSending.value = true
         _agentProgress.value = null
         activeChatJob = viewModelScope.launch {
@@ -364,6 +363,9 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 _chatStatusMessage.value = null
                 _pendingSnapshot.value = null
                 _pendingAttachments.value = emptyList()
+                val stimulusStartMs = System.currentTimeMillis()
+                brain.perceiveChatMessage(text, snapshot != null || attachments.isNotEmpty(), source = "chat")
+                val stimulusEndMs = System.currentTimeMillis()
 
                 val basePrompt = when {
                     text.isNotEmpty() -> text
@@ -400,6 +402,7 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                     hasSnapshotAttachment = snapshot != null || attachments.isNotEmpty()
                 )
 
+                val promptBuildMs = System.currentTimeMillis()
                 val result = app.orchestrator.runConversationTurn(
                     settings = snap,
                     apiKey = apiKey,
@@ -412,6 +415,41 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                         _agentProgress.value = progress
                     }
                 )
+                if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
+                    val outcome = result.getOrNull()
+                    val replyText = outcome?.finalText.orEmpty()
+                    val resolvedModel = outcome?.resolvedModel?.ifBlank { "UNKNOWN" } ?: "UNKNOWN"
+                    val fallbackUsed = outcome?.fallbackUsed
+                    val memStats = com.seven.companion.security.InferencePathDiagnostics.lastMemoryStats
+                    val secOrder = com.seven.companion.security.InferencePathDiagnostics.lastSystemSectionOrder
+                    val secSizes = LinkedHashMap(com.seven.companion.security.InferencePathDiagnostics.lastSystemSectionSizes)
+                    secSizes["user_prompt"] = llmPrompt.length
+                    secSizes["history_chars"] = priorMessages.sumOf { it.content?.length ?: 0 }
+                    com.seven.companion.security.InferencePathDiagnostics.record(
+                        com.seven.companion.security.InferenceTraceRecord(
+                            source = "native_ui",
+                            audience = "OWNER_PRIVATE",
+                            stimulusStartMs = stimulusStartMs,
+                            stimulusEndMs = stimulusEndMs,
+                            promptBuildMs = promptBuildMs,
+                            resolvedModel = resolvedModel,
+                            fallbackUsed = fallbackUsed,
+                            memoryStatsAvailable = memStats.available,
+                            memoryEligibleCount = memStats.eligible,
+                            memoryExcludedCount = memStats.excluded,
+                            memorySelectedCount = memStats.selected,
+                            memoryTruncatedCount = memStats.truncated,
+                            identityCoreCount = memStats.identityCore,
+                            sectionOrder = secOrder,
+                            sectionSizes = secSizes,
+                            estimatedPromptTokens = com.seven.companion.security.InferencePathDiagnostics.estimateTokens(
+                                secSizes.values.sum()
+                            ),
+                            strippedThinkingTags = false,
+                            strippedAvatarDirective = replyText.contains("[[avatar:")
+                        )
+                    )
+                }
 
                 result.fold(
                     onSuccess = { outcome ->
