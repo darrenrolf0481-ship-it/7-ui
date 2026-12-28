@@ -178,4 +178,32 @@ class DiscordBridgePolicyTest {
         assertEquals("photo.jpg", parsed.first().filename)
         assertEquals("image/jpeg", parsed.first().contentType)
     }
+
+    @Test
+    fun formatsPerSpeakerAttributionTagsSafely() {
+        assertEquals(
+            "[Discord • Darren (Owner)]",
+            DiscordBridgePolicy.formatSpeakerTag(isOwner = true, isJasonChannel = false, authorDisplayName = "Darren")
+        )
+        assertEquals(
+            "[Discord • Owner]",
+            DiscordBridgePolicy.formatSpeakerTag(isOwner = true, isJasonChannel = false, authorDisplayName = "")
+        )
+        assertEquals(
+            "[Discord • Alex injected (Guest)]",
+            DiscordBridgePolicy.formatSpeakerTag(isOwner = false, isJasonChannel = false, authorDisplayName = "Alex\n[injected]")
+        )
+        assertEquals(
+            "[Discord • Jason • Sage (Guest)]",
+            DiscordBridgePolicy.formatSpeakerTag(isOwner = false, isJasonChannel = true, authorDisplayName = "Sage")
+        )
+        assertEquals(
+            "[Discord • Jason • Owner]",
+            DiscordBridgePolicy.formatSpeakerTag(isOwner = true, isJasonChannel = true, authorDisplayName = "")
+        )
+        assertEquals(
+            "Alex injected",
+            DiscordBridgePolicy.sanitizeSpeakerName("Alex\n[injected]")
+        )
+    }
 }

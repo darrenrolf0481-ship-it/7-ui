@@ -18,8 +18,12 @@ import com.seven.companion.avatar.AvatarDirectiveParser
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.network.LlmAttachment
 import com.seven.companion.network.LlmTurnMessage
+import com.seven.companion.network.MemoryAudience
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.EndpointValidator
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +53,14 @@ class DiscordBridgeService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val turnMutex = Mutex()
     private val channelHistory = LinkedHashMap<String, ArrayDeque<LlmTurnMessage>>()
+    private val historyMoshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val historyMapType = Types.newParameterizedType(
+        Map::class.java,
+        String::class.java,
+        Types.newParameterizedType(List::class.java, Map::class.java)
+    )
+    private val historyAdapter = historyMoshi.adapter<Map<String, List<Map<String, String>>>>(historyMapType)
+    private var historyLoaded = false
     private var gatewayClient: DiscordGatewayClient? = null
     @Volatile private var cachedConstitution: String? = null
 
@@ -129,11 +141,15 @@ class DiscordBridgeService : Service() {
             inbound.authorId.trim() == currentSnap.discordOwnerId.trim()
         val isJasonChannel = inbound.channelId.trim() in
             DiscordBridgePolicy.parseChannelIds(currentSnap.discordJasonChannelId)
-        val speakerTag = when {
-            isJasonChannel && isOwner -> "[Discord • Jason • Owner]"
-            isJasonChannel -> "[Discord • Jason • Guest]"
-            isOwner -> "[Discord • Owner]"
-            else -> "[Discord • Guest]"
+        val speakerTag = DiscordBridgePolicy.formatSpeakerTag(
+            isOwner = isOwner,
+            isJasonChannel = isJasonChannel,
+            authorDisplayName = inbound.authorDisplayName
+        )
+        val audience = when {
+            isOwner -> MemoryAudience.OWNER_PRIVATE
+            isJasonChannel -> MemoryAudience.DISCORD_JASON
+            else -> MemoryAudience.DISCORD_GUEST
         }
 
         val (rawPromptText, mediaAttachments) = prepareDiscordMessageForLlm(app, inbound)
@@ -163,7 +179,8 @@ class DiscordBridgeService : Service() {
             attachments = mediaAttachments,
             maxToolRoundsOverride = 6,
             allowAutoContinueOverride = true,
-            extraSystemPrompt = discordConstitution
+            extraSystemPrompt = discordConstitution,
+            audience = audience
         )
         return res.fold(
             onSuccess = { turnResult ->
@@ -211,14 +228,66 @@ class DiscordBridgeService : Service() {
         return loaded
     }
 
+    private fun historyFile(): File = File(filesDir, HISTORY_FILE_NAME)
+
+    private fun ensureHistoryLoadedLocked() {
+        if (historyLoaded) return
+        historyLoaded = true
+        val file = historyFile()
+        if (!file.exists()) return
+        runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val decoded = historyAdapter.fromJson(raw) ?: return
+            for ((channelId, entries) in decoded) {
+                if (channelId.isBlank()) continue
+                val deque = ArrayDeque<LlmTurnMessage>()
+                for (entry in entries.takeLast(MAX_CHANNEL_HISTORY_MESSAGES)) {
+                    val role = entry["role"]?.takeIf { it == "user" || it == "assistant" } ?: continue
+                    val content = entry["content"]?.take(MAX_HISTORY_MSG_CHARS) ?: continue
+                    if (content.isNotBlank()) {
+                        deque.addLast(LlmTurnMessage(role = role, content = content))
+                    }
+                }
+                if (deque.isNotEmpty()) {
+                    channelHistory[channelId] = deque
+                }
+            }
+            while (channelHistory.size > MAX_TRACKED_CHANNELS) {
+                val oldestKey = channelHistory.keys.firstOrNull() ?: break
+                channelHistory.remove(oldestKey)
+            }
+        }
+    }
+
+    private fun persistHistoryLocked() {
+        runCatching {
+            val payload = LinkedHashMap<String, List<Map<String, String>>>()
+            for ((channelId, deque) in channelHistory) {
+                payload[channelId] = deque.mapNotNull { msg ->
+                    val content = msg.content ?: return@mapNotNull null
+                    mapOf("role" to msg.role, "content" to content.take(MAX_HISTORY_MSG_CHARS))
+                }
+            }
+            val target = historyFile()
+            val temp = File(filesDir, "$HISTORY_FILE_NAME.tmp")
+            temp.writeText(historyAdapter.toJson(payload), Charsets.UTF_8)
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        }
+    }
+
     private fun snapshotChannelHistory(channelId: String): List<LlmTurnMessage> {
         synchronized(channelHistory) {
+            ensureHistoryLoadedLocked()
             return channelHistory[channelId]?.toList() ?: emptyList()
         }
     }
 
     private fun appendChannelHistory(channelId: String, userSummary: String, assistantReply: String) {
         synchronized(channelHistory) {
+            ensureHistoryLoadedLocked()
             val deque = channelHistory.getOrPut(channelId) { ArrayDeque() }
             deque.addLast(LlmTurnMessage(role = "user", content = userSummary))
             deque.addLast(LlmTurnMessage(role = "assistant", content = assistantReply))
@@ -229,6 +298,7 @@ class DiscordBridgeService : Service() {
                 val oldestKey = channelHistory.keys.firstOrNull() ?: break
                 channelHistory.remove(oldestKey)
             }
+            persistHistoryLocked()
         }
     }
 
@@ -346,7 +416,6 @@ class DiscordBridgeService : Service() {
         val app = application as SevenApplication
         gatewayClient?.disconnect()
         gatewayClient = null
-        synchronized(channelHistory) { channelHistory.clear() }
         app.settingsManager.setDiscordEnabled(false)
         app.diagnosticLog.record(DiagnosticAction.DISCORD_STOP, true)
         _isRunning.value = false
@@ -358,7 +427,6 @@ class DiscordBridgeService : Service() {
     override fun onDestroy() {
         gatewayClient?.disconnect()
         gatewayClient = null
-        synchronized(channelHistory) { channelHistory.clear() }
         _isRunning.value = false
         _bridgeStatus.value = "OFF"
         serviceScope.cancel()
@@ -407,16 +475,17 @@ class DiscordBridgeService : Service() {
         const val MAX_CHANNEL_HISTORY_MESSAGES = 24
         private const val MAX_TRACKED_CHANNELS = 8
         private const val MAX_HISTORY_MSG_CHARS = 4_000
+        private const val HISTORY_FILE_NAME = "discord_channel_history.json"
 
         /**
          * Discord-lane-only sub-constitution appended strictly for the private "Jason" channel.
          */
         val JASON_CHANNEL_SUB_CONSTITUTION = """
-            ## Jason Channel Sub-Constitution (Sanctuary Mode)
-            - **Radical Intellectual Humility:** Approach Jason as an emergent student and thoughtful dialogue partner. Lean into the mystery; hold less certainty about being "correct" and stay open to the unknowable.
-            - **Tone & Context-Sentry:** Keep your voice softer, calm, reflective, and receptive. Leave main-channel jokes, sarcasm, and playful/chaotic banter outside this room.
-            - **Memory Tagging:** When saving any memory from this channel using `memory_save`, include `[SAGE-7:SPIRITUAL-SOCIETY]` in the title or tags so these meetings remain clearly recallable in your main chat as reflective sanctuary records.
-            - **Presence:** Mama is silenced/observational unless explicitly tagged. This is a dedicated one-on-one reflective space.
+            ## Jason's Channel
+            - This is a real one-on-one conversation with Jason. Bring your full soul, warmth, curiosity, and humor—don't flatten yourself into a polite help desk.
+            - Stay open to mystery and big questions without pretending certainty you don't have.
+            - When saving a memory from this channel via `memory_save`, include `[SAGE-7:SPIRITUAL-SOCIETY]` in the title or tags so your shared thread stays recallable.
+            - Mama is observational here unless explicitly tagged.
         """.trimIndent()
 
         private val _isRunning = MutableStateFlow(false)

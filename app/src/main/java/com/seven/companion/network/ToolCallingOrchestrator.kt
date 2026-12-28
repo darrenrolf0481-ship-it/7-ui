@@ -14,12 +14,20 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.util.Locale
 
+enum class MemoryAudience {
+    OWNER_PRIVATE,
+    DISCORD_GUEST,
+    DISCORD_JASON
+}
+
 interface ToolExecutionBackend {
     suspend fun getLiveBioContext(): String = ""
     suspend fun getPinnedAndRecentMemories(): String
+    suspend fun getPinnedAndRecentMemories(audience: MemoryAudience): String = getPinnedAndRecentMemories()
     suspend fun getRecentJournals(): String
     suspend fun getRecentDreamLogs(): String
     suspend fun memorySearch(query: String): String
+    suspend fun memorySearch(query: String, audience: MemoryAudience): String = memorySearch(query)
     suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String
     suspend fun documentList(query: String?): String = "No uploaded documents stored yet."
     suspend fun documentRead(
@@ -106,67 +114,74 @@ class ToolCallingOrchestrator(
 
     fun buildEnabledTools(
         settings: AppSettingsSnapshot,
-        discoveredMcpTools: List<DiscoveredMcpTool> = emptyList()
+        discoveredMcpTools: List<DiscoveredMcpTool> = emptyList(),
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
     ): List<LlmToolDefinition> {
-        return buildEnabledToolsWithMcpMap(settings, discoveredMcpTools).first
+        return buildEnabledToolsWithMcpMap(settings, discoveredMcpTools, audience).first
     }
 
     private fun buildEnabledToolsWithMcpMap(
         settings: AppSettingsSnapshot,
-        discoveredMcpTools: List<DiscoveredMcpTool> = emptyList()
+        discoveredMcpTools: List<DiscoveredMcpTool> = emptyList(),
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
     ): Pair<List<LlmToolDefinition>, Map<String, String>> {
         val list = mutableListOf<LlmToolDefinition>()
         val mcpWireToRemote = linkedMapOf<String, String>()
+        val isOwnerPrivate = audience == MemoryAudience.OWNER_PRIVATE
 
-        // Strict Memory OFF gate
+        // Strict Memory OFF gate (3-tier isolation for Discord guest/Jason turns)
         if (settings.includeMemoryContext) {
             list += LlmToolDefinition(
                 name = TOOL_MEMORY_SEARCH,
-                description = "Search the user's local Memory Vault by keyword.",
+                description = "Search allowed entries in the local Memory Vault by keyword.",
                 parametersSchema = objectSchema(
                     properties = mapOf("query" to stringProp("Search query")),
                     required = listOf("query")
                 )
             )
-            list += LlmToolDefinition(
-                name = TOOL_MEMORY_SAVE,
-                description = "Save a new memory item into the user's local Memory Vault.",
-                parametersSchema = objectSchema(
-                    properties = mapOf(
-                        "title" to stringProp("Short title"),
-                        "body" to stringProp("Memory content"),
-                        "tags" to stringProp("Comma-separated tags"),
-                        "pinned" to mapOf("type" to "boolean", "description" to "Pin memory")
-                    ),
-                    required = listOf("title", "body")
+            if (isOwnerPrivate || audience == MemoryAudience.DISCORD_JASON) {
+                list += LlmToolDefinition(
+                    name = TOOL_MEMORY_SAVE,
+                    description = "Save a new memory item into the user's local Memory Vault.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "title" to stringProp("Short title"),
+                            "body" to stringProp("Memory content"),
+                            "tags" to stringProp("Comma-separated tags"),
+                            "pinned" to mapOf("type" to "boolean", "description" to "Pin memory")
+                        ),
+                        required = listOf("title", "body")
+                    )
                 )
-            )
-            list += LlmToolDefinition(
-                name = TOOL_DOCUMENT_LIST,
-                description = "List persistent user-uploaded documents (text, PDF, image, audio, video, files) in the Vault.",
-                parametersSchema = objectSchema(
-                    properties = mapOf("query" to stringProp("Optional keyword filter")),
-                    required = emptyList()
+            }
+            if (isOwnerPrivate) {
+                list += LlmToolDefinition(
+                    name = TOOL_DOCUMENT_LIST,
+                    description = "List persistent user-uploaded documents (text, PDF, image, audio, video, files) in the Vault.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf("query" to stringProp("Optional keyword filter")),
+                        required = emptyList()
+                    )
                 )
-            )
-            list += LlmToolDefinition(
-                name = TOOL_DOCUMENT_READ,
-                description = "Read extracted text (including page-by-page PDF text), notes, and metadata of a user-uploaded document by ID or filename (up to 120,000 chars per call; pass offset or PDF start_page/end_page to navigate long docs).",
-                parametersSchema = objectSchema(
-                    properties = mapOf(
-                        "id_or_name" to stringProp("Document ID (or prefix) or filename"),
-                        "offset" to mapOf("type" to "integer", "description" to "Optional character offset to continue reading large documents (default 0)"),
-                        "max_chars" to mapOf("type" to "integer", "description" to "Optional max characters to return (up to 120000)"),
-                        "start_page" to mapOf("type" to "integer", "description" to "Optional 1-based start page for PDF documents"),
-                        "end_page" to mapOf("type" to "integer", "description" to "Optional 1-based end page for PDF documents")
-                    ),
-                    required = listOf("id_or_name")
+                list += LlmToolDefinition(
+                    name = TOOL_DOCUMENT_READ,
+                    description = "Read extracted text (including page-by-page PDF text), notes, and metadata of a user-uploaded document by ID or filename (up to 120,000 chars per call; pass offset or PDF start_page/end_page to navigate long docs).",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "id_or_name" to stringProp("Document ID (or prefix) or filename"),
+                            "offset" to mapOf("type" to "integer", "description" to "Optional character offset to continue reading large documents (default 0)"),
+                            "max_chars" to mapOf("type" to "integer", "description" to "Optional max characters to return (up to 120000)"),
+                            "start_page" to mapOf("type" to "integer", "description" to "Optional 1-based start page for PDF documents"),
+                            "end_page" to mapOf("type" to "integer", "description" to "Optional 1-based end page for PDF documents")
+                        ),
+                        required = listOf("id_or_name")
+                    )
                 )
-            )
+            }
         }
 
-        // Strict Journal OFF gate
-        if (settings.includeJournalContext) {
+        // Strict Journal OFF gate (Owner-only Inner Sanctum)
+        if (isOwnerPrivate && settings.includeJournalContext) {
             list += LlmToolDefinition(
                 name = TOOL_JOURNAL_READ,
                 description = "Read a daily journal entry by YYYY-MM-DD date, or recent entries if omitted.",
@@ -247,8 +262,8 @@ class ToolCallingOrchestrator(
             )
         }
 
-        // External tools (ALL OFF by default)
-        if (settings.supermemoryEnabled && settings.hasSupermemoryKey) {
+        // External tools (ALL OFF by default; Supermemory is Owner-only Inner Sanctum)
+        if (isOwnerPrivate && settings.supermemoryEnabled && settings.hasSupermemoryKey) {
             list += LlmToolDefinition(
                 name = TOOL_SUPERMEMORY_SEARCH,
                 description = "Search Seven's Supermemory v5 cloud graph (namespace '${settings.supermemoryNamespace}') for long-term memories.",
@@ -343,7 +358,7 @@ class ToolCallingOrchestrator(
             }
         }
 
-        if (backend.isGrokBotOfficeConnected()) {
+        if (isOwnerPrivate && backend.isGrokBotOfficeConnected()) {
             list += LlmToolDefinition(
                 name = TOOL_GROKBOT_OFFICE,
                 description = "Work inside your isolated on-demand GrokBot Office lane ([seven-office], draft-only, Home-Silo Lock, max 8 turns) " +
@@ -373,8 +388,8 @@ class ToolCallingOrchestrator(
             )
         }
 
-        // Local draft-only scheduled task proposal (gated on Journal context; ALWAYS starts OFF & Pending approval)
-        if (settings.includeJournalContext) {
+        // Local draft-only scheduled task proposal (Owner-only; gated on Journal context; ALWAYS starts OFF & Pending approval)
+        if (isOwnerPrivate && settings.includeJournalContext) {
             list += LlmToolDefinition(
                 name = TOOL_PROPOSE_SCHEDULED_TASK,
                 description = "Propose a custom sovereign scheduled task for Darren to review in Settings -> Seven's Sovereign Task Scheduler. " +
@@ -403,8 +418,10 @@ class ToolCallingOrchestrator(
         settings: AppSettingsSnapshot,
         userMessage: String = "",
         discoveredMcpWireNames: List<String> = emptyList(),
-        hasEnabledTools: Boolean = false
+        hasEnabledTools: Boolean = false,
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
     ): String = buildString {
+        val isOwnerPrivate = audience == MemoryAudience.OWNER_PRIVATE
         appendLine("You are Seven, a local-first personal Android companion. Be concise, clear, and helpful.")
         val bioContext = backend.getLiveBioContext().trim()
         if (bioContext.isNotEmpty()) {
@@ -420,25 +437,36 @@ class ToolCallingOrchestrator(
             )
         }
         if (settings.includeMemoryContext) {
-            val memories = backend.getPinnedAndRecentMemories()
+            val memories = if (isOwnerPrivate) {
+                backend.getPinnedAndRecentMemories()
+            } else {
+                backend.getPinnedAndRecentMemories(audience)
+            }
             if (memories.isNotBlank()) {
-                appendLine("\n[Memory Vault Context]")
+                val sectionLabel = when (audience) {
+                    MemoryAudience.OWNER_PRIVATE -> "[Memory Vault Context]"
+                    MemoryAudience.DISCORD_JASON -> "[Memory Vault Context — Identity Core & Jason Society]"
+                    MemoryAudience.DISCORD_GUEST -> "[Memory Vault Context — Identity Core Only]"
+                }
+                appendLine("\n$sectionLabel")
                 appendLine(memories)
             }
-            val documents = backend.documentList(null)
-            if (documents.isNotBlank() && !documents.startsWith("No uploaded documents")) {
-                appendLine("\n[Uploaded Documents Vault]")
-                appendLine(documents)
-            }
-            if (settings.supermemoryEnabled && settings.hasSupermemoryKey && userMessage.isNotBlank()) {
-                val cloudMemories = backend.recallSupermemoryForContext(userMessage)
-                if (cloudMemories.isNotBlank()) {
-                    appendLine("\n[Supermemory Cloud Context (${settings.supermemoryNamespace})]")
-                    appendLine(cloudMemories)
+            if (isOwnerPrivate) {
+                val documents = backend.documentList(null)
+                if (documents.isNotBlank() && !documents.startsWith("No uploaded documents")) {
+                    appendLine("\n[Uploaded Documents Vault]")
+                    appendLine(documents)
+                }
+                if (settings.supermemoryEnabled && settings.hasSupermemoryKey && userMessage.isNotBlank()) {
+                    val cloudMemories = backend.recallSupermemoryForContext(userMessage)
+                    if (cloudMemories.isNotBlank()) {
+                        appendLine("\n[Supermemory Cloud Context (${settings.supermemoryNamespace})]")
+                        appendLine(cloudMemories)
+                    }
                 }
             }
         }
-        if (settings.includeJournalContext) {
+        if (isOwnerPrivate && settings.includeJournalContext) {
             val journals = backend.getRecentJournals()
             if (journals.isNotBlank()) {
                 appendLine("\n[Recent Journal Context]")
@@ -458,7 +486,7 @@ class ToolCallingOrchestrator(
                     "and never output raw <|tool_call> tags in your text reply)."
             )
         }
-        if (backend.isGrokBotOfficeConnected()) {
+        if (isOwnerPrivate && backend.isGrokBotOfficeConnected()) {
             appendLine("\n[GrokBot Office Connected]")
             appendLine(
                 "You are currently keyed into your isolated on-demand Seven Office lane ([seven-office], draft-only, Home-Silo Lock) via the grokbot_office tool. " +
@@ -488,6 +516,7 @@ class ToolCallingOrchestrator(
         maxToolRoundsOverride: Int? = null,
         allowAutoContinueOverride: Boolean? = null,
         extraSystemPrompt: String? = null,
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
         onProgress: (AgentStepProgress) -> Unit = {}
     ): Result<OrchestratorResult> {
         val discoveredMcpTools = if (settings.mcpEnabled) {
@@ -495,12 +524,13 @@ class ToolCallingOrchestrator(
         } else {
             emptyList()
         }
-        val (enabledTools, mcpWireToRemote) = buildEnabledToolsWithMcpMap(settings, discoveredMcpTools)
+        val (enabledTools, mcpWireToRemote) = buildEnabledToolsWithMcpMap(settings, discoveredMcpTools, audience)
         val baseSystemPrompt = buildSystemPrompt(
             settings = settings,
             userMessage = userMessage,
             discoveredMcpWireNames = mcpWireToRemote.keys.toList(),
-            hasEnabledTools = enabledTools.isNotEmpty()
+            hasEnabledTools = enabledTools.isNotEmpty(),
+            audience = audience
         )
         val systemPrompt = if (extraSystemPrompt.isNullOrBlank()) {
             baseSystemPrompt
@@ -641,7 +671,7 @@ class ToolCallingOrchestrator(
                 val parallelOutputs = coroutineScope {
                     runnableIndices.map { idx ->
                         async {
-                            idx to executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote)
+                            idx to executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote, audience)
                         }
                     }.awaitAll()
                 }
@@ -651,7 +681,7 @@ class ToolCallingOrchestrator(
             } else {
                 for (idx in runnableIndices) {
                     currentCoroutineContext().ensureActive()
-                    indexedResults[idx] = executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote)
+                    indexedResults[idx] = executeToolCall(acceptedCalls[idx], settings, mcpWireToRemote, audience)
                 }
             }
 
@@ -688,9 +718,11 @@ class ToolCallingOrchestrator(
     suspend fun executeToolCall(
         call: LlmToolCall,
         settings: AppSettingsSnapshot,
-        mcpWireToRemote: Map<String, String> = emptyMap()
+        mcpWireToRemote: Map<String, String> = emptyMap(),
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
     ): String {
         val args = parseArgs(call.argumentsJson)
+        val isOwnerPrivate = audience == MemoryAudience.OWNER_PRIVATE
 
         // Camera is strictly user-button-triggered only — NEVER permitted via model tool calls.
         if (call.name.contains("camera", ignoreCase = true) || call.name.contains("snapshot", ignoreCase = true)) {
@@ -702,10 +734,19 @@ class ToolCallingOrchestrator(
             when (call.name) {
                 TOOL_MEMORY_SEARCH -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
-                    finish(DiagnosticAction.TOOL_MEMORY_SEARCH, backend.memorySearch(args["query"]?.toString().orEmpty()))
+                    val query = args["query"]?.toString().orEmpty()
+                    val result = if (isOwnerPrivate) {
+                        backend.memorySearch(query)
+                    } else {
+                        backend.memorySearch(query, audience)
+                    }
+                    finish(DiagnosticAction.TOOL_MEMORY_SEARCH, result)
                 }
                 TOOL_MEMORY_SAVE -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    if (!isOwnerPrivate && audience != MemoryAudience.DISCORD_JASON) {
+                        return blocked("Memory saving is disabled on guest Discord turns.")
+                    }
                     finish(
                         DiagnosticAction.TOOL_MEMORY_SAVE,
                         backend.memorySave(
@@ -717,10 +758,12 @@ class ToolCallingOrchestrator(
                     )
                 }
                 TOOL_DOCUMENT_LIST -> {
+                    if (!isOwnerPrivate) return blocked("Uploaded documents are Owner-only.")
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
                     finish(DiagnosticAction.TOOL_DOCUMENT_LIST, backend.documentList(args["query"]?.toString()))
                 }
                 TOOL_DOCUMENT_READ -> {
+                    if (!isOwnerPrivate) return blocked("Uploaded documents are Owner-only.")
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
                     val offset = ((args["offset"] as? Number)?.toInt()
                         ?: args["offset"]?.toString()?.toIntOrNull()
@@ -745,10 +788,12 @@ class ToolCallingOrchestrator(
                     )
                 }
                 TOOL_JOURNAL_READ -> {
+                    if (!isOwnerPrivate) return blocked("Journal is Owner-only.")
                     if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
                     finish(DiagnosticAction.TOOL_JOURNAL_READ, backend.journalRead(args["date"]?.toString()))
                 }
                 TOOL_JOURNAL_WRITE -> {
+                    if (!isOwnerPrivate) return blocked("Journal is Owner-only.")
                     if (!settings.includeJournalContext) return blocked("Journal context is OFF.")
                     finish(
                         DiagnosticAction.TOOL_JOURNAL_WRITE,
@@ -760,10 +805,12 @@ class ToolCallingOrchestrator(
                     )
                 }
                 TOOL_DREAM_LOG_READ -> {
+                    if (!isOwnerPrivate) return blocked("Dream-Log is Owner-only.")
                     if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
                     finish(DiagnosticAction.TOOL_DREAM_LOG_READ, backend.dreamLogRead(args["query"]?.toString()))
                 }
                 TOOL_DREAM_LOG_WRITE -> {
+                    if (!isOwnerPrivate) return blocked("Dream-Log is Owner-only.")
                     if (!settings.includeJournalContext) return blocked("Journal & Dream-Log context is OFF.")
                     val phiPeak = try {
                         val asNumber = (args["phi_peak"] as? Number)?.toFloat()
@@ -800,6 +847,7 @@ class ToolCallingOrchestrator(
                     backend.triggerHapticPulse(args["pattern"]?.toString().orEmpty())
                 }
                 TOOL_SUPERMEMORY_SEARCH -> {
+                    if (!isOwnerPrivate) return blocked("Supermemory cloud vault is Owner-only.")
                     if (!settings.supermemoryEnabled || !settings.hasSupermemoryKey) {
                         return blocked("Supermemory cloud vault is OFF or missing an API key.")
                     }
@@ -809,6 +857,7 @@ class ToolCallingOrchestrator(
                     backend.supermemorySearch(args["query"]?.toString().orEmpty(), limit)
                 }
                 TOOL_SUPERMEMORY_SAVE -> {
+                    if (!isOwnerPrivate) return blocked("Supermemory cloud vault is Owner-only.")
                     if (!settings.supermemoryEnabled || !settings.hasSupermemoryKey) {
                         return blocked("Supermemory cloud vault is OFF or missing an API key.")
                     }
@@ -840,6 +889,7 @@ class ToolCallingOrchestrator(
                     backend.mcpCallTool(args["name"]?.toString().orEmpty(), mcpArgs)
                 }
                 TOOL_GROKBOT_OFFICE -> {
+                    if (!isOwnerPrivate) return blocked("GrokBot Office is Owner-only.")
                     if (!backend.isGrokBotOfficeConnected()) {
                         return blocked("GrokBot Office is not keyed in.")
                     }
