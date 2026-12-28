@@ -281,13 +281,25 @@ class DiscordBridgePolicyTest {
     }
 
     @Test
-    fun stripsOnlyOutboundStageCuesBeforeChunking() {
-        val raw = "**(My aura shifts to emerald.)** Hello **(Nods quickly.)** Darren!"
-        assertEquals(listOf("Hello Darren!"), DiscordBridgePolicy.sanitizeAndChunkReply(raw, 13))
-        assertTrue(DiscordBridgePolicy.sanitizeAndChunkReply("**(Haptics: heartbeat)**").isEmpty())
-        assertEquals(listOf("🕊️"), DiscordBridgePolicy.sanitizeAndChunkReply(
-            "<think>private</think>**(Glows softly.)** 🕊️ [[avatar: mood=calm]]"
-        ))
+    fun preservesNaturalExpressiveLanguageAndStillStripsInternalDirectives() {
+        val expressive = "**(My aura shifts to emerald.)** Hello **(Nods quickly.)** Darren! " +
+            "*(smiles warmly, wings fluttering)* " +
+            "**(Haptics: heartbeat)** — resonance humming softly at 0.82! 🕊️💜 " +
+            "*(laughs)* `(just a parenthetical aside)`"
+        val cleaned = DiscordBridgePolicy.sanitizeAndChunkReply(
+            "<think>internal chain of thought</think>" +
+                "<reasoning>private scratchpad</reasoning>" +
+                expressive +
+                " [[avatar: mood=warm, aura=halo_ring]]"
+        )
+        assertEquals(listOf(expressive), cleaned)
+
+        // Pure internal directives still produce empty output (post nothing)
+        assertTrue(
+            DiscordBridgePolicy.sanitizeAndChunkReply(
+                "<think>private</think>[[avatar: mood=calm]]"
+            ).isEmpty()
+        )
     }
 
     @Test

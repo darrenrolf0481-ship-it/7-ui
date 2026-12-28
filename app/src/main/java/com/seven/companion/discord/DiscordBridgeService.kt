@@ -52,6 +52,7 @@ class DiscordBridgeService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val turnMutex = Mutex()
+    private val pendingTurns = java.util.concurrent.ConcurrentHashMap<String, PendingDiscordTurn>()
     private val channelHistory = LinkedHashMap<String, ArrayDeque<PersistedHistoryEntry>>()
     private val historyMoshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val historyMapType = Types.newParameterizedType(
@@ -121,6 +122,19 @@ class DiscordBridgeService : Service() {
             onMessageForLlm = { inbound ->
                 turnMutex.withLock {
                     handleDiscordTurn(app, inbound)
+                }
+            },
+            onReplyDeliveryFinished = { inbound, deliveredChunks ->
+                val pending = pendingTurns.remove(turnKey(inbound))
+                if (pending != null && deliveredChunks.isNotEmpty()) {
+                    appendChannelHistory(
+                        channelId = inbound.channelId,
+                        userSummary = pending.userSummary,
+                        assistantReply = deliveredChunks.joinToString("\n").take(MAX_HISTORY_MSG_CHARS),
+                        authorId = pending.authorId,
+                        authorName = pending.authorName,
+                        authorRole = pending.authorRole
+                    )
                 }
             }
         ).also { it.connect() }
@@ -254,10 +268,8 @@ class DiscordBridgeService : Service() {
                 }
                 val cleanReply = parsed.cleanedText
                 if (cleanReply.isNotBlank()) {
-                    appendChannelHistory(
-                        channelId = inbound.channelId,
+                    pendingTurns[turnKey(inbound)] = PendingDiscordTurn(
                         userSummary = attributedPrompt.take(MAX_HISTORY_MSG_CHARS),
-                        assistantReply = cleanReply.take(MAX_HISTORY_MSG_CHARS),
                         authorId = conversationIdentity.speakerId,
                         authorName = conversationIdentity.speakerName,
                         authorRole = conversationIdentity.speakerRole.label
@@ -278,6 +290,17 @@ class DiscordBridgeService : Service() {
             }
         )
     }
+
+    private data class PendingDiscordTurn(
+        val userSummary: String,
+        val authorId: String,
+        val authorName: String,
+        val authorRole: String
+    )
+
+    private fun turnKey(inbound: DiscordInboundMessage): String =
+        inbound.messageId.takeIf { it.isNotBlank() }
+            ?: "${inbound.channelId}:${inbound.authorId}:${inbound.content.hashCode()}"
 
     private fun loadDiscordConstitution(app: SevenApplication): String? {
         cachedConstitution?.let { return it }
