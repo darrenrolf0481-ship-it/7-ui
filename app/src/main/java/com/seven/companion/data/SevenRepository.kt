@@ -98,7 +98,11 @@ class SevenRepository(private val database: SevenDatabase) {
             date = cleanDate,
             title = cleanTitle.ifEmpty { existing?.title.orEmpty() },
             body = cleanBody,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
+            isQuarantined = existing?.isQuarantined ?: false,
+            quarantinedAt = existing?.quarantinedAt,
+            quarantineReason = existing?.quarantineReason
         )
         journalDao.upsert(entity)
         return entity

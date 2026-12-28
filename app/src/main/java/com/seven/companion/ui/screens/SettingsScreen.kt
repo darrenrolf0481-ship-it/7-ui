@@ -1343,6 +1343,79 @@ fun SettingsScreen(
                     color = if (viewModel.hasDiagnosticArchiveWarning()) colors.error else colors.onSurfaceVariant
                 )
 
+                var traceEnabled by remember {
+                    mutableStateOf(com.seven.companion.security.InferencePathDiagnostics.enabled)
+                }
+                var traceLines by remember {
+                    mutableStateOf(com.seven.companion.security.InferencePathDiagnostics.snapshot())
+                }
+                val shareContext = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.material3.HorizontalDivider(color = colors.outline.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Inference Path Diagnostics (Opt-In)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = traceEnabled,
+                        onCheckedChange = { checked ->
+                            traceEnabled = checked
+                            com.seven.companion.security.InferencePathDiagnostics.enabled = checked
+                            traceLines = com.seven.companion.security.InferencePathDiagnostics.snapshot()
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = {
+                        traceLines = com.seven.companion.security.InferencePathDiagnostics.snapshot()
+                    }) { Text("Refresh (${traceLines.size})") }
+                    TextButton(
+                        enabled = traceLines.isNotEmpty(),
+                        onClick = {
+                            val payload = com.seven.companion.security.InferencePathDiagnostics.exportSanitizedJsonl()
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "Seven Sanitized Inference Diagnostics")
+                                putExtra(android.content.Intent.EXTRA_TEXT, payload)
+                            }
+                            shareContext.startActivity(
+                                android.content.Intent.createChooser(sendIntent, "Export Sanitized Diagnostics")
+                            )
+                        }
+                    ) { Text("Export") }
+                    TextButton(onClick = {
+                        com.seven.companion.security.InferencePathDiagnostics.clear()
+                        traceLines = emptyList()
+                    }) { Text("Clear", color = colors.error) }
+                }
+                if (traceLines.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.background, RoundedCornerShape(6.dp))
+                            .border(0.5.dp, colors.outline, RoundedCornerShape(6.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        traceLines.take(10).forEach { rec ->
+                            Text(
+                                text = rec.formatSummaryLine(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 if (diagnostics.isEmpty()) {
                     Text("No diagnostic events recorded.", style = MaterialTheme.typography.bodySmall)
                 } else {

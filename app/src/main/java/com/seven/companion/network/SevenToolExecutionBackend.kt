@@ -25,34 +25,58 @@ class SevenToolExecutionBackend(
 
     override suspend fun getPinnedAndRecentMemories(audience: MemoryAudience): String {
         val all = repository.getAllMemoriesSnapshot()
+        var excludedCount = 0
         val eligible = all.filter { m ->
-            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+            val decision = com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
                 id = m.id,
                 provenanceRaw = m.provenance,
                 isQuarantined = m.isQuarantined
-            ) !is com.seven.companion.data.EligibilityDecision.Exclude &&
+            )
+            val ok = decision !is com.seven.companion.data.EligibilityDecision.Exclude &&
                 isMemoryVisibleForAudience(m.title, m.tags, audience)
+            if (!ok) excludedCount++
+            ok
         }
         val pinned = eligible.filter { it.pinned }.take(10)
         val recent = eligible.filterNot { it.pinned }.take(5)
         val combined = pinned + recent
-        if (combined.isEmpty()) return ""
-        return combined.joinToString("\n") { m ->
-            val tagInfo = if (m.tags.isNotBlank()) " [${m.tags}]" else ""
-            val pinMark = if (m.pinned) "[PINNED] " else ""
-            val labelPrefix = if (m.provenance == com.seven.companion.data.Provenance.TRANSCRIPT.name) {
-                "[RAW TRANSCRIPT — NOT VERIFIED FACT] "
-            } else {
-                ""
+        var truncatedCount = 0
+        var identityCoreCount = 0
+        val formatted = if (combined.isEmpty()) {
+            ""
+        } else {
+            combined.joinToString("\n") { m ->
+                val tagInfo = if (m.tags.isNotBlank()) " [${m.tags}]" else ""
+                val lowerTags = m.tags.split(',').map { it.trim().lowercase(Locale.US) }.toSet()
+                if (lowerTags.any { it in PUBLIC_IDENTITY_TAGS }) identityCoreCount++
+                val pinMark = if (m.pinned) "[PINNED] " else ""
+                val labelPrefix = if (m.provenance == com.seven.companion.data.Provenance.TRANSCRIPT.name) {
+                    "[RAW TRANSCRIPT — NOT VERIFIED FACT] "
+                } else {
+                    ""
+                }
+                val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+                    id = m.id,
+                    body = m.body,
+                    maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_MEMORY_PROMPT_CHARS,
+                    readToolName = "memory_read"
+                )
+                if (truncated.truncated) truncatedCount++
+                "- $labelPrefix$pinMark${m.title}$tagInfo: ${truncated.text}"
             }
-            val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
-                id = m.id,
-                body = m.body,
-                maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_MEMORY_PROMPT_CHARS,
-                readToolName = "memory_read"
-            )
-            "- $labelPrefix$pinMark${m.title}$tagInfo: ${truncated.text}"
         }
+        if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
+            com.seven.companion.security.InferencePathDiagnostics.lastMemoryStats =
+                com.seven.companion.security.MemoryContextStats(
+                    available = true,
+                    eligible = eligible.size,
+                    excluded = excludedCount,
+                    selected = combined.size,
+                    truncated = truncatedCount,
+                    identityCore = identityCoreCount
+                )
+        }
+        return formatted
     }
 
     override suspend fun getRecentJournals(): String {

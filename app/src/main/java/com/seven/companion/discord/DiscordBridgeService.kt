@@ -155,12 +155,14 @@ class DiscordBridgeService : Service() {
         val (rawPromptText, mediaAttachments) = prepareDiscordMessageForLlm(app, inbound)
         if (rawPromptText.isBlank() && mediaAttachments.isEmpty()) return ""
 
+        val stimulusStartMs = System.currentTimeMillis()
         // Drive shared CNS / Endocrine / Phi simulation with full inbound text before generating reply
         app.brain.perceiveChatMessage(
             text = rawPromptText,
             hasMedia = mediaAttachments.isNotEmpty() || inbound.attachments.isNotEmpty(),
             source = "discord"
         )
+        val stimulusEndMs = System.currentTimeMillis()
 
         val attributedPrompt = "$speakerTag $rawPromptText"
         val priorHistory = snapshotChannelHistory(inbound.channelId)
@@ -171,6 +173,7 @@ class DiscordBridgeService : Service() {
             baseConstitution
         }
 
+        val promptBuildMs = System.currentTimeMillis()
         val res = app.orchestrator.runConversationTurn(
             settings = discordSafeSettings,
             apiKey = llmKey,
@@ -182,6 +185,46 @@ class DiscordBridgeService : Service() {
             extraSystemPrompt = discordConstitution,
             audience = audience
         )
+        if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
+            val outcome = res.getOrNull()
+            val rawText = outcome?.finalText.orEmpty()
+            val resolvedModel = outcome?.resolvedModel?.ifBlank { "UNKNOWN" } ?: "UNKNOWN"
+            val fallbackUsed = outcome?.fallbackUsed
+            val memStats = com.seven.companion.security.InferencePathDiagnostics.lastMemoryStats
+            val secOrder = com.seven.companion.security.InferencePathDiagnostics.lastSystemSectionOrder +
+                listOfNotNull(discordConstitution?.let { "discord_constitution" })
+            val secSizes = LinkedHashMap(com.seven.companion.security.InferencePathDiagnostics.lastSystemSectionSizes)
+            if (discordConstitution != null) {
+                secSizes["discord_constitution"] = discordConstitution.length
+            }
+            secSizes["user_prompt"] = attributedPrompt.length
+            secSizes["history_chars"] = priorHistory.sumOf { it.content?.length ?: 0 }
+            com.seven.companion.security.InferencePathDiagnostics.record(
+                com.seven.companion.security.InferenceTraceRecord(
+                    source = "discord",
+                    audience = audience.name,
+                    stimulusStartMs = stimulusStartMs,
+                    stimulusEndMs = stimulusEndMs,
+                    promptBuildMs = promptBuildMs,
+                    resolvedModel = resolvedModel,
+                    fallbackUsed = fallbackUsed,
+                    memoryStatsAvailable = memStats.available,
+                    memoryEligibleCount = memStats.eligible,
+                    memoryExcludedCount = memStats.excluded,
+                    memorySelectedCount = memStats.selected,
+                    memoryTruncatedCount = memStats.truncated,
+                    identityCoreCount = memStats.identityCore,
+                    sectionOrder = secOrder,
+                    sectionSizes = secSizes,
+                    estimatedPromptTokens = com.seven.companion.security.InferencePathDiagnostics.estimateTokens(
+                        secSizes.values.sum()
+                    ),
+                    strippedThinkingTags = rawText.contains("<think", ignoreCase = true) ||
+                        rawText.contains("<reasoning", ignoreCase = true),
+                    strippedAvatarDirective = rawText.contains("[[avatar:")
+                )
+            )
+        }
         return res.fold(
             onSuccess = { turnResult ->
                 val currentAvatar = AvatarConfig.fromJson(currentSnap.avatarConfigJson)
