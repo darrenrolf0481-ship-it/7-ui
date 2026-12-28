@@ -355,33 +355,43 @@ class EncryptedSettingsManager(
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
             return validation
         }
-        val audioEndpoint = openRouterAudioEndpointUrl?.trim()
-        if (!audioEndpoint.isNullOrEmpty()) {
-            val audioValidation = EndpointValidator.validateEndpointUrl(audioEndpoint)
+        val rawAudioEndpoint = openRouterAudioEndpointUrl?.trim()
+        val normalizedAudioEndpoint = if (rawAudioEndpoint == null) {
+            null
+        } else if (rawAudioEndpoint.isEmpty()) {
+            ""
+        } else {
+            val audioValidation = EndpointValidator.validateEndpointUrl(rawAudioEndpoint)
             if (audioValidation is ValidationResult.Invalid) {
                 return ValidationResult.Invalid("Audio endpoint: ${audioValidation.reason}")
             }
+            (audioValidation as ValidationResult.Valid).normalized
         }
-        val videoEndpoint = openRouterVideoEndpointUrl?.trim()
-        if (!videoEndpoint.isNullOrEmpty()) {
-            val videoValidation = EndpointValidator.validateEndpointUrl(videoEndpoint)
+        val rawVideoEndpoint = openRouterVideoEndpointUrl?.trim()
+        val normalizedVideoEndpoint = if (rawVideoEndpoint == null) {
+            null
+        } else if (rawVideoEndpoint.isEmpty()) {
+            ""
+        } else {
+            val videoValidation = EndpointValidator.validateEndpointUrl(rawVideoEndpoint)
             if (videoValidation is ValidationResult.Invalid) {
                 return ValidationResult.Invalid("Video endpoint: ${videoValidation.reason}")
             }
+            (videoValidation as ValidationResult.Valid).normalized
         }
         store.putString(KEY_LLM_ENDPOINT, (validation as ValidationResult.Valid).normalized)
         store.putString(KEY_LLM_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_LLM_MODEL })
         if (fallbackModels != null) {
             store.putString(KEY_LLM_FALLBACK_MODELS, fallbackModels.trim())
         }
-        if (audioEndpoint != null) {
-            store.putString(KEY_OPENROUTER_AUDIO_ENDPOINT, audioEndpoint)
+        if (normalizedAudioEndpoint != null) {
+            store.putString(KEY_OPENROUTER_AUDIO_ENDPOINT, normalizedAudioEndpoint)
         }
         if (openRouterAudioModelId != null) {
             store.putString(KEY_OPENROUTER_AUDIO_MODEL, openRouterAudioModelId.trim())
         }
-        if (videoEndpoint != null) {
-            store.putString(KEY_OPENROUTER_VIDEO_ENDPOINT, videoEndpoint)
+        if (normalizedVideoEndpoint != null) {
+            store.putString(KEY_OPENROUTER_VIDEO_ENDPOINT, normalizedVideoEndpoint)
         }
         if (openRouterVideoModelId != null) {
             store.putString(KEY_OPENROUTER_VIDEO_MODEL, openRouterVideoModelId.trim())

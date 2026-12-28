@@ -147,7 +147,7 @@ class DiscordBridgeService : Service() {
             authorDisplayName = inbound.authorDisplayName
         )
         val audience = when {
-            isOwner -> MemoryAudience.OWNER_PRIVATE
+            isOwner && inbound.isDm -> MemoryAudience.OWNER_PRIVATE
             isJasonChannel -> MemoryAudience.DISCORD_JASON
             else -> MemoryAudience.DISCORD_GUEST
         }

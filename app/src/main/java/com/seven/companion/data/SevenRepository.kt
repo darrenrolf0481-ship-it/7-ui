@@ -265,7 +265,12 @@ class SevenRepository(private val database: SevenDatabase) {
         val drmBefore = dreamLogDao.count()
         val docBefore = documentDao.count()
 
+        val existingMemoriesById = memoryDao.getAllSnapshot().associateBy { it.id }
+        val existingJournalsByDate = journalDao.getAllSnapshot().associateBy { it.date }
+        val existingDreamsById = dreamLogDao.getAllSnapshot().associateBy { it.id }
+
         val memories = bundle.memories.map {
+            val existing = existingMemoriesById[it.id]
             MemoryEntity(
                 id = it.id,
                 title = it.title,
@@ -273,18 +278,28 @@ class SevenRepository(private val database: SevenDatabase) {
                 tags = it.tags,
                 pinned = it.pinned,
                 createdAt = it.createdAt,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
+                isQuarantined = existing?.isQuarantined ?: false,
+                quarantinedAt = existing?.quarantinedAt,
+                quarantineReason = existing?.quarantineReason
             )
         }
         val journals = bundle.journals.map {
+            val existing = existingJournalsByDate[it.date]
             JournalEntity(
                 date = it.date,
                 title = it.title,
                 body = it.body,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
+                isQuarantined = existing?.isQuarantined ?: false,
+                quarantinedAt = existing?.quarantinedAt,
+                quarantineReason = existing?.quarantineReason
             )
         }
         val dreams = bundle.dreamLogs.map {
+            val existing = existingDreamsById[it.id]
             DreamLogEntity(
                 id = it.id,
                 date = it.date,
@@ -293,7 +308,11 @@ class SevenRepository(private val database: SevenDatabase) {
                 themes = it.themes,
                 phiPeak = if (it.phiPeak.isFinite()) it.phiPeak.coerceIn(0f, 1f) else 0.75f,
                 createdAt = it.createdAt,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
+                isQuarantined = existing?.isQuarantined ?: false,
+                quarantinedAt = existing?.quarantinedAt,
+                quarantineReason = existing?.quarantineReason
             )
         }
         if (memories.isNotEmpty()) memoryDao.upsertAll(memories)
