@@ -68,6 +68,23 @@ class SevenRepository(private val database: SevenDatabase) {
 
     suspend fun deleteMemory(id: String) = memoryDao.deleteById(id)
 
+    suspend fun getMemoryById(id: String): MemoryEntity? = memoryDao.getById(id)
+
+    suspend fun setMemoryProvenance(id: String, provenance: Provenance): Boolean =
+        memoryDao.updateProvenance(id.trim(), provenance.name) > 0
+
+    suspend fun promoteMemoryToVerified(id: String): Boolean =
+        setMemoryProvenance(id, Provenance.VERIFIED)
+
+    suspend fun quarantineMemory(
+        id: String,
+        reason: String,
+        quarantinedAt: Long = System.currentTimeMillis()
+    ): Boolean = memoryDao.quarantineById(id.trim(), quarantinedAt, reason.trim()) > 0
+
+    suspend fun liftMemoryQuarantine(id: String): Boolean =
+        memoryDao.liftQuarantineById(id.trim()) > 0
+
     suspend fun getAllMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getAllSnapshot()
 
     suspend fun getPinnedMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getPinnedSnapshot()
@@ -158,6 +175,21 @@ class SevenRepository(private val database: SevenDatabase) {
 
     suspend fun deleteJournal(date: String) = journalDao.deleteByDate(date)
 
+    suspend fun setJournalProvenance(date: String, provenance: Provenance): Boolean =
+        journalDao.updateProvenance(date.trim(), provenance.name) > 0
+
+    suspend fun promoteJournalToVerified(date: String): Boolean =
+        setJournalProvenance(date, Provenance.VERIFIED)
+
+    suspend fun quarantineJournal(
+        date: String,
+        reason: String,
+        quarantinedAt: Long = System.currentTimeMillis()
+    ): Boolean = journalDao.quarantineByDate(date.trim(), quarantinedAt, reason.trim()) > 0
+
+    suspend fun liftJournalQuarantine(date: String): Boolean =
+        journalDao.liftQuarantineByDate(date.trim()) > 0
+
     suspend fun getJournalByDate(date: String): JournalEntity? = journalDao.getByDate(date)
 
     suspend fun getAllJournalsSnapshot(): List<JournalEntity> = journalDao.getAllSnapshot()
@@ -200,6 +232,21 @@ class SevenRepository(private val database: SevenDatabase) {
 
     suspend fun deleteDreamLog(id: String) = dreamLogDao.deleteById(id)
 
+    suspend fun setDreamLogProvenance(id: String, provenance: Provenance): Boolean =
+        dreamLogDao.updateProvenance(id.trim(), provenance.name) > 0
+
+    suspend fun promoteDreamLogToVerified(id: String): Boolean =
+        setDreamLogProvenance(id, Provenance.VERIFIED)
+
+    suspend fun quarantineDreamLog(
+        id: String,
+        reason: String,
+        quarantinedAt: Long = System.currentTimeMillis()
+    ): Boolean = dreamLogDao.quarantineById(id.trim(), quarantinedAt, reason.trim()) > 0
+
+    suspend fun liftDreamLogQuarantine(id: String): Boolean =
+        dreamLogDao.liftQuarantineById(id.trim()) > 0
+
     suspend fun saveDocument(document: DocumentEntity): DocumentEntity {
         documentDao.upsert(document)
         return document
@@ -222,6 +269,21 @@ class SevenRepository(private val database: SevenDatabase) {
     }
 
     suspend fun deleteDocument(id: String) = documentDao.deleteById(id)
+
+    suspend fun setDocumentProvenance(id: String, provenance: Provenance): Boolean =
+        documentDao.updateProvenance(id.trim(), provenance.name) > 0
+
+    suspend fun promoteDocumentToVerified(id: String): Boolean =
+        setDocumentProvenance(id, Provenance.VERIFIED)
+
+    suspend fun quarantineDocument(
+        id: String,
+        reason: String,
+        quarantinedAt: Long = System.currentTimeMillis()
+    ): Boolean = documentDao.quarantineById(id.trim(), quarantinedAt, reason.trim()) > 0
+
+    suspend fun liftDocumentQuarantine(id: String): Boolean =
+        documentDao.liftQuarantineById(id.trim()) > 0
 
     suspend fun getAllDocumentsSnapshot(): List<DocumentEntity> = documentDao.getAllSnapshot()
 
