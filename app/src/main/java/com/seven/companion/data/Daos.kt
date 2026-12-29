@@ -59,14 +59,26 @@ interface MemoryDao {
     @Upsert
     suspend fun upsertAll(memories: List<MemoryEntity>)
 
+    @Query("SELECT * FROM memories WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): MemoryEntity?
+
     @Query("DELETE FROM memories WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("UPDATE memories SET provenance = :provenance WHERE id = :id")
+    suspend fun updateProvenance(id: String, provenance: String): Int
 
     @Query(
         "UPDATE memories SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
             "quarantine_reason = :reason WHERE id = :id"
     )
-    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String)
+    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String): Int
+
+    @Query(
+        "UPDATE memories SET is_quarantined = 0, quarantined_at = NULL, " +
+            "quarantine_reason = NULL WHERE id = :id"
+    )
+    suspend fun liftQuarantineById(id: String): Int
 }
 
 @Dao
@@ -106,11 +118,20 @@ interface JournalDao {
     @Query("DELETE FROM journals WHERE date = :date")
     suspend fun deleteByDate(date: String)
 
+    @Query("UPDATE journals SET provenance = :provenance WHERE date = :date")
+    suspend fun updateProvenance(date: String, provenance: String): Int
+
     @Query(
         "UPDATE journals SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
             "quarantine_reason = :reason WHERE date = :date"
     )
-    suspend fun quarantineByDate(date: String, quarantinedAt: Long, reason: String)
+    suspend fun quarantineByDate(date: String, quarantinedAt: Long, reason: String): Int
+
+    @Query(
+        "UPDATE journals SET is_quarantined = 0, quarantined_at = NULL, " +
+            "quarantine_reason = NULL WHERE date = :date"
+    )
+    suspend fun liftQuarantineByDate(date: String): Int
 }
 
 @Dao
@@ -148,11 +169,20 @@ interface DreamLogDao {
     @Query("DELETE FROM dream_logs WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("UPDATE dream_logs SET provenance = :provenance WHERE id = :id")
+    suspend fun updateProvenance(id: String, provenance: String): Int
+
     @Query(
         "UPDATE dream_logs SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
             "quarantine_reason = :reason WHERE id = :id"
     )
-    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String)
+    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String): Int
+
+    @Query(
+        "UPDATE dream_logs SET is_quarantined = 0, quarantined_at = NULL, " +
+            "quarantine_reason = NULL WHERE id = :id"
+    )
+    suspend fun liftQuarantineById(id: String): Int
 }
 
 @Dao
@@ -192,11 +222,20 @@ interface DocumentDao {
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("UPDATE documents SET provenance = :provenance WHERE id = :id")
+    suspend fun updateProvenance(id: String, provenance: String): Int
+
     @Query(
         "UPDATE documents SET is_quarantined = 1, quarantined_at = :quarantinedAt, " +
             "quarantine_reason = :reason WHERE id = :id"
     )
-    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String)
+    suspend fun quarantineById(id: String, quarantinedAt: Long, reason: String): Int
+
+    @Query(
+        "UPDATE documents SET is_quarantined = 0, quarantined_at = NULL, " +
+            "quarantine_reason = NULL WHERE id = :id"
+    )
+    suspend fun liftQuarantineById(id: String): Int
 }
 
 @Dao
