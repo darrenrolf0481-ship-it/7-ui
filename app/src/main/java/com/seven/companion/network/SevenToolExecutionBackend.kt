@@ -371,6 +371,18 @@ class SevenToolExecutionBackend(
             onFailure = { "ERROR: ${it.message ?: "Perplexity search failed."}" }
         )
 
+    override fun newGithubReview(): GitHubReviewSession =
+        externalToolClients.newGithubReview { installedVersion() }
+
+    override fun installedVersion(): String {
+        val ctx = appContext ?: return "Installed version unknown."
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            "Package=${ctx.packageName} version=${info.versionName} code=${info.longVersionCode}. Installed commit UNKNOWN."
+        }.getOrDefault("Installed version unknown.")
+    }
+
     override suspend fun githubListFiles(repo: String?, path: String?): String =
         externalToolClients.githubListFiles(repo, path).fold(
             onSuccess = { it },
