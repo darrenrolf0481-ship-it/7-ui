@@ -246,21 +246,39 @@ class DiscordBridgePolicy(
             }
         }
 
-        private val THINK_TAG_REGEX = Regex(
-            """<\s*(think|reasoning)\s*>[\s\S]*?<\s*/\s*\1\s*>""",
-            setOf(RegexOption.IGNORE_CASE)
-        )
+        val DEFAULT_REASONING_TAGS: Set<String> = setOf("think", "reasoning")
+
+        private val DEFAULT_THINK_TAG_REGEX = buildReasoningTagRegex(DEFAULT_REASONING_TAGS)
+
+        fun buildReasoningTagRegex(tags: Collection<String>): Regex? {
+            val clean = tags
+                .map { it.trim().lowercase(Locale.US) }
+                .filter { it.matches(Regex("[a-z][a-z0-9_-]{0,31}")) }
+                .distinct()
+            if (clean.isEmpty()) return null
+            val alternation = clean.joinToString("|") { Regex.escape(it) }
+            return Regex(
+                """<\s*($alternation)\s*>[\s\S]*?<\s*/\s*\1\s*>""",
+                setOf(RegexOption.IGNORE_CASE)
+            )
+        }
 
         /**
-         * Strips `<think>`, `<reasoning>`, and `[[avatar:...]]`, suppresses empty output,
-         * and splits replies into chunks <= 1,900 characters.
-         * Preserves all naturally generated expressive text and Markdown formatting.
+         * Strips configurable reasoning XML tags (defaults to `<think>`, `<reasoning>`)
+         * and `[[avatar:...]]`, suppresses empty output, and splits replies into chunks
+         * <= 1,900 characters. Preserves all naturally generated expressive text and Markdown.
          */
         fun sanitizeAndChunkReply(
             rawReply: String,
-            maxChunkLen: Int = MAX_DISCORD_CHUNK_LEN
+            maxChunkLen: Int = MAX_DISCORD_CHUNK_LEN,
+            reasoningTags: Collection<String> = DEFAULT_REASONING_TAGS
         ): List<String> {
-            val withoutThinking = THINK_TAG_REGEX.replace(rawReply, "")
+            val tagRegex = if (reasoningTags == DEFAULT_REASONING_TAGS) {
+                DEFAULT_THINK_TAG_REGEX
+            } else {
+                buildReasoningTagRegex(reasoningTags)
+            }
+            val withoutThinking = tagRegex?.replace(rawReply, "") ?: rawReply
             val withoutAvatar = AvatarDirectiveParser.parseAndStrip(
                 rawText = withoutThinking,
                 current = AvatarConfig(),
