@@ -62,6 +62,60 @@ private class StubBackend : ToolExecutionBackend {
 }
 
 class ToolCallingOrchestratorTest {
+    @Test fun githubSearchAndComparisonOverlapAndStayOrdered() = runTest {
+        val running = AtomicInteger()
+        val peak = AtomicInteger()
+        var round = 0
+        val session = object : com.seven.companion.network.GitHubReviewSession {
+            override var reviewStarted = false
+            override suspend fun githubInspect(
+                operation: String, repo: String, path: String, ref: String?,
+                query: String, base: String, offset: Int,
+            ): Result<String> {
+                assertEquals("owner/7-ui", repo)
+                if (operation == "github_bootstrap") {
+                    reviewStarted = true
+                    return Result.success("pinned")
+                }
+                assertTrue(reviewStarted)
+                val now = running.incrementAndGet()
+                peak.set(maxOf(now, peak.get()))
+                delay(if (operation == "github_search_code") 40L else 10L)
+                running.decrementAndGet()
+                return Result.success(operation)
+            }
+        }
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override fun newGithubReview() = session
+        }
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String, model: String, apiKey: String,
+                messages: List<LlmTurnMessage>, tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> {
+                round++
+                if (round == 1) return Result.success(LlmCompletionResponse("", toolCalls = listOf(
+                    LlmToolCall("pin", "github_bootstrap", "{}")
+                )))
+                if (round == 2) return Result.success(LlmCompletionResponse("", toolCalls = listOf(
+                    LlmToolCall("find", "github_search_code", """{"query":"DiscordBridgeService"}"""),
+                    LlmToolCall("diff", "github_compare", """{"base":"previous"}""")
+                )))
+                assertEquals(listOf("github_search_code", "github_compare"), messages.takeLast(2).map { it.content })
+                return Result.success(LlmCompletionResponse("Review complete."))
+            }
+        }
+        val engine = ToolCallingOrchestrator(gateway, backend, DiagnosticLog())
+        val settings = AppSettingsSnapshot(githubEnabled = true, githubDefaultRepo = "owner/7-ui")
+        val shared = com.seven.companion.network.MemoryAudience.DISCORD_GUEST
+        assertFalse(engine.buildEnabledTools(settings, audience = shared).any { it.name.startsWith("github_") })
+        assertTrue(engine.executeToolCall(LlmToolCall("guest", "github_compare", "{}"),
+            settings, audience = shared).startsWith("ERROR:"))
+        val result = engine.runConversationTurn(settings, "test-key", emptyList(), "Review this repository.").getOrThrow()
+        assertEquals(2, peak.get())
+        assertEquals(3, result.roundsExecuted)
+    }
+
 
     @Test
     fun enforcesStrictMemoryAndJournalOffGatesAndNeverOffersCamera() = runTest {

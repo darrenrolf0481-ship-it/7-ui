@@ -33,6 +33,9 @@ class ExternalToolClients(
     private val settings: EncryptedSettingsManager,
     private val diagnosticLog: DiagnosticLog
 ) {
+    internal fun newGithubReview(version: () -> String): GitHubReviewSession =
+        SevenGitHubReview(settings, version)
+
     private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     private val listType = Types.newParameterizedType(List::class.java, Any::class.java)
