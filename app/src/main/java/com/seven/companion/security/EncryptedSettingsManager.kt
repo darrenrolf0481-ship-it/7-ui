@@ -131,6 +131,7 @@ data class AppSettingsSnapshot(
 
     val includeMemoryContext: Boolean = false,
     val includeJournalContext: Boolean = false,
+    val legacyCoreAllowlistCsv: String = "",
 
     val allowAiAvatarControl: Boolean = false,
     val avatarConfigJson: String = "",
@@ -230,6 +231,10 @@ class EncryptedSettingsManager(
         val mcpTok = store.getString(KEY_MCP_AUTH_TOKEN, "")
         val discordTok = store.getString(KEY_DISCORD_BOT_TOKEN, "")
 
+        val legacyAllowlistRaw = store.getString(KEY_LEGACY_CORE_ALLOWLIST, "")
+        val parsedAllowlist = com.seven.companion.data.SecurityContextPolicy.parseAllowlistCsv(legacyAllowlistRaw)
+        com.seven.companion.data.SecurityContextPolicy.setLegacyCoreAllowlist(parsedAllowlist)
+
         return AppSettingsSnapshot(
             llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
             llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
@@ -243,6 +248,7 @@ class EncryptedSettingsManager(
 
             includeMemoryContext = store.getBoolean(KEY_INCLUDE_MEMORY_CONTEXT, false),
             includeJournalContext = store.getBoolean(KEY_INCLUDE_JOURNAL_CONTEXT, false),
+            legacyCoreAllowlistCsv = parsedAllowlist.sorted().joinToString(", "),
 
             allowAiAvatarControl = store.getBoolean(KEY_ALLOW_AI_AVATAR_CONTROL, false),
             avatarConfigJson = store.getString(KEY_AVATAR_CONFIG_JSON, ""),
@@ -411,6 +417,14 @@ class EncryptedSettingsManager(
 
     fun setIncludeJournalContext(enabled: Boolean) {
         store.putBoolean(KEY_INCLUDE_JOURNAL_CONTEXT, enabled)
+        refresh()
+    }
+
+    fun setLegacyCoreAllowlist(rawCsv: String) {
+        val normalized = com.seven.companion.data.SecurityContextPolicy.parseAllowlistCsv(rawCsv)
+            .sorted()
+            .joinToString(", ")
+        store.putString(KEY_LEGACY_CORE_ALLOWLIST, normalized)
         refresh()
     }
 
@@ -697,6 +711,7 @@ class EncryptedSettingsManager(
 
         private const val KEY_INCLUDE_MEMORY_CONTEXT = "ctx_include_memory"
         private const val KEY_INCLUDE_JOURNAL_CONTEXT = "ctx_include_journal"
+        private const val KEY_LEGACY_CORE_ALLOWLIST = "ctx_legacy_core_allowlist"
 
         private const val KEY_ALLOW_AI_AVATAR_CONTROL = "avatar_allow_ai"
         private const val KEY_AVATAR_CONFIG_JSON = "avatar_config_json"

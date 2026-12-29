@@ -89,11 +89,25 @@ object SecurityContextPolicy {
     const val MAX_DREAM_PROMPT_CHARS = 400
 
     /**
-     * Legacy-core allowlist defaults OFF (empty). Only explicit IDs approved by Seven/Darren
-     * for 7-ui may transition-inject, flagged with `allowlist_override = true` and never
-     * relabeled `VERIFIED`.
+     * Legacy-core allowlist defaults OFF (empty). Backed at runtime by
+     * EncryptedSettingsManager (`legacy_core_allowlist`) so approved IDs can be
+     * updated without recompiling. Entries are flagged with `allowlist_override = true`
+     * and never relabeled `VERIFIED`.
      */
-    val LEGACY_CORE_ALLOWLIST: Set<String> = emptySet()
+    private val legacyCoreAllowlistRef = java.util.concurrent.atomic.AtomicReference<Set<String>>(emptySet())
+
+    val LEGACY_CORE_ALLOWLIST: Set<String>
+        get() = legacyCoreAllowlistRef.get()
+
+    fun parseAllowlistCsv(raw: String): Set<String> = raw
+        .split(',', '\n', ';', ' ', '\t')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+    fun setLegacyCoreAllowlist(ids: Set<String>) {
+        legacyCoreAllowlistRef.set(ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet())
+    }
 
     fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))

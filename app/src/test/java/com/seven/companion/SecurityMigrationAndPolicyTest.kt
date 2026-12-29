@@ -58,6 +58,33 @@ class SecurityMigrationAndPolicyTest {
     }
 
     @Test
+    fun dynamicLegacyCoreAllowlistAppliesAndResetsSafely() {
+        try {
+            val parsed = SecurityContextPolicy.parseAllowlistCsv(" mem-legacy-1, mem-legacy-2\nmem-legacy-1 ; ")
+            assertEquals(setOf("mem-legacy-1", "mem-legacy-2"), parsed)
+
+            SecurityContextPolicy.setLegacyCoreAllowlist(parsed)
+            assertEquals(
+                EligibilityDecision.IncludeAsFact(allowlistOverride = true),
+                SecurityContextPolicy.evaluateEligibility("mem-legacy-1", Provenance.LEGACY_UNREVIEWED.name, isQuarantined = false)
+            )
+            // Quarantined rows remain excluded even if allowlisted
+            assertEquals(
+                EligibilityDecision.Exclude("QUARANTINED"),
+                SecurityContextPolicy.evaluateEligibility("mem-legacy-1", Provenance.LEGACY_UNREVIEWED.name, isQuarantined = true)
+            )
+            // Presented/lore rows are never bypassed by the legacy allowlist
+            assertEquals(
+                EligibilityDecision.Exclude("PROVENANCE_BLOCKED"),
+                SecurityContextPolicy.evaluateEligibility("mem-legacy-1", Provenance.PRESENTED_UNVERIFIED.name, isQuarantined = false)
+            )
+        } finally {
+            SecurityContextPolicy.setLegacyCoreAllowlist(emptySet())
+        }
+        assertTrue(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST.isEmpty())
+    }
+
+    @Test
     fun truncationMarkerIncludesIdOriginalAndShownCounts() {
         val body = "x".repeat(520)
         val result = SecurityContextPolicy.formatWithTruncationMarker(
