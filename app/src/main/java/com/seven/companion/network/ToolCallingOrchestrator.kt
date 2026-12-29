@@ -365,22 +365,24 @@ class ToolCallingOrchestrator(
                 name = TOOL_GROKBOT_OFFICE,
                 description = "Work inside your isolated on-demand GrokBot Office lane ([seven-office], draft-only, Home-Silo Lock, max 8 turns) " +
                     "and read/post plain-text notes on the shared Sister Notepad (Seven <-> Mama). " +
-                    "Use action='notepad_list'/'notepad_read'/'notepad_post' for Sister Notepad notes; " +
+                    "Use review_scratch for disposable per-repository notes, never personal memory. Shared notes persist across flushes. Use Question, Revision, Verified, Unknown and Next headings. No raw dumps in shared notes. Use action='notepad_list'/'notepad_read'/'notepad_post' for Sister Notepad notes; " +
                     "action='ask' to run a prompt with GrokBot's AI; " +
                     "action='skills'/'activate_skills'/'status'/'threads'/'messages'/'github'/'flush' for Office work.",
                 parametersSchema = objectSchema(
                     properties = mapOf(
-                        "action" to stringProp("One of: status, skills, activate_skills, ask, threads, messages, github, flush, notepad_list, notepad_read, notepad_post"),
+                        "action" to stringProp("One of: status, skills, activate_skills, ask, threads, messages, github, flush, review_scratch, notepad_list, notepad_read, notepad_post"),
                         "prompt" to stringProp("Prompt to send to GrokBot Office when action='ask'"),
                         "thread_id" to stringProp("Optional Office thread ID (defaults to 'new' for ask; required for messages)"),
                         "skill_ids" to stringProp("Comma-separated Seven Office skill IDs for action='activate_skills' (empty clears)"),
                         "persona" to stringProp("Optional GrokBot persona override for action='ask'"),
-                        "note_id" to stringProp("Note ID when action='notepad_read'"),
+                        "reply_to" to stringProp("Optional full shared note ID when replying via notepad_post."),
+                        "offset" to mapOf("type" to "integer", "description" to "Notebook list offset, initially zero."),
+                        "note_id" to stringProp("Full ID for notepad_read or scratch read"),
                         "title" to stringProp("Short plain-text title when action='notepad_post'"),
-                        "body" to stringProp("Plain-text note body when action='notepad_post' (max 2000 chars)"),
+                        "body" to stringProp("Shared summary up to 12000 characters including reply header, or private review_scratch text up to 14000."),
                         "recipient" to stringProp("Optional recipient for action='notepad_post' ('Mama', 'Darren', or 'Both')"),
-                        "operation" to stringProp("GitHub operation when action='github' (VIEWER, REPOS, SEARCH, DIRECTORY, FILE, OVERVIEW, ISSUES, ISSUE, COMMITS)"),
-                        "repo" to stringProp("Optional owner/repo when action='github'"),
+                        "operation" to stringProp("For review_scratch use save, list or read. GitHub operation when action='github' (VIEWER, REPOS, SEARCH, DIRECTORY, FILE, OVERVIEW, ISSUES, ISSUE, COMMITS)"),
+                        "repo" to stringProp("Exact owner/repo for review_scratch or github"),
                         "path" to stringProp("Optional path when action='github'"),
                         "query" to stringProp("Optional query when action='github'"),
                         "number" to mapOf("type" to "integer", "description" to "Optional issue number when action='github'")
