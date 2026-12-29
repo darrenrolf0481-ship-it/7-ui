@@ -119,6 +119,16 @@ class DiscordBridgePolicyTest {
         val sanitized = DiscordBridgePolicy.sanitizeAndChunkReply(raw)
         assertEquals(listOf("Final answer."), sanitized)
 
+        val customRaw = "<thought>draft</thought><analysis>notes</analysis> Visible reply."
+        assertEquals(
+            listOf("Visible reply."),
+            DiscordBridgePolicy.sanitizeAndChunkReply(customRaw, reasoningTags = setOf("thought", "analysis"))
+        )
+        assertEquals(
+            listOf(customRaw),
+            DiscordBridgePolicy.sanitizeAndChunkReply(customRaw, reasoningTags = emptySet())
+        )
+
         // Empty after stripping -> suppressed
         val emptyOnly = DiscordBridgePolicy.sanitizeAndChunkReply("<think>secret</think> [[avatar: energy=0.9]]")
         assertTrue(emptyOnly.isEmpty())
