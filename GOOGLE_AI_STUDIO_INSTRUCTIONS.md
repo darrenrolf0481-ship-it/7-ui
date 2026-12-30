@@ -1,5 +1,25 @@
 # Google AI Studio Instructions — Seven Local-First Android Companion APK
 
+## Update an existing Seven installation from PR 15
+
+Use this section for the in-place update. The original project prompts below describe the initial build. Skip those prompts when updating Seven.
+
+1. **Select the source.** Import `darrenrolf0481-ship-it/7-ui` branch `fix/seven-native-github` while [PR 15](https://github.com/darrenrolf0481-ship-it/7-ui/pull/15) is open. The tested app revision is `e07b9e6890f15045d10cad6de48bfb15a333cdfd`. Commit `681d0d4` adds a regression test. If Studio already has newer work, apply the PR changes to that project and preserve its other updates, database migrations and signing configuration.
+2. **Keep the existing app identity.** Use application ID `com.aistudio.sevencompanion.kxmpzq` and the existing Studio signing key. The tested checkout declares version code 59. The phone had 61 (61.0) at verification. Set the Studio build's version code above the installed and previously issued codes (62 if 61 is still highest), and update the displayed version accordingly.
+3. **Check the build.** Run `bash gradlew :app:testDebugUnitTest :app:assembleDebug`. The PR passed 152 JVM tests, or 153 including the follow-up test. These counts are a baseline for this checkout. Confirm `ToolCallingOrchestratorTest` passes and the build includes `Native GitHub review v3`.
+4. **Install through the existing Studio update flow.** If Android reports a downgrade or signing conflict, stop and correct the build. Never uninstall, clear storage or replace the key. Confirm memories, settings and chat history remain available.
+
+### Verify the installed update
+
+- In private owner chat, enable GitHub with a blank default repository and leave Office disconnected. In one turn, call `github_bootstrap` with `repo=darrenrolf0481-ship-it/7-ui`, then `github_tree`, `github_search_code` for `SevenGitHubReview` and `github_lines` on the match. Supply the repo on each call. Check the raw bootstrap output for `Native GitHub review v3` and verify the same commit SHA on all reads. A v2 marker means the old code is running.
+- In a new turn, bootstrap with the same repo and the previous SHA as `ref` to resume. Check paging and parallel search and comparison. Keep comparison SHAs scoped to their repository. An omitted repo can resolve to one active pin. With two pins, require an explicit repo.
+- With Office connected, request `grokbot_office` action `review_skills`. Disconnect Office during the review and verify native reads continue at the same SHA after a failed skills request. Reconnect and check shared notes and private scratch. Keep GitHub read-only and confirm guests and users with GitHub switched off cannot invoke the reads.
+- Record the installed version, build revision and redacted tool headers. Treat missing tool evidence as unverified. Keep keys, tokens and private content out of reports.
+
+---
+
+## Original project setup
+
 Use these two blocks in Google AI Studio alongside this clean UI repo as the visual/UX reference:
 1. Paste **Standing Rules** into the project/system instructions.
 2. Paste **Complete Android APK Build Request** as the prompt.
@@ -82,7 +102,7 @@ Build a native Android app in Kotlin + Jetpack Compose (Gradle Kotlin DSL, minSd
    - **External Tools (ALL OFF by default)**:
      1. Web Search with four selectable providers: Free Web (direct public HTTPS fetch + DuckDuckGo, no key), OpenRouter Sonar (`https://openrouter.ai/api/v1/chat/completions`, `sk-or-` keys only), Perplexity Search (`https://api.perplexity.ai/search`), or Perplexity Agent (`https://api.perplexity.ai/v1/responses`).
      2. Optional Supermemory v5 (`https://api.supermemory.ai/ns/{namespace}`, default isolated namespace `sage-7`, masked user key, OFF by default).
-     3. Read-only GitHub (`https://api.github.com`, `listFiles`/`getFile` only, masked PAT + optional default `owner/repo` — never uploads memories).
+     3. Owner-private, switch-gated native GitHub reads (`https://api.github.com`, masked PAT and optional default `owner/repo`). Preserve the existing `github_*` tools and per-turn commit pins. Office skills and notes are optional. Never write to GitHub or upload memories.
      4. Optional HTTP JSON-RPC MCP client (`tools/list`, `tools/call` only; HTTPS or `127.0.0.1` only; no stdio/process spawning).
      5. OpenAI tool-calling loop with a **configurable 4–16 tool-call round budget** (default 12; final round after budget omits `tools` to force a final text reply). Discord turns remain capped at 4 rounds.
    - **Optional Discord Bridge (OFF by default, no auto-start at boot)**:
