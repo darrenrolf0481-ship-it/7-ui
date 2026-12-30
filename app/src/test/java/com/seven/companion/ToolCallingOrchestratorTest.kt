@@ -62,6 +62,48 @@ private class StubBackend : ToolExecutionBackend {
 }
 
 class ToolCallingOrchestratorTest {
+    @Test fun nativeTreeUsesPinWithoutOfficeAndChecksLiveSwitch() = runTest {
+        val sha = "a".repeat(40)
+        var enabled = true
+        val calls = mutableListOf<String>()
+        fun newSession() = com.seven.companion.network.SevenGitHubReview(
+            enabled = { enabled }, token = { "local-test" }, installedVersion = { "test" },
+            inspect = { op, repo, _, ref, token, _, _, _ ->
+                assertEquals("local-test", token)
+                calls.add(op)
+                if (op == "github_bootstrap") {
+                    Result.success("repo=$repo ref=main commit=$sha path= operation=$op")
+                } else {
+                    assertEquals(sha, ref)
+                    Result.success("tree-ok")
+                }
+            }
+        )
+        val session = newSession()
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override fun newGithubReview() = session
+            override fun isGrokBotOfficeConnected() = false
+        }
+        val engine = ToolCallingOrchestrator(object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String, model: String, apiKey: String,
+                messages: List<LlmTurnMessage>, tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = error("No model required")
+        }, backend, DiagnosticLog())
+        val settings = AppSettingsSnapshot(githubEnabled = true, githubDefaultRepo = "")
+        suspend fun call(op: String, json: String) = engine.executeToolCall(
+            LlmToolCall(op, op, json), settings, review = session)
+        val request = """{"repo":"owner/7-ui"}"""
+        assertTrue(call("github_bootstrap", request).contains(sha))
+        assertEquals("tree-ok", call("github_tree", "{}"))
+        assertEquals("tree-ok", call("github_tree", request))
+        assertTrue(call("github_tree", """{"repo":"owner/other"}""").startsWith("ERROR:"))
+        assertTrue(newSession().pinnedRepositories.isEmpty())
+        enabled = false
+        assertTrue(call("github_tree", request).startsWith("ERROR:"))
+        assertEquals(listOf("github_bootstrap", "github_tree", "github_tree"), calls)
+    }
+
     @Test fun githubSearchAndComparisonOverlapAndStayOrdered() = runTest {
         val running = AtomicInteger()
         val peak = AtomicInteger()
