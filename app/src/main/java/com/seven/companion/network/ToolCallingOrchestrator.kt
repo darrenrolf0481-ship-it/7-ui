@@ -308,7 +308,7 @@ class ToolCallingOrchestrator(
         if (settings.githubEnabled && isOwnerPrivate) {
             for ((name, purpose) in verificationReads) {
                 val fields = mutableMapOf<String, Any?>(
-                    "repo" to stringProp("owner/repo, default from settings"),
+                    "repo" to stringProp("owner/repo. After bootstrap omit only for a single pinned repo. Specify for every multi-repo read."),
                     "ref" to stringProp("Branch, tag or SHA. Omit after pinning."),
                     "path" to stringProp("Relative file or directory path"),
                     "offset" to mapOf("type" to "integer", "description" to "Start at 0. Follow nextOffset with same filters.")
@@ -1001,9 +1001,11 @@ class ToolCallingOrchestrator(
                 }
                 in verificationReads -> {
                     if (!isOwnerPrivate || !settings.githubEnabled) return blocked("Private GitHub reads unavailable.")
-                    val repo = args["repo"]?.toString()?.trim().orEmpty().ifBlank { settings.githubDefaultRepo }
-                    val path = args["path"]?.toString().orEmpty()
                     val session = review ?: backend.newGithubReview()
+                    val repo = resolveReviewRepo(args["repo"]?.toString(), settings.githubDefaultRepo,
+                        call.name == "github_bootstrap", session)
+                        ?: return "ERROR: UNKNOWN repository. Supply repo as owner/name. For multiple pins name the intended repo on each read. Do not repeat a successful bootstrap."
+                    val path = args["path"]?.toString().orEmpty()
                     if (session == null) return when (call.name) {
                         TOOL_GITHUB_LIST_FILES -> backend.githubListFiles(repo, path)
                         TOOL_GITHUB_GET_FILE -> backend.githubGetFile(repo, path)
@@ -1295,4 +1297,15 @@ class ToolCallingOrchestrator(
         const val TOOL_GROKBOT_OFFICE = "grokbot_office"
         const val TOOL_PROPOSE_SCHEDULED_TASK = "propose_scheduled_task"
     }
+}
+
+internal fun resolveReviewRepo(requested: String?, defaultRepo: String, bootstrap: Boolean,
+                               session: GitHubReviewSession?): String? {
+    // Never redirect an explicit target to another repository.
+    val candidate = when {
+        !requested.isNullOrBlank() -> requested
+        !bootstrap && session?.reviewStarted == true -> session.pinnedRepositories.singleOrNull()
+        else -> defaultRepo
+    }
+    return candidate?.trim()?.trim('/')?.takeIf { it.isNotBlank() }
 }
