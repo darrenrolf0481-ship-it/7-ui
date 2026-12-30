@@ -4,6 +4,7 @@ import com.seven.companion.security.EncryptedSettingsManager
 
 interface GitHubReviewSession {
     val reviewStarted: Boolean
+    val pinnedRepositories: Set<String> get() = emptySet()
     suspend fun githubInspect(
         operation: String, repo: String, path: String, ref: String?,
         query: String, base: String, offset: Int,
@@ -17,6 +18,7 @@ internal class SevenGitHubReview(
 ) : GitHubReviewSession {
     private val githubReadClient = GitHubReadClient()
     private val reviewPins = java.util.concurrent.ConcurrentHashMap<String, String>()
+    override val pinnedRepositories: Set<String> get() = reviewPins.keys.toSet()
     private val reviewRefs = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val comparisonRefs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var reviewOffice: String? = null
