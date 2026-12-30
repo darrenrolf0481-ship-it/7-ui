@@ -62,6 +62,95 @@ private class StubBackend : ToolExecutionBackend {
 }
 
 class ToolCallingOrchestratorTest {
+    @Test fun nativeTreeUsesPinWithoutOfficeAndChecksLiveSwitch() = runTest {
+        val sha = "a".repeat(40)
+        var enabled = true
+        val calls = mutableListOf<String>()
+        fun newSession() = com.seven.companion.network.SevenGitHubReview(
+            enabled = { enabled }, token = { "local-test" }, installedVersion = { "test" },
+            inspect = { op, repo, _, ref, token, _, _, _ ->
+                assertEquals("local-test", token)
+                calls.add(op)
+                if (op == "github_bootstrap") {
+                    Result.success("repo=$repo ref=main commit=$sha path= operation=$op")
+                } else {
+                    assertEquals(sha, ref)
+                    Result.success("tree-ok")
+                }
+            }
+        )
+        val session = newSession()
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override fun newGithubReview() = session
+            override fun isGrokBotOfficeConnected() = false
+        }
+        val engine = ToolCallingOrchestrator(object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String, model: String, apiKey: String,
+                messages: List<LlmTurnMessage>, tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = error("No model required")
+        }, backend, DiagnosticLog())
+        val settings = AppSettingsSnapshot(githubEnabled = true, githubDefaultRepo = "")
+        suspend fun call(op: String, json: String) = engine.executeToolCall(
+            LlmToolCall(op, op, json), settings, review = session)
+        val request = """{"repo":"owner/7-ui"}"""
+        assertTrue(call("github_bootstrap", request).contains(sha))
+        assertEquals("tree-ok", call("github_tree", "{}"))
+        assertEquals("tree-ok", call("github_tree", request))
+        assertTrue(call("github_tree", """{"repo":"owner/other"}""").startsWith("ERROR:"))
+        assertTrue(newSession().pinnedRepositories.isEmpty())
+        enabled = false
+        assertTrue(call("github_tree", request).startsWith("ERROR:"))
+        assertEquals(listOf("github_bootstrap", "github_tree", "github_tree"), calls)
+    }
+
+    @Test fun failedOfficeSkillsPreservePagedReadsAndRepoScopedComparisons() = runTest {
+        val head = "a".repeat(40)
+        val base = "b".repeat(40)
+        val reads = mutableListOf<Pair<String?, Int>>()
+        fun session() = com.seven.companion.network.SevenGitHubReview(
+            enabled = { true }, token = { "" }, installedVersion = { "test" },
+            inspect = { op, repo, _, ref, _, _, _, offset ->
+                reads.add(ref to offset)
+                val metadata = if (op == "github_compare") "base=$base status=ahead" else "ok"
+                Result.success("repo=$repo ref=${ref ?: "main"} commit=${ref ?: head} path= operation=$op\ncitation\nnotice\n$metadata")
+            }
+        )
+        var connected = true
+        val backend = object : ToolExecutionBackend by StubBackend() {
+            override fun isGrokBotOfficeConnected() = connected
+            override suspend fun callGrokBotOffice(action: String, args: Map<String, Any?>): String {
+                assertEquals("review_skills", action)
+                connected = false
+                return "ERROR: PARKED. Office disconnected."
+            }
+        }
+        val gateway = object : LlmGateway {
+            override suspend fun complete(
+                endpoint: String, model: String, apiKey: String,
+                messages: List<LlmTurnMessage>, tools: List<LlmToolDefinition>
+            ): Result<LlmCompletionResponse> = error("No model required")
+        }
+        val engine = ToolCallingOrchestrator(gateway, backend, DiagnosticLog())
+        val settings = AppSettingsSnapshot(githubEnabled = true, githubDefaultRepo = "")
+        var review = session()
+        suspend fun call(op: String, json: String) =
+            engine.executeToolCall(LlmToolCall(op, op, json), settings, review = review)
+        call("github_bootstrap", """{"repo":"owner/a"}""")
+        assertTrue(call("grokbot_office", """{"action":"review_skills"}""").contains("disconnected"))
+        call("github_tree", """{"offset":12}""")
+        call("github_compare", """{"repo":"owner/a","base":"previous"}""")
+        call("github_bootstrap", """{"repo":"owner/b"}""")
+        assertTrue(call("github_tree", "{}").startsWith("ERROR:"))
+        assertTrue(call("github_tree", """{"repo":"owner/b","ref":"$base"}""").startsWith("ERROR:"))
+        call("github_tree", """{"repo":"owner/a","ref":"$base"}""")
+        review = session()
+        assertTrue(call("github_tree", "{}").startsWith("ERROR:"))
+        call("github_bootstrap", """{"repo":"owner/a","ref":"$head"}""")
+        call("github_tree", "{}")
+        assertEquals(listOf(null to 0, head to 12, head to 0, null to 0, base to 0, head to 0, head to 0), reads)
+    }
+
     @Test fun githubSearchAndComparisonOverlapAndStayOrdered() = runTest {
         val running = AtomicInteger()
         val peak = AtomicInteger()

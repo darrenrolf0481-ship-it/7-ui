@@ -525,20 +525,7 @@ internal class GrokBotOfficeSession(
                 callRaw(conn, "messages", mapOf("threadId" to threadId, "limit" to limit)).map { formatMessages(threadId, it) }
             }
 
-            "github" -> {
-                val op = args["operation"]?.toString()?.trim()?.uppercase().orEmpty()
-                if (op.isEmpty()) {
-                    return Result.failure(IllegalArgumentException("github requires 'operation' (VIEWER, REPOS, SEARCH, DIRECTORY, FILE, OVERVIEW, ISSUES, ISSUE, COMMITS)."))
-                }
-                val ghArgs = linkedMapOf<String, Any?>("operation" to op)
-                args["repo"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { ghArgs["repo"] = it }
-                args["path"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { ghArgs["path"] = it }
-                args["query"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { ghArgs["query"] = it }
-                ((args["number"] as? Number)?.toInt() ?: args["number"]?.toString()?.toIntOrNull())
-                    ?.takeIf { it >= 1 }
-                    ?.let { ghArgs["number"] = it }
-                callRaw(conn, "github", ghArgs).map { truncate(AgentJson.encode(it, pretty = false)) }
-            }
+            "review_skills" -> reviewCatalog(conn.instanceId, refresh = args["refresh"] == true)
 
             "flush" -> callRaw(conn, "flush_session").map { obj ->
                 conn.catalog = null
@@ -822,7 +809,7 @@ internal class GrokBotOfficeSession(
             "ask",
             "threads",
             "messages",
-            "github",
+            "review_skills",
             "flush",
             "review_scratch",
             "notepad_list",
