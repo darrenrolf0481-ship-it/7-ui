@@ -68,6 +68,8 @@ class ToolCallingOrchestratorTest {
         var round = 0
         val session = object : com.seven.companion.network.GitHubReviewSession {
             override var reviewStarted = false
+            override val pinnedRepositories get() = if (reviewStarted) pins else emptySet<String>()
+            val pins = mutableSetOf("owner/7-ui")
             override suspend fun githubInspect(
                 operation: String, repo: String, path: String, ref: String?,
                 query: String, base: String, offset: Int,
@@ -95,7 +97,7 @@ class ToolCallingOrchestratorTest {
             ): Result<LlmCompletionResponse> {
                 round++
                 if (round == 1) return Result.success(LlmCompletionResponse("", toolCalls = listOf(
-                    LlmToolCall("pin", "github_bootstrap", "{}")
+                    LlmToolCall("pin", "github_bootstrap", """{"repo":"owner/7-ui/"}""")
                 )))
                 if (round == 2) return Result.success(LlmCompletionResponse("", toolCalls = listOf(
                     LlmToolCall("find", "github_search_code", """{"query":"DiscordBridgeService"}"""),
@@ -106,7 +108,7 @@ class ToolCallingOrchestratorTest {
             }
         }
         val engine = ToolCallingOrchestrator(gateway, backend, DiagnosticLog())
-        val settings = AppSettingsSnapshot(githubEnabled = true, githubDefaultRepo = "owner/7-ui")
+        val settings = AppSettingsSnapshot(githubEnabled = true, githubDefaultRepo = "")
         val shared = com.seven.companion.network.MemoryAudience.DISCORD_GUEST
         assertFalse(engine.buildEnabledTools(settings, audience = shared).any { it.name.startsWith("github_") })
         assertTrue(engine.executeToolCall(LlmToolCall("guest", "github_compare", "{}"),
@@ -114,6 +116,13 @@ class ToolCallingOrchestratorTest {
         val result = engine.runConversationTurn(settings, "test-key", emptyList(), "Review this repository.").getOrThrow()
         assertEquals(2, peak.get())
         assertEquals(3, result.roundsExecuted)
+        fun resolve(request: String?) = com.seven.companion.network.resolveReviewRepo(
+            request, "owner/other", false, session)
+        assertEquals("owner/7-ui", resolve(null))
+        assertEquals("owner/other", resolve("owner/other"))
+        session.pins.add("owner/other")
+        assertTrue(resolve(null) == null)
+        assertEquals("owner/7-ui", resolve("owner/7-ui"))
     }
 
 
