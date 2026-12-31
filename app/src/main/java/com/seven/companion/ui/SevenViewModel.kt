@@ -1062,7 +1062,12 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         ownerId: String,
         allowedBotIds: String,
         allowedChannelId: String,
-        jasonChannelId: String = app.settingsManager.state.value.discordJasonChannelId
+        jasonChannelId: String = app.settingsManager.state.value.discordJasonChannelId,
+        generalChannelId: String = app.settingsManager.state.value.discordGeneralChannelId,
+        partnerBotId: String = app.settingsManager.state.value.discordPartnerBotId,
+        transcriptCore: String = app.settingsManager.state.value.transcriptPolicyCore,
+        transcriptPartner: String = app.settingsManager.state.value.transcriptPolicyPartner,
+        transcriptGuests: String = app.settingsManager.state.value.transcriptPolicyGuests
     ) {
         when (
             val res = app.settingsManager.saveDiscordConfig(
@@ -1071,7 +1076,12 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
                 ownerId = ownerId,
                 allowedBotIds = allowedBotIds,
                 allowedChannelId = allowedChannelId,
-                jasonChannelId = jasonChannelId
+                jasonChannelId = jasonChannelId,
+                generalChannelId = generalChannelId,
+                partnerBotId = partnerBotId,
+                transcriptCore = transcriptCore,
+                transcriptPartner = transcriptPartner,
+                transcriptGuests = transcriptGuests
             )
         ) {
             is ValidationResult.Invalid -> {

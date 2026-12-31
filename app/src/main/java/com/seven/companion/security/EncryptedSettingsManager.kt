@@ -182,6 +182,11 @@ data class AppSettingsSnapshot(
     val discordAllowedBotIds: String = "",
     val discordAllowedChannelId: String = "",
     val discordJasonChannelId: String = "",
+    val discordGeneralChannelId: String = "",
+    val discordPartnerBotId: String = "",
+    val transcriptPolicyCore: String = "",
+    val transcriptPolicyPartner: String = "",
+    val transcriptPolicyGuests: String = "",
 
     val alwaysOnBackgroundEnabled: Boolean = false,
     val pushNotificationsEnabled: Boolean = false,
@@ -316,6 +321,11 @@ class EncryptedSettingsManager(
             discordAllowedBotIds = store.getString(KEY_DISCORD_ALLOWED_BOT_IDS, ""),
             discordAllowedChannelId = store.getString(KEY_DISCORD_ALLOWED_CHANNEL_ID, ""),
             discordJasonChannelId = store.getString(KEY_DISCORD_JASON_CHANNEL_ID, ""),
+            discordGeneralChannelId = store.getString(KEY_DISCORD_GENERAL_CHANNEL_ID, ""),
+            discordPartnerBotId = store.getString(KEY_DISCORD_PARTNER_BOT_ID, ""),
+            transcriptPolicyCore = store.getString(KEY_TRANSCRIPT_POLICY_CORE, ""),
+            transcriptPolicyPartner = store.getString(KEY_TRANSCRIPT_POLICY_PARTNER, ""),
+            transcriptPolicyGuests = store.getString(KEY_TRANSCRIPT_POLICY_GUESTS, ""),
 
             alwaysOnBackgroundEnabled = store.getBoolean(KEY_ALWAYS_ON_BACKGROUND, false),
             pushNotificationsEnabled = store.getBoolean(KEY_PUSH_NOTIFICATIONS_ENABLED, false),
@@ -578,7 +588,12 @@ class EncryptedSettingsManager(
         ownerId: String,
         allowedBotIds: String,
         allowedChannelId: String,
-        jasonChannelId: String = ""
+        jasonChannelId: String = "",
+        generalChannelId: String = state.value.discordGeneralChannelId,
+        partnerBotId: String = state.value.discordPartnerBotId,
+        transcriptCore: String = state.value.transcriptPolicyCore,
+        transcriptPartner: String = state.value.transcriptPolicyPartner,
+        transcriptGuests: String = state.value.transcriptPolicyGuests
     ): ValidationResult {
         val owner = ownerId.trim()
         if (enabled && owner.isEmpty()) {
@@ -599,18 +614,79 @@ class EncryptedSettingsManager(
         if (botsValidation is ValidationResult.Invalid) {
             return botsValidation
         }
+        val genTrim = generalChannelId.trim()
+        val partnerTrim = partnerBotId.trim()
+        if (genTrim.isNotEmpty() || partnerTrim.isNotEmpty()) {
+            val rooms = com.seven.companion.discord.ConversationRooms(genTrim, partnerTrim)
+            if (!rooms.valid(false)) {
+                return ValidationResult.Invalid("General channel ID and Mama bot ID must be distinct 16–20 digit snowflakes.")
+            }
+            val jasonSet = com.seven.companion.discord.DiscordBridgePolicy.parseChannelIds(jasonChannelId)
+            if (genTrim in jasonSet) {
+                return ValidationResult.Invalid("General channel ID cannot match Jason's Sanctuary Channel ID.")
+            }
+        }
+        val coreTrim = transcriptCore.trim()
+        val tpPartnerTrim = transcriptPartner.trim()
+        val guestsTrim = transcriptGuests.trim()
+        val pairOk = (coreTrim.isEmpty() && tpPartnerTrim.isEmpty()) ||
+            (com.seven.companion.discord.TranscriptPolicy.id(coreTrim) &&
+                com.seven.companion.discord.TranscriptPolicy.id(tpPartnerTrim))
+        if (!pairOk) {
+            return ValidationResult.Invalid("Private team channel ID and partner bot ID must both be valid snowflakes or both blank.")
+        }
+        val jasonSetForCore = com.seven.companion.discord.DiscordBridgePolicy.parseChannelIds(jasonChannelId)
+        if (coreTrim.isNotEmpty() && coreTrim in jasonSetForCore) {
+            return ValidationResult.Invalid("Private team channel ID cannot match Jason's Sanctuary Channel ID.")
+        }
+        val guestsOk = guestsTrim.lines().filter { it.isNotBlank() }.all { line ->
+            val parts = line.trim().split(':')
+            parts.size == 2 && parts.all { com.seven.companion.discord.TranscriptPolicy.id(it) } &&
+                parts.first() != coreTrim && parts.first() !in jasonSetForCore
+        }
+        if (!guestsOk) {
+            return ValidationResult.Invalid("Guest scopes must be channelID:userID per line (16–20 digits) and separate from Jason/team rooms.")
+        }
 
         store.putBoolean(KEY_DISCORD_ENABLED, enabled)
         store.putString(KEY_DISCORD_OWNER_ID, owner)
         store.putString(KEY_DISCORD_ALLOWED_BOT_IDS, (botsValidation as ValidationResult.Valid).normalized)
         store.putString(KEY_DISCORD_ALLOWED_CHANNEL_ID, (channelValidation as ValidationResult.Valid).normalized)
         store.putString(KEY_DISCORD_JASON_CHANNEL_ID, (jasonValidation as ValidationResult.Valid).normalized)
+        store.putString(KEY_DISCORD_GENERAL_CHANNEL_ID, genTrim)
+        store.putString(KEY_DISCORD_PARTNER_BOT_ID, partnerTrim)
+        store.putString(KEY_TRANSCRIPT_POLICY_CORE, coreTrim)
+        store.putString(KEY_TRANSCRIPT_POLICY_PARTNER, tpPartnerTrim)
+        store.putString(KEY_TRANSCRIPT_POLICY_GUESTS, guestsTrim)
         if (!botToken.isNullOrBlank()) {
             store.putString(KEY_DISCORD_BOT_TOKEN, botToken.trim())
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
         }
         refresh()
         return ValidationResult.Valid(owner)
+    }
+
+    fun migrateDiscordRoomsIfNeeded(general: String, partner: String) {
+        if (state.value.discordGeneralChannelId.isBlank() && state.value.discordPartnerBotId.isBlank() &&
+            (general.isNotBlank() || partner.isNotBlank())
+        ) {
+            store.putString(KEY_DISCORD_GENERAL_CHANNEL_ID, general.trim())
+            store.putString(KEY_DISCORD_PARTNER_BOT_ID, partner.trim())
+            refresh()
+        }
+    }
+
+    fun migrateTranscriptPolicyIfNeeded(core: String, partner: String, guests: String) {
+        if (state.value.transcriptPolicyCore.isBlank() &&
+            state.value.transcriptPolicyPartner.isBlank() &&
+            state.value.transcriptPolicyGuests.isBlank() &&
+            (core.isNotBlank() || partner.isNotBlank() || guests.isNotBlank())
+        ) {
+            store.putString(KEY_TRANSCRIPT_POLICY_CORE, core.trim())
+            store.putString(KEY_TRANSCRIPT_POLICY_PARTNER, partner.trim())
+            store.putString(KEY_TRANSCRIPT_POLICY_GUESTS, guests.trim())
+            refresh()
+        }
     }
 
     fun setDiscordEnabled(enabled: Boolean) {
@@ -756,6 +832,11 @@ class EncryptedSettingsManager(
         private const val KEY_DISCORD_ALLOWED_BOT_IDS = "discord_allowed_bot_ids"
         private const val KEY_DISCORD_ALLOWED_CHANNEL_ID = "discord_allowed_channel_id"
         private const val KEY_DISCORD_JASON_CHANNEL_ID = "discord_jason_channel_id"
+        private const val KEY_DISCORD_GENERAL_CHANNEL_ID = "discord_general_channel_id"
+        private const val KEY_DISCORD_PARTNER_BOT_ID = "discord_partner_bot_id"
+        private const val KEY_TRANSCRIPT_POLICY_CORE = "transcript_policy_core"
+        private const val KEY_TRANSCRIPT_POLICY_PARTNER = "transcript_policy_partner"
+        private const val KEY_TRANSCRIPT_POLICY_GUESTS = "transcript_policy_guests"
 
         private const val KEY_ALWAYS_ON_BACKGROUND = "bg_always_on_enabled"
         private const val KEY_PUSH_NOTIFICATIONS_ENABLED = "bg_push_notifications_enabled"

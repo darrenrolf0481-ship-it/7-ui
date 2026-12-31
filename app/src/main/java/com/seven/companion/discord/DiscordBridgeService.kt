@@ -62,6 +62,7 @@ class DiscordBridgeService : Service() {
     )
     private val historyAdapter = historyMoshi.adapter<Map<String, List<Map<String, String>>>>(historyMapType)
     private var historyLoaded = false
+    private var historyLoadFailed = false
     private var gatewayClient: DiscordGatewayClient? = null
     @Volatile private var cachedConstitution: String? = null
 
@@ -164,10 +165,33 @@ class DiscordBridgeService : Service() {
             DiscordBridgePolicy.parseChannelIds(currentSnap.discordJasonChannelId)
         if (isOwner && inbound.isDm && !inbound.isWebhook && inbound.content.trim() == "!memory-check")
             return checkOwnerCloud(applicationContext)
+        val (tpCore, tpPartner, tpGuests) = transcriptPolicySnapshot(applicationContext)
+        val scopeReason = DiscordContinuityDiagnostics.diagnoseScopeReason(
+            channel = inbound.channelId.trim(),
+            speaker = inbound.authorId.trim(),
+            owner = isOwner,
+            peer = isFamilyBot && inbound.isBot,
+            dm = inbound.isDm,
+            webhook = inbound.isWebhook,
+            thread = !inbound.parentChannelId.isNullOrBlank(),
+            privateChannel = isJasonChannel,
+            memoryEnabled = currentSnap.includeMemoryContext,
+            core = tpCore,
+            partner = tpPartner,
+            guests = tpGuests
+        )
         val notes = ScopedNotes.open(applicationContext, inbound.channelId.trim(), inbound.authorId.trim(),
             inbound.authorDisplayName, isOwner, isFamilyBot && inbound.isBot, inbound.isDm,
             inbound.isWebhook, !inbound.parentChannelId.isNullOrBlank(), isJasonChannel,
             currentSnap.includeMemoryContext)
+        DiscordContinuityDiagnostics.record(
+            stage = "SCOPE_RESOLVE",
+            status = if (notes != null) "resolved" else "none",
+            channelId = inbound.channelId,
+            speakerId = inbound.authorId,
+            isDm = inbound.isDm,
+            detail = "reason=$scopeReason"
+        )
         val speakerTag = DiscordBridgePolicy.formatSpeakerTag(
             isOwner = isOwner,
             isJasonChannel = isJasonChannel,
@@ -205,6 +229,16 @@ class DiscordBridgeService : Service() {
 
         val attributedPrompt = "$speakerTag $rawPromptText"
         val priorHistory = snapshotChannelHistory(inbound.channelId)
+        if (!isJasonChannel) {
+            DiscordContinuityDiagnostics.record(
+                stage = "HISTORY_CHANNEL",
+                status = "snapshot",
+                channelId = inbound.channelId,
+                speakerId = inbound.authorId,
+                isDm = inbound.isDm,
+                detail = "messages=${priorHistory.size} chars=${priorHistory.sumOf { it.content?.length ?: 0 }}"
+            )
+        }
         val baseConstitution = loadDiscordConstitution(app)
         val discordConstitution = if (isJasonChannel) {
             listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
@@ -212,6 +246,17 @@ class DiscordBridgeService : Service() {
             baseConstitution
         }
 
+        val recallOutcome = if (notes == null) null else notes.recallDetailed("")
+        if (recallOutcome != null && !isJasonChannel) {
+            DiscordContinuityDiagnostics.record(
+                stage = "SCOPED_NOTES_RECALL",
+                status = recallOutcome.status,
+                channelId = inbound.channelId,
+                speakerId = inbound.authorId,
+                isDm = inbound.isDm,
+                detail = "exists=${recallOutcome.fileExists} total=${recallOutcome.localTotalCount} injected=${recallOutcome.localInjectedCount} chars=${recallOutcome.localChars}"
+            )
+        }
         val promptBuildMs = System.currentTimeMillis()
         val res = app.orchestrator.runConversationTurn(
             settings = discordSafeSettings,
@@ -221,8 +266,8 @@ class DiscordBridgeService : Service() {
             attachments = mediaAttachments,
             maxToolRoundsOverride = 6,
             allowAutoContinueOverride = true,
-            extraSystemPrompt = if (notes == null) discordConstitution else
-                listOfNotNull(discordConstitution, notes.recall("")).joinToString("\n\n"),
+            extraSystemPrompt = if (recallOutcome == null) discordConstitution else
+                listOfNotNull(discordConstitution, recallOutcome.text).joinToString("\n\n"),
             notes = notes,
             audience = audience,
             conversationIdentity = conversationIdentity
@@ -329,12 +374,22 @@ class DiscordBridgeService : Service() {
 
     private fun ensureHistoryLoadedLocked() {
         if (historyLoaded) return
-        historyLoaded = true
         val file = historyFile()
-        if (!file.exists()) return
+        if (!file.exists()) {
+            historyLoaded = true
+            historyLoadFailed = false
+            DiscordContinuityDiagnostics.record(
+                stage = "HISTORY_LOAD",
+                status = "missing_file",
+                detail = "channels=0 messages=0"
+            )
+            return
+        }
         runCatching {
             val raw = file.readText(Charsets.UTF_8)
-            val decoded = historyAdapter.fromJson(raw) ?: return
+            val decoded = historyAdapter.fromJson(raw)
+                ?: throw IllegalStateException("empty_or_null_history_json")
+            var totalMessages = 0
             for ((channelId, entries) in decoded) {
                 if (channelId.isBlank()) continue
                 val deque = ArrayDeque<PersistedHistoryEntry>()
@@ -344,16 +399,48 @@ class DiscordBridgeService : Service() {
                 }
                 if (deque.isNotEmpty()) {
                     channelHistory[channelId] = deque
+                    totalMessages += deque.size
                 }
             }
             while (channelHistory.size > MAX_TRACKED_CHANNELS) {
                 val oldestKey = channelHistory.keys.firstOrNull() ?: break
                 channelHistory.remove(oldestKey)
             }
+            historyLoaded = true
+            historyLoadFailed = false
+            DiscordContinuityDiagnostics.record(
+                stage = "HISTORY_LOAD",
+                status = "ok",
+                detail = "channels=${channelHistory.size} messages=$totalMessages"
+            )
+        }.onFailure { err ->
+            historyLoaded = true
+            historyLoadFailed = true
+            // Back up unreadable/corrupt file instead of allowing the next write to clobber it.
+            val backupSaved = runCatching {
+                val backup = File(filesDir, "$HISTORY_FILE_NAME.bak")
+                if (!backup.exists()) {
+                    file.copyTo(backup, overwrite = false)
+                }
+                true
+            }.getOrDefault(false)
+            DiscordContinuityDiagnostics.record(
+                stage = "HISTORY_LOAD",
+                status = "failed",
+                detail = "err=${err.javaClass.simpleName} backupSaved=$backupSaved"
+            )
         }
     }
 
     private fun persistHistoryLocked() {
+        if (historyLoadFailed) {
+            DiscordContinuityDiagnostics.record(
+                stage = "HISTORY_PERSIST",
+                status = "skipped_load_failed",
+                detail = "preserved_unreadable_file"
+            )
+            return
+        }
         runCatching {
             val payload = LinkedHashMap<String, List<Map<String, String>>>()
             for ((channelId, deque) in channelHistory) {
@@ -368,6 +455,12 @@ class DiscordBridgeService : Service() {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
+        }.onFailure { err ->
+            DiscordContinuityDiagnostics.record(
+                stage = "HISTORY_PERSIST",
+                status = "failed",
+                detail = "err=${err.javaClass.simpleName}"
+            )
         }
     }
 
