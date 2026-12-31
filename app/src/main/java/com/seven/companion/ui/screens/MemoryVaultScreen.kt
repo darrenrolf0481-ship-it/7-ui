@@ -65,9 +65,11 @@ import com.seven.companion.data.DocumentEntity
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.MemoryAuditState
 import com.seven.companion.data.MemoryEntity
+import com.seven.companion.data.SecurityContextPolicy
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
 import com.seven.companion.ui.components.MemoryHealthPanel
+import com.seven.companion.ui.components.MemoryReviewPanel
 import com.seven.companion.ui.components.PigeonCrestEmblem
 import com.seven.companion.ui.components.PigeonRoostBackdrop
 import com.seven.companion.ui.theme.LocalSevenColors
@@ -134,6 +136,9 @@ fun MemoryVaultScreen(
     val allMemories by viewModel.memories.collectAsStateWithLifecycle()
     val allDocuments by viewModel.documents.collectAsStateWithLifecycle()
     val memoryAuditState by viewModel.memoryAuditState.collectAsStateWithLifecycle()
+    val memoryReviewHistory by viewModel.memoryReviewHistory.collectAsStateWithLifecycle()
+    val reviewStatusMessage by viewModel.reviewStatusMessage.collectAsStateWithLifecycle()
+    val settingsSnapshot by viewModel.settings.collectAsStateWithLifecycle()
     val backupBanner by viewModel.backupBanner.collectAsStateWithLifecycle()
     val backupNeedingFolder by viewModel.backupNeedingFolder.collectAsStateWithLifecycle()
     val pendingVaultQuery by viewModel.pendingVaultQuery.collectAsStateWithLifecycle()
@@ -344,9 +349,18 @@ fun MemoryVaultScreen(
                             },
                             modifier = Modifier.testTag("vault_mode_health_chip")
                         )
+                        FilterChip(
+                            selected = vaultMode == "REVIEW",
+                            onClick = { vaultMode = "REVIEW" },
+                            label = { Text("Review", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("vault_mode_review_chip")
+                        )
                     }
 
-                    if (vaultMode != "HEALTH") {
+                    if (vaultMode != "HEALTH" && vaultMode != "REVIEW") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -426,7 +440,22 @@ fun MemoryVaultScreen(
                 }
             }
 
-            if (vaultMode == "HEALTH") {
+            if (vaultMode == "REVIEW") {
+                MemoryReviewPanel(
+                    memories = allMemories,
+                    history = memoryReviewHistory,
+                    legacyAllowlist = SecurityContextPolicy.parseAllowlistCsv(settingsSnapshot.legacyCoreAllowlistCsv),
+                    statusMessage = reviewStatusMessage,
+                    onApplySingle = viewModel::applySingleMemoryReview,
+                    onApplyBulk = viewModel::applyBulkMemoryReview,
+                    onUndoBatch = viewModel::undoReviewBatch,
+                    onUndoEntry = viewModel::undoSingleReviewEntry,
+                    onDismissStatus = viewModel::dismissReviewStatus,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else if (vaultMode == "HEALTH") {
                 MemoryHealthPanel(
                     state = memoryAuditState,
                     onRefresh = viewModel::refreshMemoryAudit,
@@ -510,7 +539,7 @@ fun MemoryVaultScreen(
             }
         }
 
-        if (vaultMode != "HEALTH") {
+        if (vaultMode != "HEALTH" && vaultMode != "REVIEW") {
         FloatingActionButton(
             onClick = {
                 if (vaultMode == "DOCUMENTS") {
