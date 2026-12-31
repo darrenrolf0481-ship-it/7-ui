@@ -137,6 +137,8 @@ class DiscordBridgePolicy(
     val allowedChannelIds: Set<String> = parseChannelIds(allowedChannelId)
     private var consecutiveBotReplies: Int = 0
 
+    fun readyId(): String = selfBotId
+
     fun currentBotTurnCount(): Int = consecutiveBotReplies
 
     @Synchronized

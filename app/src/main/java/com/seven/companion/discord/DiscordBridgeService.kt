@@ -116,6 +116,8 @@ class DiscordBridgeService : Service() {
             ownerId = snap.discordOwnerId,
             allowedFamilyBotIds = allowedBots,
             allowedChannelId = combinedChannels,
+            roomSettings = { conversationRooms(applicationContext) },
+            protectedRooms = { DiscordBridgePolicy.parseChannelIds(app.settingsManager.state.value.discordJasonChannelId) },
             diagnosticLog = app.diagnosticLog,
             scope = serviceScope,
             onStatusChanged = { status -> _bridgeStatus.value = status },
@@ -154,7 +156,9 @@ class DiscordBridgeService : Service() {
         val isOwner = currentSnap.discordOwnerId.isNotBlank() &&
             inbound.authorId.trim() == currentSnap.discordOwnerId.trim()
         val allowedBotIds = EndpointValidator.parseSnowflakeList(currentSnap.discordAllowedBotIds)
-        val isFamilyBot = !isOwner && inbound.authorId.trim() in allowedBotIds
+        val rooms = conversationRooms(applicationContext)
+        val isFamilyBot = !isOwner && (inbound.authorId.trim() in allowedBotIds ||
+            (rooms != null && inbound.channelId == rooms.general && inbound.isBot && inbound.authorId == rooms.partner))
         val speakerRole = DiscordBridgePolicy.resolveSpeakerRole(isOwner = isOwner, isFamilyBot = isFamilyBot)
         val isJasonChannel = inbound.channelId.trim() in
             DiscordBridgePolicy.parseChannelIds(currentSnap.discordJasonChannelId)
