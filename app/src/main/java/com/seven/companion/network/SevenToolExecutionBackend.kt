@@ -146,6 +146,8 @@ class SevenToolExecutionBackend(
         tags: String,
         audience: MemoryAudience
     ): Boolean {
+        if (tags.split(',').any { it.trim().equals(JASON_SOCIETY_TAG_LOWER, true) })
+            return audience == MemoryAudience.DISCORD_JASON
         if (audience == MemoryAudience.OWNER_PRIVATE) return true
         val normalizedTags = tags
             .split(',')
@@ -173,7 +175,7 @@ class SevenToolExecutionBackend(
             return "ERROR: memory_save requires a non-empty title or body."
         }
         val saved = repository.saveMemory(title = title, body = body, tags = tags, pinned = pinned)
-        return "Saved memory '${saved.title}' (id=${saved.id.take(8)})."
+        return "Saved memory '${saved.title}' (id=${saved.id.take(8)}). Local only. Cloud not requested."
     }
 
     override suspend fun documentList(query: String?): String {
@@ -351,7 +353,9 @@ class SevenToolExecutionBackend(
         )
 
     override suspend fun recallSupermemoryForContext(query: String): String =
-        externalToolClients.supermemoryRecallForContext(query, limit = 5).getOrDefault("")
+        externalToolClients.supermemoryRecallForContext(query, limit = 5).getOrElse {
+            "[Supermemory retrieval failed. Cloud memories unavailable. This is not an empty search.]"
+        }
 
     override suspend fun supermemorySearch(query: String, limit: Int): String =
         externalToolClients.supermemorySearch(query, limit).fold(

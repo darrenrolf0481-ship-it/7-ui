@@ -68,11 +68,15 @@ class ExternalToolClients(
     suspend fun supermemoryRecallForContext(query: String, limit: Int = 5): Result<String> =
         executeSupermemorySearch(query = query, limit = limit, client = contextRecallClient, emptyFallback = "")
 
+    internal suspend fun scopedSearch(ns: String, query: String) =
+        executeSupermemorySearch(query, 5, httpClient, "", ns)
+
     private suspend fun executeSupermemorySearch(
         query: String,
         limit: Int,
         client: OkHttpClient,
-        emptyFallback: String
+        emptyFallback: String,
+        namespace: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         val snap = settings.state.value
         if (!snap.supermemoryEnabled) {
@@ -89,7 +93,7 @@ class ExternalToolClients(
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, false)
             return@withContext Result.failure(IllegalArgumentException("Supermemory query cannot be empty."))
         }
-        val nsCheck = EndpointValidator.validateSupermemoryNamespace(snap.supermemoryNamespace)
+        val nsCheck = EndpointValidator.validateSupermemoryNamespace(namespace ?: snap.supermemoryNamespace)
         if (nsCheck !is ValidationResult.Valid) {
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, false)
             return@withContext Result.failure(IllegalArgumentException("Invalid Supermemory namespace."))
@@ -104,8 +108,8 @@ class ExternalToolClients(
             val payload = mapOf(
                 "query" to trimmedQuery.take(1000),
                 "limit" to limit.coerceIn(1, 15),
-                "searchMode" to "memories",
-                "threshold" to 0.6,
+                "searchMode" to if (namespace == null) "memories" else "chunks",
+                "threshold" to if (namespace == null) 0.6 else 0.0,
                 "rerank" to "order",
                 "rewriteQuery" to false
             )
@@ -122,7 +126,13 @@ class ExternalToolClients(
                     return@withContext Result.failure(IllegalStateException("Supermemory HTTP ${res.code}"))
                 }
                 val raw = res.body?.readStringBounded(MAX_API_RESPONSE_BYTES, "API").orEmpty()
+                val root = sharedMapAdapter.fromJson(raw)
+                val rows = ((root?.get("data") as? Map<*, *>) ?: root)?.get("results") as? List<*>
                 val hits = parseSupermemoryResults(raw)
+                if (rows == null || (rows.isNotEmpty() && hits.isEmpty())) {
+                    diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, false)
+                    return@withContext Result.failure(IllegalStateException("Unexpected Supermemory search response."))
+                }
                 diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SEARCH, true)
                 if (hits.isEmpty()) {
                     Result.success(emptyFallback)
@@ -147,7 +157,7 @@ class ExternalToolClients(
      * Switch-gated Supermemory v5 save (`https://api.supermemory.ai/ns/{namespace}/document`).
      * Uses `dreaming = "instant"` matching Seven's supermemory_sync.py.
      */
-    suspend fun supermemorySave(content: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun supermemorySave(content: String, namespace: String? = null): Result<String> = withContext(Dispatchers.IO) {
         val snap = settings.state.value
         if (!snap.supermemoryEnabled) {
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SAVE, false)
@@ -163,7 +173,7 @@ class ExternalToolClients(
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SAVE, false)
             return@withContext Result.failure(IllegalArgumentException("Memory content cannot be empty."))
         }
-        val nsCheck = EndpointValidator.validateSupermemoryNamespace(snap.supermemoryNamespace)
+        val nsCheck = EndpointValidator.validateSupermemoryNamespace(namespace ?: snap.supermemoryNamespace)
         if (nsCheck !is ValidationResult.Valid) {
             diagnosticLog.record(DiagnosticAction.TOOL_SUPERMEMORY_SAVE, false)
             return@withContext Result.failure(IllegalArgumentException("Invalid Supermemory namespace."))

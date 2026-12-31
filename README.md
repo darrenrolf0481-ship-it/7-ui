@@ -1,5 +1,7 @@
 # Seven — Local-First Android Companion
 
+**Google AI Studio** — [Run the scoped Discord memory verification checklist](GOOGLE_AI_STUDIO_INSTRUCTIONS.md) before installing this development build. Report blocked tests separately from passed checks.
+
 Seven is a personal-use, local-first Android companion built in Kotlin + Jetpack Compose (`minSdk 29`, `targetSdk 36`, Gradle Kotlin DSL) with an obsidian deep-space aesthetic (`#000008` background, cyan/violet/amber holographic accents, Orbitron/Rajdhani/JetBrains Mono typography).
 
 ## Features
