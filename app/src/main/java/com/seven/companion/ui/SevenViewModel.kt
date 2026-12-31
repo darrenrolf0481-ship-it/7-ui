@@ -22,6 +22,7 @@ import com.seven.companion.data.DocumentFolderRequired
 import com.seven.companion.data.DocumentStorageManager
 import com.seven.companion.data.DreamLogEntity
 import com.seven.companion.data.JournalEntity
+import com.seven.companion.data.MemoryAuditState
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.data.PreparedMediaPayload
 import com.seven.companion.discord.DiscordBridgeService
@@ -520,6 +521,20 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
     fun cancelActiveChatTurn() {
         activeChatJob?.cancel()
     }
+
+    private val _memoryAuditState = MutableStateFlow<MemoryAuditState>(MemoryAuditState.Idle)
+    val memoryAuditState: StateFlow<MemoryAuditState> = _memoryAuditState.asStateFlow()
+
+    fun refreshMemoryAudit() {
+        if (_memoryAuditState.value is MemoryAuditState.Loading) return
+        _memoryAuditState.value = MemoryAuditState.Loading
+        viewModelScope.launch {
+            _memoryAuditState.value = app.repository.runMemoryAudit()
+        }
+    }
+
+    suspend fun gatewayMemoryAudit(): MemoryAuditState =
+        app.repository.runMemoryAudit()
 
     /** Submits a single-flight chat turn from the local agent gateway (never attaches sensors/camera). */
     suspend fun gatewayMessagesSnapshot(limit: Int = 50): List<ChatMessageEntity> =

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,9 +63,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.seven.companion.R
 import com.seven.companion.data.DocumentEntity
 import com.seven.companion.data.DocumentStorageManager
+import com.seven.companion.data.MemoryAuditState
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.MemoryHealthPanel
 import com.seven.companion.ui.components.PigeonCrestEmblem
 import com.seven.companion.ui.components.PigeonRoostBackdrop
 import com.seven.companion.ui.theme.LocalSevenColors
@@ -130,6 +133,7 @@ fun MemoryVaultScreen(
 ) {
     val allMemories by viewModel.memories.collectAsStateWithLifecycle()
     val allDocuments by viewModel.documents.collectAsStateWithLifecycle()
+    val memoryAuditState by viewModel.memoryAuditState.collectAsStateWithLifecycle()
     val backupBanner by viewModel.backupBanner.collectAsStateWithLifecycle()
     val backupNeedingFolder by viewModel.backupNeedingFolder.collectAsStateWithLifecycle()
     val pendingVaultQuery by viewModel.pendingVaultQuery.collectAsStateWithLifecycle()
@@ -326,8 +330,23 @@ fun MemoryVaultScreen(
                             },
                             modifier = Modifier.testTag("vault_mode_documents_chip")
                         )
+                        FilterChip(
+                            selected = vaultMode == "HEALTH",
+                            onClick = {
+                                vaultMode = "HEALTH"
+                                if (memoryAuditState is MemoryAuditState.Idle) {
+                                    viewModel.refreshMemoryAudit()
+                                }
+                            },
+                            label = { Text("Health", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("vault_mode_health_chip")
+                        )
                     }
 
+                    if (vaultMode != "HEALTH") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -379,6 +398,7 @@ fun MemoryVaultScreen(
                 FeatherDivider()
                 }
             }
+            }
 
             backupBanner?.let { banner ->
                 Surface(
@@ -406,6 +426,15 @@ fun MemoryVaultScreen(
                 }
             }
 
+            if (vaultMode == "HEALTH") {
+                MemoryHealthPanel(
+                    state = memoryAuditState,
+                    onRefresh = viewModel::refreshMemoryAudit,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 84.dp),
@@ -478,8 +507,10 @@ fun MemoryVaultScreen(
                     }
                 }
             }
+            }
         }
 
+        if (vaultMode != "HEALTH") {
         FloatingActionButton(
             onClick = {
                 if (vaultMode == "DOCUMENTS") {
@@ -499,6 +530,7 @@ fun MemoryVaultScreen(
                 imageVector = if (vaultMode == "DOCUMENTS") Icons.Default.AttachFile else Icons.Default.Add,
                 contentDescription = if (vaultMode == "DOCUMENTS") "Upload document" else "Create memory"
             )
+        }
         }
     }
 
