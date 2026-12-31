@@ -2,6 +2,9 @@ package com.seven.companion.agent
 
 import com.seven.companion.data.ChatMessageEntity
 import com.seven.companion.data.JournalEntity
+import com.seven.companion.data.MemoryAuditProjection
+import com.seven.companion.data.MemoryAuditRunner
+import com.seven.companion.data.MemoryAuditState
 import com.seven.companion.data.MemoryEntity
 import com.seven.companion.ui.SevenViewModel
 
@@ -9,6 +12,18 @@ internal interface SevenGatewayBackend {
     fun isSending(): Boolean
     suspend fun messages(limit: Int = 50): List<ChatMessageEntity>
     fun memories(): List<MemoryEntity>
+    suspend fun memoryAudit(): MemoryAuditState = MemoryAuditRunner.run(
+        readRows = {
+            memories().map {
+                MemoryAuditProjection(
+                    id = it.id,
+                    provenance = it.provenance,
+                    isQuarantined = it.isQuarantined,
+                    pinned = it.pinned
+                )
+            }
+        }
+    )
     fun journals(): List<JournalEntity>
     fun cancelActiveChat()
     suspend fun sendChat(prompt: String): Result<String>
@@ -18,6 +33,7 @@ internal class ViewModelSevenGatewayBackend(private val vm: SevenViewModel) : Se
     override fun isSending(): Boolean = vm.isSending.value
     override suspend fun messages(limit: Int): List<ChatMessageEntity> = vm.gatewayMessagesSnapshot(limit)
     override fun memories(): List<MemoryEntity> = vm.memories.value
+    override suspend fun memoryAudit(): MemoryAuditState = vm.gatewayMemoryAudit()
     override fun journals(): List<JournalEntity> = vm.journals.value
     override fun cancelActiveChat() = vm.cancelActiveChatTurn()
     override suspend fun sendChat(prompt: String): Result<String> = vm.sendGatewayChat(prompt)
@@ -33,6 +49,27 @@ internal class AgentWorkspace(
     private val tools = AgentTools()
 
     init {
+        tools.tool(
+            "memory_audit",
+            "Read-only aggregate inventory of Seven's local memories table (counts only; no IDs, titles, bodies, or raw unknown labels).",
+            requiredScope = TokenScope.READ_CHAT
+        ) { _ ->
+            when (val state = backend.memoryAudit()) {
+                is MemoryAuditState.Ready -> state.report.toAggregateJsonMap()
+                is MemoryAuditState.Unavailable -> throw AgentError(
+                    "audit_unavailable",
+                    "Audit unavailable: ${state.safeReason}",
+                    503
+                )
+                MemoryAuditState.Idle,
+                MemoryAuditState.Loading -> throw AgentError(
+                    "audit_unavailable",
+                    "Audit unavailable: not_ready",
+                    503
+                )
+            }
+        }
+
         tools.tool(
             "status",
             "Inspect Seven's gateway scope, TTL, turn guard, and counts (never exposes secrets).",

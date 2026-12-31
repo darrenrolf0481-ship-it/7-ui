@@ -87,6 +87,15 @@ class SevenRepository(private val database: SevenDatabase) {
 
     suspend fun getAllMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getAllSnapshot()
 
+    /**
+     * Phase 1 local, read-only, counts-only inventory of the `memories` table.
+     * Single consistent Room projection read; zero writes, zero network calls, zero IDs returned.
+     */
+    suspend fun runMemoryAudit(): MemoryAuditState = MemoryAuditRunner.run(
+        readRows = { memoryDao.getAuditProjection() },
+        legacyCoreAllowlist = SecurityContextPolicy.LEGACY_CORE_ALLOWLIST
+    )
+
     suspend fun getPinnedMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getPinnedSnapshot()
 
     suspend fun searchMemories(query: String, limit: Int = 20): List<MemoryEntity> {
