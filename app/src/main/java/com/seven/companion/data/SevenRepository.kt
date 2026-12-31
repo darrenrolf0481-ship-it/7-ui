@@ -14,6 +14,8 @@ class SevenRepository(private val database: SevenDatabase) {
 
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
+    val memoryReviewHistory: Flow<List<MemoryReviewHistoryEntity>> =
+        database.memoryReviewHistoryDao().observeRecent(100)
     val journals: Flow<List<JournalEntity>> = journalDao.observeAll()
     val dreamLogs: Flow<List<DreamLogEntity>> = dreamLogDao.observeAll()
     val documents: Flow<List<DocumentEntity>> = documentDao.observeAll()
@@ -95,6 +97,303 @@ class SevenRepository(private val database: SevenDatabase) {
         readRows = { memoryDao.getAuditProjection() },
         legacyCoreAllowlist = SecurityContextPolicy.LEGACY_CORE_ALLOWLIST
     )
+
+    suspend fun applySingleMemoryReview(
+        memory: MemoryEntity,
+        action: MemoryReviewAction,
+        onUpdateAllowlist: (Set<String>) -> Unit
+    ): ReviewDecisionResult {
+        val now = System.currentTimeMillis()
+        return database.withTransaction {
+            val current = memoryDao.getById(memory.id)
+                ?: return@withTransaction ReviewDecisionResult(false, "Memory no longer exists.")
+            if (current.updatedAt != memory.updatedAt) {
+                return@withTransaction ReviewDecisionResult(false, "Skipped stale memory (modified since load).")
+            }
+            when (action) {
+                MemoryReviewAction.ALLOW_RECALL_EXCEPTION -> {
+                    if (current.isQuarantined) {
+                        return@withTransaction ReviewDecisionResult(false, "Quarantined memory must be released separately.")
+                    }
+                    if (MemoryAuditRunner.classifyRaw(current.provenance) != MemoryAuditCategory.LEGACY_UNREVIEWED) {
+                        return@withTransaction ReviewDecisionResult(false, "Allowlist exception applies only to LEGACY_UNREVIEWED rows.")
+                    }
+                    onUpdateAllowlist(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST + current.id)
+                    database.memoryReviewHistoryDao().insert(
+                        MemoryReviewHistoryEntity(
+                            timestampMs = now,
+                            recordId = current.id,
+                            versionAtDecision = current.updatedAt,
+                            action = action.historyCode,
+                            previousProvenance = current.provenance,
+                            newProvenance = current.provenance,
+                            previousQuarantined = current.isQuarantined,
+                            newQuarantined = current.isQuarantined,
+                            actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                        )
+                    )
+                    ReviewDecisionResult(true, "Recall exception added (original label preserved).")
+                }
+                MemoryReviewAction.REMOVE_RECALL_EXCEPTION -> {
+                    onUpdateAllowlist(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST - current.id)
+                    database.memoryReviewHistoryDao().insert(
+                        MemoryReviewHistoryEntity(
+                            timestampMs = now,
+                            recordId = current.id,
+                            versionAtDecision = current.updatedAt,
+                            action = action.historyCode,
+                            previousProvenance = current.provenance,
+                            newProvenance = current.provenance,
+                            previousQuarantined = current.isQuarantined,
+                            newQuarantined = current.isQuarantined,
+                            actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                        )
+                    )
+                    ReviewDecisionResult(true, "Recall exception removed.")
+                }
+                MemoryReviewAction.RELEASE_QUARANTINE -> {
+                    val updated = memoryDao.releaseQuarantineIfVersionMatches(current.id, current.updatedAt)
+                    if (updated == 0) {
+                        return@withTransaction ReviewDecisionResult(false, "Skipped stale memory.")
+                    }
+                    database.memoryReviewHistoryDao().insert(
+                        MemoryReviewHistoryEntity(
+                            timestampMs = now,
+                            recordId = current.id,
+                            versionAtDecision = current.updatedAt,
+                            action = action.historyCode,
+                            previousProvenance = current.provenance,
+                            newProvenance = current.provenance,
+                            previousQuarantined = true,
+                            newQuarantined = false,
+                            actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                        )
+                    )
+                    ReviewDecisionResult(true, "Quarantine released (label unchanged).")
+                }
+                MemoryReviewAction.DEFER,
+                MemoryReviewAction.REJECT -> {
+                    database.memoryReviewHistoryDao().insert(
+                        MemoryReviewHistoryEntity(
+                            timestampMs = now,
+                            recordId = current.id,
+                            versionAtDecision = current.updatedAt,
+                            action = action.historyCode,
+                            previousProvenance = current.provenance,
+                            newProvenance = current.provenance,
+                            previousQuarantined = current.isQuarantined,
+                            newQuarantined = current.isQuarantined,
+                            actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                        )
+                    )
+                    ReviewDecisionResult(true, "Recorded ${action.label.lowercase()}.")
+                }
+                MemoryReviewAction.VERIFY_FACT,
+                MemoryReviewAction.MARK_EXPERIENCE_TRANSCRIPT,
+                MemoryReviewAction.CLASSIFY_LORE,
+                MemoryReviewAction.RECLASSIFY_PRESENTED -> {
+                    if (current.isQuarantined) {
+                        return@withTransaction ReviewDecisionResult(false, "Quarantined memory must be released separately.")
+                    }
+                    val target = MemoryReviewEngine.targetProvenanceFor(action, current.provenance)
+                    val updated = memoryDao.updateProvenanceIfVersionMatches(current.id, current.updatedAt, target)
+                    if (updated == 0) {
+                        return@withTransaction ReviewDecisionResult(false, "Skipped stale memory.")
+                    }
+                    database.memoryReviewHistoryDao().insert(
+                        MemoryReviewHistoryEntity(
+                            timestampMs = now,
+                            recordId = current.id,
+                            versionAtDecision = current.updatedAt,
+                            action = action.historyCode,
+                            previousProvenance = current.provenance,
+                            newProvenance = target,
+                            previousQuarantined = current.isQuarantined,
+                            newQuarantined = current.isQuarantined,
+                            actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                        )
+                    )
+                    ReviewDecisionResult(true, "Updated label: ${current.provenance} -> $target.")
+                }
+            }
+        }
+    }
+
+    suspend fun applyBulkMemoryReview(
+        preview: BulkReviewPreview,
+        onUpdateAllowlist: (Set<String>) -> Unit
+    ): BulkReviewResult {
+        val now = System.currentTimeMillis()
+        var applied = 0
+        var skippedStale = 0
+        val allowlistToAdd = mutableSetOf<String>()
+        val historyEntries = mutableListOf<MemoryReviewHistoryEntity>()
+
+        database.withTransaction {
+            for (cand in preview.candidates) {
+                val current = memoryDao.getById(cand.recordId)
+                if (current == null || current.updatedAt != cand.versionAtPreview || current.isQuarantined) {
+                    skippedStale += 1
+                    continue
+                }
+                val rawCat = MemoryAuditRunner.classifyRaw(current.provenance)
+                if (rawCat == MemoryAuditCategory.UNKNOWN) {
+                    skippedStale += 1
+                    continue
+                }
+                when (preview.action) {
+                    MemoryReviewAction.ALLOW_RECALL_EXCEPTION -> {
+                        if (rawCat != MemoryAuditCategory.LEGACY_UNREVIEWED) {
+                            skippedStale += 1
+                            continue
+                        }
+                        allowlistToAdd.add(current.id)
+                        historyEntries.add(
+                            MemoryReviewHistoryEntity(
+                                timestampMs = now,
+                                batchId = preview.batchId,
+                                recordId = current.id,
+                                versionAtDecision = current.updatedAt,
+                                action = "BULK_${preview.action.historyCode}",
+                                previousProvenance = current.provenance,
+                                newProvenance = current.provenance,
+                                previousQuarantined = false,
+                                newQuarantined = false,
+                                actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                            )
+                        )
+                        applied += 1
+                    }
+                    MemoryReviewAction.MARK_EXPERIENCE_TRANSCRIPT,
+                    MemoryReviewAction.VERIFY_FACT -> {
+                        val target = MemoryReviewEngine.targetProvenanceFor(preview.action, current.provenance)
+                        val rowsUpdated = memoryDao.updateProvenanceIfVersionMatches(current.id, current.updatedAt, target)
+                        if (rowsUpdated == 0) {
+                            skippedStale += 1
+                            continue
+                        }
+                        historyEntries.add(
+                            MemoryReviewHistoryEntity(
+                                timestampMs = now,
+                                batchId = preview.batchId,
+                                recordId = current.id,
+                                versionAtDecision = current.updatedAt,
+                                action = "BULK_${preview.action.historyCode}",
+                                previousProvenance = current.provenance,
+                                newProvenance = target,
+                                previousQuarantined = false,
+                                newQuarantined = false,
+                                actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                            )
+                        )
+                        applied += 1
+                    }
+                    else -> skippedStale += 1
+                }
+            }
+            if (historyEntries.isNotEmpty()) {
+                database.memoryReviewHistoryDao().insertAll(historyEntries)
+            }
+        }
+        if (allowlistToAdd.isNotEmpty()) {
+            onUpdateAllowlist(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST + allowlistToAdd)
+        }
+        return BulkReviewResult(
+            batchId = preview.batchId,
+            appliedCount = applied,
+            skippedStaleCount = skippedStale,
+            skippedQuarantinedCount = preview.skippedQuarantined,
+            skippedUnknownCount = preview.skippedUnknown
+        )
+    }
+
+    suspend fun undoReviewBatch(
+        batchId: String,
+        onUpdateAllowlist: (Set<String>) -> Unit
+    ): Int {
+        val undoId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        var reverted = 0
+        val allowlistToRemove = mutableSetOf<String>()
+
+        database.withTransaction {
+            val entries = database.memoryReviewHistoryDao().getByBatchId(batchId)
+                .filter { it.undoneByBatchId == null && it.action != "UNDO_BATCH" }
+            for (entry in entries.asReversed()) {
+                if (entry.action.contains("ALLOW_RECALL_EXCEPTION")) {
+                    allowlistToRemove.add(entry.recordId)
+                } else {
+                    memoryDao.updateProvenance(entry.recordId, entry.previousProvenance)
+                    if (entry.previousQuarantined != entry.newQuarantined) {
+                        memoryDao.restoreQuarantine(entry.recordId, entry.previousQuarantined)
+                    }
+                }
+                database.memoryReviewHistoryDao().insert(
+                    MemoryReviewHistoryEntity(
+                        timestampMs = now,
+                        batchId = undoId,
+                        recordId = entry.recordId,
+                        versionAtDecision = entry.versionAtDecision,
+                        action = "UNDO_BATCH",
+                        previousProvenance = entry.newProvenance,
+                        newProvenance = entry.previousProvenance,
+                        previousQuarantined = entry.newQuarantined,
+                        newQuarantined = entry.previousQuarantined,
+                        actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                    )
+                )
+                reverted += 1
+            }
+            if (reverted > 0) {
+                database.memoryReviewHistoryDao().markBatchUndone(batchId, undoId)
+            }
+        }
+        if (allowlistToRemove.isNotEmpty()) {
+            onUpdateAllowlist(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST - allowlistToRemove)
+        }
+        return reverted
+    }
+
+    suspend fun undoSingleReviewEntry(
+        entry: MemoryReviewHistoryEntity,
+        onUpdateAllowlist: (Set<String>) -> Unit
+    ): Boolean {
+        if (entry.undoneByBatchId != null || entry.action == "UNDO_BATCH") return false
+        val undoId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        var removeFromAllowlist = false
+        var addToAllowlist = false
+
+        database.withTransaction {
+            when (entry.action) {
+                "ALLOW_RECALL_EXCEPTION" -> removeFromAllowlist = true
+                "REMOVE_RECALL_EXCEPTION" -> addToAllowlist = true
+                "RELEASE_QUARANTINE" -> memoryDao.restoreQuarantine(entry.recordId, true)
+                else -> memoryDao.updateProvenance(entry.recordId, entry.previousProvenance)
+            }
+            database.memoryReviewHistoryDao().markEntryUndone(entry.id, undoId)
+            database.memoryReviewHistoryDao().insert(
+                MemoryReviewHistoryEntity(
+                    timestampMs = now,
+                    batchId = undoId,
+                    recordId = entry.recordId,
+                    versionAtDecision = entry.versionAtDecision,
+                    action = "UNDO_BATCH",
+                    previousProvenance = entry.newProvenance,
+                    newProvenance = entry.previousProvenance,
+                    previousQuarantined = entry.newQuarantined,
+                    newQuarantined = entry.previousQuarantined,
+                    actor = MemoryReviewEngine.ACTOR_OWNER_LOCAL
+                )
+            )
+        }
+        if (removeFromAllowlist) {
+            onUpdateAllowlist(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST - entry.recordId)
+        } else if (addToAllowlist) {
+            onUpdateAllowlist(SecurityContextPolicy.LEGACY_CORE_ALLOWLIST + entry.recordId)
+        }
+        return true
+    }
 
     suspend fun getPinnedMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getPinnedSnapshot()
 
