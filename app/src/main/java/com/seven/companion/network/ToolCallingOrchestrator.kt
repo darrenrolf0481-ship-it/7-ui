@@ -127,7 +127,8 @@ class ToolCallingOrchestrator(
     private fun buildEnabledToolsWithMcpMap(
         settings: AppSettingsSnapshot,
         discoveredMcpTools: List<DiscoveredMcpTool> = emptyList(),
-        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE
+        audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
+        scoped: Boolean = false
     ): Pair<List<LlmToolDefinition>, Map<String, String>> {
         val list = mutableListOf<LlmToolDefinition>()
         val mcpWireToRemote = linkedMapOf<String, String>()
@@ -143,7 +144,7 @@ class ToolCallingOrchestrator(
                     required = listOf("query")
                 )
             )
-            if (isOwnerPrivate || audience == MemoryAudience.DISCORD_JASON) {
+            if (scoped || isOwnerPrivate || audience == MemoryAudience.DISCORD_JASON) {
                 list += LlmToolDefinition(
                     name = TOOL_MEMORY_SAVE,
                     description = "Save a new memory item into the user's local Memory Vault.",
@@ -563,6 +564,7 @@ class ToolCallingOrchestrator(
         extraSystemPrompt: String? = null,
         audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
         conversationIdentity: com.seven.companion.discord.ConversationIdentity? = null,
+        notes: com.seven.companion.discord.ScopedNotes? = null,
         onProgress: (AgentStepProgress) -> Unit = {}
     ): Result<OrchestratorResult> {
         val discoveredMcpTools = if (settings.mcpEnabled) {
@@ -570,7 +572,7 @@ class ToolCallingOrchestrator(
         } else {
             emptyList()
         }
-        val (enabledTools, mcpWireToRemote) = buildEnabledToolsWithMcpMap(settings, discoveredMcpTools, audience)
+        val (enabledTools, mcpWireToRemote) = buildEnabledToolsWithMcpMap(settings, discoveredMcpTools, audience, notes != null)
         val baseSystemPrompt = buildSystemPrompt(
             settings = settings,
             userMessage = userMessage,
@@ -726,7 +728,7 @@ class ToolCallingOrchestrator(
 
             suspend fun invokeAt(index: Int): String = executeToolCall(
                 acceptedCalls[index], settings, mcpWireToRemote, audience, conversationIdentity, review,
-                toolsForThisRound.map { it.name }
+                toolsForThisRound.map { it.name }, notes
             )
             // Resolve pins serially first even if a provider batches bootstrap and dependent reads.
             val starters = runnableIndices.filter { acceptedCalls[it].name == "github_bootstrap" }
@@ -799,7 +801,8 @@ class ToolCallingOrchestrator(
         audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
         conversationIdentity: com.seven.companion.discord.ConversationIdentity? = null,
         review: GitHubReviewSession? = null,
-        offeredNames: List<String>? = null
+        offeredNames: List<String>? = null,
+        notes: com.seven.companion.discord.ScopedNotes? = null
     ): String {
         val args = parseArgs(call.argumentsJson)
         if (review?.reviewStarted == true && call.name !in verificationReads && call.name != "verify_runtime") {
@@ -819,7 +822,7 @@ class ToolCallingOrchestrator(
                 TOOL_MEMORY_SEARCH -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
                     val query = args["query"]?.toString().orEmpty()
-                    val result = if (isOwnerPrivate) {
+                    val result = if (notes != null) notes.recall(query) else if (isOwnerPrivate) {
                         backend.memorySearch(query)
                     } else {
                         backend.memorySearch(query, audience)
@@ -828,6 +831,8 @@ class ToolCallingOrchestrator(
                 }
                 TOOL_MEMORY_SAVE -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    if (notes != null) return finish(DiagnosticAction.TOOL_MEMORY_SAVE,
+                        notes.save(args["title"]?.toString().orEmpty(), args["body"]?.toString().orEmpty()))
                     if (!isOwnerPrivate && audience != MemoryAudience.DISCORD_JASON) {
                         return blocked("Memory saving is disabled on guest Discord turns.")
                     }

@@ -158,6 +158,12 @@ class DiscordBridgeService : Service() {
         val speakerRole = DiscordBridgePolicy.resolveSpeakerRole(isOwner = isOwner, isFamilyBot = isFamilyBot)
         val isJasonChannel = inbound.channelId.trim() in
             DiscordBridgePolicy.parseChannelIds(currentSnap.discordJasonChannelId)
+        if (isOwner && inbound.isDm && !inbound.isWebhook && inbound.content.trim() == "!memory-check")
+            return checkOwnerCloud(applicationContext)
+        val notes = ScopedNotes.open(applicationContext, inbound.channelId.trim(), inbound.authorId.trim(),
+            inbound.authorDisplayName, isOwner, isFamilyBot && inbound.isBot, inbound.isDm,
+            inbound.isWebhook, !inbound.parentChannelId.isNullOrBlank(), isJasonChannel,
+            currentSnap.includeMemoryContext)
         val speakerTag = DiscordBridgePolicy.formatSpeakerTag(
             isOwner = isOwner,
             isJasonChannel = isJasonChannel,
@@ -211,7 +217,9 @@ class DiscordBridgeService : Service() {
             attachments = mediaAttachments,
             maxToolRoundsOverride = 6,
             allowAutoContinueOverride = true,
-            extraSystemPrompt = discordConstitution,
+            extraSystemPrompt = if (notes == null) discordConstitution else
+                listOfNotNull(discordConstitution, notes.recall("")).joinToString("\n\n"),
+            notes = notes,
             audience = audience,
             conversationIdentity = conversationIdentity
         )

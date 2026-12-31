@@ -911,6 +911,7 @@ fun SettingsScreen(
         // 6. External Tools (ALL OFF by default)
         item {
             SettingsPanel("EXTERNAL TOOLS (ALL OFF BY DEFAULT)", colors.primary) {
+                com.seven.companion.discord.MemoryControls()
                 ToggleRow(
                     title = "Supermemory v5 (Cloud Graph)",
                     subtitle = "OFF by default. Connects to api.supermemory.ai/ns/${settings.supermemoryNamespace} (memories, threshold 0.6, rerank order, dreaming instant) only when ON with your key.",
