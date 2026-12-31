@@ -69,7 +69,12 @@ internal suspend fun <T> restoreDocuments(
                 extractedText = record.extractedText,
                 storageFileName = file.name,
                 createdAt = record.createdAt,
-                updatedAt = record.updatedAt
+                updatedAt = record.updatedAt,
+                provenance = record.provenance?.let { Provenance.parseOrLegacy(it).name }
+                    ?: Provenance.PRESENTED_UNVERIFIED.name,
+                isQuarantined = record.isQuarantined,
+                quarantinedAt = record.quarantinedAt,
+                quarantineReason = record.quarantineReason
             )
         }
         currentCoroutineContext().ensureActive()

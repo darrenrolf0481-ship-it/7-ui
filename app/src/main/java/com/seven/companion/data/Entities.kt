@@ -168,3 +168,62 @@ data class MemoryReviewHistoryEntity(
     @ColumnInfo(name = "undone_by_batch_id")
     val undoneByBatchId: String? = null
 )
+
+/**
+ * Additive Phase 2 associative-memory edge.
+ *
+ * Edges are unidirectional but dual-linkable: a query may traverse either direction.
+ * They never mutate the underlying memory records and never promote provenance.
+ * Edges that touch unverified memories remain belief-level metadata only.
+ */
+@Entity(
+    tableName = "memory_associations",
+    indices = [
+        Index(value = ["from_memory_id"]),
+        Index(value = ["to_memory_id"]),
+        Index(value = ["relation_type"]),
+        Index(value = ["created_at_ms"])
+    ]
+)
+data class MemoryAssociationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    @ColumnInfo(name = "from_memory_id") val fromMemoryId: String,
+    @ColumnInfo(name = "to_memory_id") val toMemoryId: String,
+    @ColumnInfo(name = "relation_type") val relationType: String,
+    val confidence: Float = 0.5f,
+    @ColumnInfo(name = "source_turn_id") val sourceTurnId: String? = null,
+    val note: String = "",
+    @ColumnInfo(name = "created_at_ms") val createdAtMs: Long,
+    @ColumnInfo(name = "updated_at_ms") val updatedAtMs: Long,
+    val provenance: String = Provenance.PRESENTED_UNVERIFIED.name,
+    @ColumnInfo(name = "is_invalidated") val isInvalidated: Boolean = false,
+    @ColumnInfo(name = "invalidated_at_ms") val invalidatedAtMs: Long? = null,
+    @ColumnInfo(name = "invalidation_reason") val invalidationReason: String? = null
+)
+
+/**
+ * Additive Phase 4 candidate higher-order insight.
+ *
+ * These are explicitly labeled as synthesis, not established fact, and require
+ * review before any durable belief promotion. Contributing memory IDs are retained
+ * for traceability.
+ */
+@Entity(
+    tableName = "candidate_insights",
+    indices = [
+        Index(value = ["status"]),
+        Index(value = ["created_at_ms"])
+    ]
+)
+data class CandidateInsightEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val title: String,
+    val summary: String,
+    @ColumnInfo(name = "contributing_memory_ids") val contributingMemoryIds: String,
+    val status: String = "CANDIDATE",
+    @ColumnInfo(name = "created_at_ms") val createdAtMs: Long,
+    @ColumnInfo(name = "updated_at_ms") val updatedAtMs: Long,
+    val provenance: String = Provenance.PRESENTED_UNVERIFIED.name,
+    @ColumnInfo(name = "reviewed_at_ms") val reviewedAtMs: Long? = null,
+    @ColumnInfo(name = "review_decision") val reviewDecision: String? = null
+)

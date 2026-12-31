@@ -11,6 +11,10 @@ class SevenRepository(private val database: SevenDatabase) {
     private val journalDao = database.journalDao()
     private val dreamLogDao = database.dreamLogDao()
     private val documentDao = database.documentDao()
+    private val retrievalManifestDao = database.retrievalManifestDao()
+    private val auditMetaDao = database.auditMetaDao()
+    private val memoryAssociationDao = database.memoryAssociationDao()
+    private val candidateInsightDao = database.candidateInsightDao()
 
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
@@ -88,6 +92,8 @@ class SevenRepository(private val database: SevenDatabase) {
         memoryDao.liftQuarantineById(id.trim()) > 0
 
     suspend fun getAllMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getAllSnapshot()
+    suspend fun getAllMemoryAssociationsSnapshot(): List<MemoryAssociationEntity> = memoryAssociationDao.getAllSnapshot()
+    suspend fun getAllCandidateInsightsSnapshot(): List<CandidateInsightEntity> = candidateInsightDao.getAllSnapshot()
 
     /**
      * Phase 1 local, read-only, counts-only inventory of the `memories` table.
@@ -406,6 +412,107 @@ class SevenRepository(private val database: SevenDatabase) {
         }
     }
 
+    suspend fun searchMemories(query: String, limit: Int = 20, offset: Int = 0): List<MemoryEntity> {
+        val trimmed = query.trim()
+        val safeOffset = offset.coerceAtLeast(0)
+        return if (trimmed.isEmpty()) {
+            memoryDao.getAllSnapshotPage(limit.coerceAtLeast(1), safeOffset)
+        } else {
+            memoryDao.searchPage(SqlLike.escape(trimmed), limit.coerceAtLeast(1), safeOffset)
+        }
+    }
+
+    suspend fun saveMemoryAssociation(
+        fromMemoryId: String,
+        toMemoryId: String,
+        relationType: String,
+        confidence: Float = 0.5f,
+        note: String = "",
+        sourceTurnId: String? = null
+    ): MemoryAssociationEntity {
+        val from = memoryDao.getById(fromMemoryId) ?: throw IllegalArgumentException("Unknown from memory: $fromMemoryId")
+        val to = memoryDao.getById(toMemoryId) ?: throw IllegalArgumentException("Unknown to memory: $toMemoryId")
+        val normalizedRelation = relationType.trim().uppercase()
+        val allowed = setOf("RELATED", "TEMPORAL_BEFORE", "TEMPORAL_AFTER", "BELIEF_SUPERSEDES", "SUPPORTS", "CONTRADICTS")
+        require(normalizedRelation in allowed) { "Unsupported association relation: $relationType" }
+        val now = System.currentTimeMillis()
+        // Edge provenance can never exceed the lower of the two endpoint provenances.
+        val edgeProvenance = if (from.provenance == Provenance.VERIFIED.name && to.provenance == Provenance.VERIFIED.name) {
+            Provenance.VERIFIED.name
+        } else {
+            Provenance.PRESENTED_UNVERIFIED.name
+        }
+        val existing = memoryAssociationDao.findExact(fromMemoryId, toMemoryId, normalizedRelation)
+        val entity = MemoryAssociationEntity(
+            id = existing?.id ?: 0L,
+            fromMemoryId = fromMemoryId,
+            toMemoryId = toMemoryId,
+            relationType = normalizedRelation,
+            confidence = confidence.coerceIn(0f, 1f),
+            sourceTurnId = sourceTurnId,
+            note = note.trim(),
+            createdAtMs = existing?.createdAtMs ?: now,
+            updatedAtMs = now,
+            provenance = edgeProvenance,
+            isInvalidated = existing?.isInvalidated ?: false,
+            invalidatedAtMs = existing?.invalidatedAtMs,
+            invalidationReason = existing?.invalidationReason
+        )
+        val id = memoryAssociationDao.insert(entity)
+        return entity.copy(id = if (entity.id == 0L) id else entity.id)
+    }
+
+    suspend fun getMemoryAssociations(memoryId: String, includeInvalidated: Boolean = false): List<MemoryAssociationEntity> =
+        memoryAssociationDao.getForMemory(memoryId).filter { includeInvalidated || !it.isInvalidated }
+
+    suspend fun invalidateMemoryAssociation(id: Long, reason: String): Boolean =
+        memoryAssociationDao.invalidateById(id, System.currentTimeMillis(), reason.trim().ifBlank { "invalidated" }, System.currentTimeMillis()) > 0
+
+    suspend fun proposeCandidateInsight(
+        title: String,
+        summary: String,
+        contributingMemoryIds: List<String>
+    ): CandidateInsightEntity {
+        require(title.isNotBlank()) { "Insight title is required." }
+        require(summary.isNotBlank()) { "Insight summary is required." }
+        require(contributingMemoryIds.isNotEmpty()) { "At least one contributing memory is required." }
+        val distinctIds = contributingMemoryIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        require(distinctIds.isNotEmpty()) { "At least one contributing memory is required." }
+        val memories = distinctIds.map { memoryDao.getById(it) ?: throw IllegalArgumentException("Unknown memory: $it") }
+        require(memories.all { it.provenance == Provenance.VERIFIED.name && !it.isQuarantined }) {
+            "Candidate insights may only synthesize verified, non-quarantined memories."
+        }
+        val now = System.currentTimeMillis()
+        val entity = CandidateInsightEntity(
+            title = title.trim(),
+            summary = summary.trim(),
+            contributingMemoryIds = distinctIds.joinToString(","),
+            status = "CANDIDATE",
+            createdAtMs = now,
+            updatedAtMs = now,
+            provenance = Provenance.PRESENTED_UNVERIFIED.name
+        )
+        val id = candidateInsightDao.insert(entity)
+        return entity.copy(id = id)
+    }
+
+    suspend fun listCandidateInsights(status: String? = null): List<CandidateInsightEntity> =
+        if (status.isNullOrBlank()) candidateInsightDao.getAllSnapshot() else candidateInsightDao.getByStatus(status)
+
+    suspend fun reviewCandidateInsight(id: Long, decision: String): CandidateInsightEntity? {
+        val normalized = decision.trim().uppercase()
+        val allowed = setOf("APPROVE", "REJECT", "DEFER")
+        require(normalized in allowed) { "Unsupported insight review decision: $decision" }
+        val status = when (normalized) {
+            "APPROVE" -> "APPROVED"
+            "REJECT" -> "REJECTED"
+            else -> "DEFERRED"
+        }
+        val now = System.currentTimeMillis()
+        candidateInsightDao.reviewById(id, status, normalized, now, now)
+        return candidateInsightDao.getById(id)
+    }
+
     suspend fun saveJournal(
         date: String = LocalDate.now().toString(),
         title: String,
@@ -618,6 +725,32 @@ class SevenRepository(private val database: SevenDatabase) {
 
     suspend fun getAllDreamLogsSnapshot(): List<DreamLogEntity> = dreamLogDao.getAllSnapshot()
 
+    // --- Retrieval manifest audit (hashes/IDs/counts only, never raw content) ---
+
+    suspend fun recordRetrievalManifest(entry: RetrievalManifestEntity): Long =
+        retrievalManifestDao.insert(entry)
+
+    suspend fun getRetrievalManifestCount(): Int = retrievalManifestDao.count()
+
+    suspend fun getRetrievalManifestsOlderThanLatest(keepCount: Int): List<RetrievalManifestEntity> =
+        retrievalManifestDao.getOlderThanLatest(keepCount)
+
+    suspend fun deleteRetrievalManifests(ids: List<Long>) {
+        if (ids.isNotEmpty()) retrievalManifestDao.deleteByIds(ids)
+    }
+
+    suspend fun recordManifestArchiveOutcome(archived: Int, failures: Int) = database.withTransaction {
+        val meta = auditMetaDao.get() ?: AuditMetaEntity(updatedAtMs = System.currentTimeMillis())
+        auditMetaDao.upsert(
+            meta.copy(
+                retrievalManifestArchivedCount = meta.retrievalManifestArchivedCount + archived,
+                retrievalManifestArchiveFailures = meta.retrievalManifestArchiveFailures + failures,
+                archiveWarningFlag = meta.archiveWarningFlag || failures > 0,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun getRecentDreamLogsSnapshot(limit: Int = 7): List<DreamLogEntity> =
         dreamLogDao.getRecentSnapshot(limit)
 
@@ -643,6 +776,13 @@ class SevenRepository(private val database: SevenDatabase) {
         val existingJournalsByDate = journalDao.getAllSnapshot().associateBy { it.date }
         val existingDreamsById = dreamLogDao.getAllSnapshot().associateBy { it.id }
 
+        // Schema v2: bundles may carry provenance/quarantine state. Live rows win on
+        // collision (non-destructive); new rows restore the bundle's state when present,
+        // otherwise fall back to the recall-ineligible PRESENTED_UNVERIFIED default.
+        fun backupProvenance(raw: String?, existing: String?): String =
+            existing ?: raw?.let { Provenance.parseOrLegacy(it).name }
+                ?: Provenance.PRESENTED_UNVERIFIED.name
+
         val memories = bundle.memories.map {
             val existing = existingMemoriesById[it.id]
             MemoryEntity(
@@ -653,10 +793,10 @@ class SevenRepository(private val database: SevenDatabase) {
                 pinned = it.pinned,
                 createdAt = it.createdAt,
                 updatedAt = it.updatedAt,
-                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
-                isQuarantined = existing?.isQuarantined ?: false,
-                quarantinedAt = existing?.quarantinedAt,
-                quarantineReason = existing?.quarantineReason
+                provenance = backupProvenance(it.provenance, existing?.provenance),
+                isQuarantined = existing?.isQuarantined ?: it.isQuarantined,
+                quarantinedAt = existing?.quarantinedAt ?: it.quarantinedAt,
+                quarantineReason = existing?.quarantineReason ?: it.quarantineReason
             )
         }
         val journals = bundle.journals.map {
@@ -666,10 +806,10 @@ class SevenRepository(private val database: SevenDatabase) {
                 title = it.title,
                 body = it.body,
                 updatedAt = it.updatedAt,
-                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
-                isQuarantined = existing?.isQuarantined ?: false,
-                quarantinedAt = existing?.quarantinedAt,
-                quarantineReason = existing?.quarantineReason
+                provenance = backupProvenance(it.provenance, existing?.provenance),
+                isQuarantined = existing?.isQuarantined ?: it.isQuarantined,
+                quarantinedAt = existing?.quarantinedAt ?: it.quarantinedAt,
+                quarantineReason = existing?.quarantineReason ?: it.quarantineReason
             )
         }
         val dreams = bundle.dreamLogs.map {
@@ -683,16 +823,70 @@ class SevenRepository(private val database: SevenDatabase) {
                 phiPeak = if (it.phiPeak.isFinite()) it.phiPeak.coerceIn(0f, 1f) else 0.75f,
                 createdAt = it.createdAt,
                 updatedAt = it.updatedAt,
-                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
-                isQuarantined = existing?.isQuarantined ?: false,
-                quarantinedAt = existing?.quarantinedAt,
-                quarantineReason = existing?.quarantineReason
+                provenance = backupProvenance(it.provenance, existing?.provenance),
+                isQuarantined = existing?.isQuarantined ?: it.isQuarantined,
+                quarantinedAt = existing?.quarantinedAt ?: it.quarantinedAt,
+                quarantineReason = existing?.quarantineReason ?: it.quarantineReason
             )
         }
         if (memories.isNotEmpty()) memoryDao.upsertAll(memories)
         if (journals.isNotEmpty()) journalDao.upsertAll(journals)
         if (dreams.isNotEmpty()) dreamLogDao.upsertAll(dreams)
-        if (restoredDocuments.isNotEmpty()) documentDao.upsertAll(restoredDocuments)
+        if (restoredDocuments.isNotEmpty()) {
+            // Documents are staged before this transaction; merge with live rows so a
+            // colliding ID keeps its review state instead of being reset by the bundle.
+            val existingDocsById = documentDao.getAllSnapshot().associateBy { it.id }
+            documentDao.upsertAll(restoredDocuments.map { doc ->
+                val existing = existingDocsById[doc.id]
+                doc.copy(
+                    provenance = backupProvenance(doc.provenance, existing?.provenance),
+                    isQuarantined = existing?.isQuarantined ?: doc.isQuarantined,
+                    quarantinedAt = existing?.quarantinedAt ?: doc.quarantinedAt,
+                    quarantineReason = existing?.quarantineReason ?: doc.quarantineReason
+                )
+            })
+        }
+
+        // Schema v3: restore associative edges and candidate insights (non-destructive upsert).
+        if (bundle.memoryAssociations.isNotEmpty()) {
+            val existingAssocById = memoryAssociationDao.getAllSnapshot().associateBy { it.id }
+            memoryAssociationDao.insertAll(bundle.memoryAssociations.map { rec ->
+                val existing = existingAssocById[rec.id]
+                MemoryAssociationEntity(
+                    id = rec.id,
+                    fromMemoryId = rec.fromMemoryId,
+                    toMemoryId = rec.toMemoryId,
+                    relationType = rec.relationType,
+                    confidence = rec.confidence,
+                    sourceTurnId = rec.sourceTurnId,
+                    note = rec.note,
+                    createdAtMs = rec.createdAtMs,
+                    updatedAtMs = rec.updatedAtMs,
+                    provenance = backupProvenance(rec.provenance, existing?.provenance),
+                    isInvalidated = existing?.isInvalidated ?: rec.isInvalidated,
+                    invalidatedAtMs = existing?.invalidatedAtMs ?: rec.invalidatedAtMs,
+                    invalidationReason = existing?.invalidationReason ?: rec.invalidationReason
+                )
+            })
+        }
+        if (bundle.candidateInsights.isNotEmpty()) {
+            val existingInsightById = candidateInsightDao.getAllSnapshot().associateBy { it.id }
+            candidateInsightDao.insertAll(bundle.candidateInsights.map { rec ->
+                val existing = existingInsightById[rec.id]
+                CandidateInsightEntity(
+                    id = rec.id,
+                    title = rec.title,
+                    summary = rec.summary,
+                    contributingMemoryIds = rec.contributingMemoryIds,
+                    status = rec.status,
+                    createdAtMs = rec.createdAtMs,
+                    updatedAtMs = rec.updatedAtMs,
+                    provenance = backupProvenance(rec.provenance, existing?.provenance),
+                    reviewedAtMs = existing?.reviewedAtMs ?: rec.reviewedAtMs,
+                    reviewDecision = existing?.reviewDecision ?: rec.reviewDecision
+                )
+            })
+        }
 
         ImportReport(
             memoriesBefore = memBefore,

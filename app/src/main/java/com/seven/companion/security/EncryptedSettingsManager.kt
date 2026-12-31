@@ -131,6 +131,7 @@ data class AppSettingsSnapshot(
 
     val includeMemoryContext: Boolean = false,
     val includeJournalContext: Boolean = false,
+    val associativeContextWarmingEnabled: Boolean = false,
     val legacyCoreAllowlistCsv: String = "",
 
     val allowAiAvatarControl: Boolean = false,
@@ -253,6 +254,7 @@ class EncryptedSettingsManager(
 
             includeMemoryContext = store.getBoolean(KEY_INCLUDE_MEMORY_CONTEXT, false),
             includeJournalContext = store.getBoolean(KEY_INCLUDE_JOURNAL_CONTEXT, false),
+            associativeContextWarmingEnabled = store.getBoolean(KEY_ASSOCIATIVE_CONTEXT_WARMING, false),
             legacyCoreAllowlistCsv = parsedAllowlist.sorted().joinToString(", "),
 
             allowAiAvatarControl = store.getBoolean(KEY_ALLOW_AI_AVATAR_CONTROL, false),
@@ -440,6 +442,11 @@ class EncryptedSettingsManager(
 
     fun setAllowAiAvatarControl(enabled: Boolean) {
         store.putBoolean(KEY_ALLOW_AI_AVATAR_CONTROL, enabled)
+        refresh()
+    }
+
+    fun setAssociativeContextWarmingEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_ASSOCIATIVE_CONTEXT_WARMING, enabled)
         refresh()
     }
 
@@ -787,6 +794,7 @@ class EncryptedSettingsManager(
 
         private const val KEY_INCLUDE_MEMORY_CONTEXT = "ctx_include_memory"
         private const val KEY_INCLUDE_JOURNAL_CONTEXT = "ctx_include_journal"
+        private const val KEY_ASSOCIATIVE_CONTEXT_WARMING = "associative_context_warming_enabled"
         private const val KEY_LEGACY_CORE_ALLOWLIST = "ctx_legacy_core_allowlist"
 
         private const val KEY_ALLOW_AI_AVATAR_CONTROL = "avatar_allow_ai"

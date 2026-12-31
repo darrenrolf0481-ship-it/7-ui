@@ -18,14 +18,23 @@ data class BackupMemoryRecord(
     val tags: String,
     val pinned: Boolean,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    // Schema v2: provenance/quarantine state. Absent (null/false) in v1 bundles.
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class BackupJournalRecord(
     val date: String,
     val title: String,
     val body: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class BackupDreamLogRecord(
@@ -36,7 +45,40 @@ data class BackupDreamLogRecord(
     val themes: String,
     val phiPeak: Float,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
+)
+
+data class BackupMemoryAssociationRecord(
+    val id: Long = 0L,
+    val fromMemoryId: String,
+    val toMemoryId: String,
+    val relationType: String,
+    val confidence: Float = 0.5f,
+    val sourceTurnId: String? = null,
+    val note: String = "",
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val provenance: String? = null,
+    val isInvalidated: Boolean = false,
+    val invalidatedAtMs: Long? = null,
+    val invalidationReason: String? = null
+)
+
+data class BackupCandidateInsightRecord(
+    val id: Long = 0L,
+    val title: String,
+    val summary: String,
+    val contributingMemoryIds: String,
+    val status: String = "CANDIDATE",
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val provenance: String? = null,
+    val reviewedAtMs: Long? = null,
+    val reviewDecision: String? = null
 )
 
 data class BackupDocumentRecord(
@@ -51,7 +93,11 @@ data class BackupDocumentRecord(
     val storageFileName: String = "",
     val contentBase64: String? = null,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class SevenBackupBundle(
@@ -60,10 +106,14 @@ data class SevenBackupBundle(
     val memories: List<BackupMemoryRecord>,
     val journals: List<BackupJournalRecord>,
     val dreamLogs: List<BackupDreamLogRecord> = emptyList(),
-    val documents: List<BackupDocumentRecord> = emptyList()
+    val documents: List<BackupDocumentRecord> = emptyList(),
+    // Schema v3: associative memory edges and candidate insights.
+    val memoryAssociations: List<BackupMemoryAssociationRecord> = emptyList(),
+    val candidateInsights: List<BackupCandidateInsightRecord> = emptyList()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 3
+        const val MIN_SUPPORTED_SCHEMA_VERSION = 1
     }
 }
 
@@ -110,7 +160,9 @@ object BackupSerializer {
         journals: List<JournalEntity>,
         now: Instant = Instant.now(),
         dreamLogs: List<DreamLogEntity> = emptyList(),
-        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
+        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList(),
+        memoryAssociations: List<MemoryAssociationEntity> = emptyList(),
+        candidateInsights: List<CandidateInsightEntity> = emptyList()
     ): SevenBackupBundle = SevenBackupBundle(
         schemaVersion = SevenBackupBundle.CURRENT_SCHEMA_VERSION,
         exportedAtIso = now.toString(),
@@ -122,7 +174,11 @@ object BackupSerializer {
                 tags = it.tags,
                 pinned = it.pinned,
                 createdAt = it.createdAt,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = it.provenance,
+                isQuarantined = it.isQuarantined,
+                quarantinedAt = it.quarantinedAt,
+                quarantineReason = it.quarantineReason
             )
         },
         journals = journals.map {
@@ -130,7 +186,11 @@ object BackupSerializer {
                 date = it.date,
                 title = it.title,
                 body = it.body,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = it.provenance,
+                isQuarantined = it.isQuarantined,
+                quarantinedAt = it.quarantinedAt,
+                quarantineReason = it.quarantineReason
             )
         },
         dreamLogs = dreamLogs.map {
@@ -142,7 +202,11 @@ object BackupSerializer {
                 themes = it.themes,
                 phiPeak = it.phiPeak.coerceIn(0f, 1f),
                 createdAt = it.createdAt,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = it.provenance,
+                isQuarantined = it.isQuarantined,
+                quarantinedAt = it.quarantinedAt,
+                quarantineReason = it.quarantineReason
             )
         },
         documents = documents.map { (doc, bytes) ->
@@ -158,7 +222,42 @@ object BackupSerializer {
                 storageFileName = doc.storageFileName,
                 contentBase64 = bytes?.let { Base64.getEncoder().encodeToString(it) },
                 createdAt = doc.createdAt,
-                updatedAt = doc.updatedAt
+                updatedAt = doc.updatedAt,
+                provenance = doc.provenance,
+                isQuarantined = doc.isQuarantined,
+                quarantinedAt = doc.quarantinedAt,
+                quarantineReason = doc.quarantineReason
+            )
+        },
+        memoryAssociations = memoryAssociations.map {
+            BackupMemoryAssociationRecord(
+                id = it.id,
+                fromMemoryId = it.fromMemoryId,
+                toMemoryId = it.toMemoryId,
+                relationType = it.relationType,
+                confidence = it.confidence,
+                sourceTurnId = it.sourceTurnId,
+                note = it.note,
+                createdAtMs = it.createdAtMs,
+                updatedAtMs = it.updatedAtMs,
+                provenance = it.provenance,
+                isInvalidated = it.isInvalidated,
+                invalidatedAtMs = it.invalidatedAtMs,
+                invalidationReason = it.invalidationReason
+            )
+        },
+        candidateInsights = candidateInsights.map {
+            BackupCandidateInsightRecord(
+                id = it.id,
+                title = it.title,
+                summary = it.summary,
+                contributingMemoryIds = it.contributingMemoryIds,
+                status = it.status,
+                createdAtMs = it.createdAtMs,
+                updatedAtMs = it.updatedAtMs,
+                provenance = it.provenance,
+                reviewedAtMs = it.reviewedAtMs,
+                reviewDecision = it.reviewDecision
             )
         }
     )
@@ -168,7 +267,7 @@ object BackupSerializer {
     fun fromJson(json: String): SevenBackupBundle {
         val parsed = bundleAdapter.fromJson(json)
             ?: throw IllegalArgumentException("Backup JSON could not be parsed.")
-        if (parsed.schemaVersion != SevenBackupBundle.CURRENT_SCHEMA_VERSION) {
+        if (parsed.schemaVersion !in SevenBackupBundle.MIN_SUPPORTED_SCHEMA_VERSION..SevenBackupBundle.CURRENT_SCHEMA_VERSION) {
             throw IllegalArgumentException("Unsupported backup schemaVersion: ${parsed.schemaVersion}")
         }
         return parsed
@@ -220,7 +319,9 @@ object BackupSerializer {
         journals: List<JournalEntity>,
         now: Instant = Instant.now(),
         dreamLogs: List<DreamLogEntity> = emptyList(),
-        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
+        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList(),
+        memoryAssociations: List<MemoryAssociationEntity> = emptyList(),
+        candidateInsights: List<CandidateInsightEntity> = emptyList()
     ): ObsidianExportTree {
         val docs = documents.map { it.first }
         val names = docs.map { externalDocumentFilename(it).lowercase() }
@@ -230,10 +331,10 @@ object BackupSerializer {
         val canInline = docs.isNotEmpty() && canEmbedDocuments(docs) &&
             documents.all { (doc, bytes) -> bytes?.size?.toLong() == doc.byteSize }
         val inlineJson = if (canInline) {
-            toJson(createBundle(memories, journals, now, dreamLogs, documents))
+            toJson(createBundle(memories, journals, now, dreamLogs, documents, memoryAssociations, candidateInsights))
                 .takeIf { it.utf8Size() <= MAX_INLINE_JSON_BYTES }
         } else null
-        val jsonContent = inlineJson ?: toJson(createBundle(memories, journals, now, dreamLogs, docs.map { it to null }))
+        val jsonContent = inlineJson ?: toJson(createBundle(memories, journals, now, dreamLogs, docs.map { it to null }, memoryAssociations, candidateInsights))
         require(jsonContent.utf8Size() <= MAX_IMPORT_BYTES) {
             "Backup text and metadata exceed the 10 MB import limit. No backup was written."
         }

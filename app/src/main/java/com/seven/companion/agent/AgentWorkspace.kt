@@ -1,11 +1,13 @@
 package com.seven.companion.agent
 
 import com.seven.companion.data.ChatMessageEntity
+import com.seven.companion.data.EligibilityDecision
 import com.seven.companion.data.JournalEntity
 import com.seven.companion.data.MemoryAuditProjection
 import com.seven.companion.data.MemoryAuditRunner
 import com.seven.companion.data.MemoryAuditState
 import com.seven.companion.data.MemoryEntity
+import com.seven.companion.data.SecurityContextPolicy
 import com.seven.companion.ui.SevenViewModel
 
 internal interface SevenGatewayBackend {
@@ -119,12 +121,18 @@ internal class AgentWorkspace(
         ) { _ ->
             val q = optString("query", "").trim().lowercase()
             val limit = optInt("limit", 20)
-            val rows = backend.memories().filter {
-                q.isEmpty() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) || it.tags.lowercase().contains(q)
-            }.take(limit)
+            val rows = backend.memories()
+                .filter { isRecallEligible(it.id, it.provenance, it.isQuarantined) }
+                .filter {
+                    q.isEmpty() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) || it.tags.lowercase().contains(q)
+                }.take(limit)
             json(
                 "memories" to rows.map { m ->
-                    json("id" to m.id, "title" to m.title, "body" to m.body, "tags" to m.tags, "pinned" to m.pinned)
+                    val decision = SecurityContextPolicy.evaluateEligibility(m.id, m.provenance, m.isQuarantined)
+                    val body = if (decision is EligibilityDecision.IncludeAsLabeledTranscript) {
+                        "[RAW TRANSCRIPT — NOT VERIFIED FACT] ${m.body}"
+                    } else m.body
+                    json("id" to m.id, "title" to m.title, "body" to body, "tags" to m.tags, "pinned" to m.pinned, "provenance" to m.provenance)
                 }
             )
         }
@@ -137,9 +145,15 @@ internal class AgentWorkspace(
         ) { _ ->
             val limit = optInt("limit", 10)
             json(
-                "journals" to backend.journals().take(limit).map { j ->
-                    json("date" to j.date, "title" to j.title, "body" to j.body, "updatedAt" to j.updatedAt)
-                }
+                "journals" to backend.journals()
+                    .filter { isRecallEligible(it.date, it.provenance, it.isQuarantined) }
+                    .take(limit).map { j ->
+                        val decision = SecurityContextPolicy.evaluateEligibility(j.date, j.provenance, j.isQuarantined)
+                        val body = if (decision is EligibilityDecision.IncludeAsLabeledTranscript) {
+                            "[RAW TRANSCRIPT — NOT VERIFIED FACT] ${j.body}"
+                        } else j.body
+                        json("date" to j.date, "title" to j.title, "body" to body, "updatedAt" to j.updatedAt, "provenance" to j.provenance)
+                    }
             )
         }
 
@@ -184,6 +198,9 @@ internal class AgentWorkspace(
             json("revoked" to true, "scope" to TokenScope.READ_CHAT.wireName, "incidentLog" to logPath)
         }
     }
+
+    private fun isRecallEligible(id: String, provenance: String?, isQuarantined: Boolean): Boolean =
+        SecurityContextPolicy.evaluateEligibility(id, provenance, isQuarantined) !is EligibilityDecision.Exclude
 
     suspend fun dispatch(request: Map<String, Any?>, callerScope: TokenScope = TokenScope.ADMIN_CLI): Map<String, Any?> =
         tools.dispatch(request, callerScope)

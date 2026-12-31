@@ -36,13 +36,17 @@ class SafBackupManager(
             val journals = repository.getAllJournalsSnapshot()
             val dreamLogs = repository.getAllDreamLogsSnapshot()
             val documents = repository.getAllDocumentsSnapshot()
+            val memoryAssociations = repository.getAllMemoryAssociationsSnapshot()
+            val candidateInsights = repository.getAllCandidateInsightsSnapshot()
             val embed = BackupSerializer.canEmbedDocuments(documents)
             val docPayloads = documents.map { doc -> doc to if (embed) readDocument(doc) else null }
             val tree = BackupSerializer.buildObsidianExport(
                 memories = memories,
                 journals = journals,
                 dreamLogs = dreamLogs,
-                documents = docPayloads
+                documents = docPayloads,
+                memoryAssociations = memoryAssociations,
+                candidateInsights = candidateInsights
             )
 
             // Write the separate files before publishing the JSON that depends on them.
