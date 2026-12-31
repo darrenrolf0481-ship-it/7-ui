@@ -31,6 +31,19 @@ interface ToolExecutionBackend {
     suspend fun memorySearch(query: String): String
     suspend fun memorySearch(query: String, audience: MemoryAudience): String = memorySearch(query)
     suspend fun memorySave(title: String, body: String, tags: String, pinned: Boolean): String
+    suspend fun memoryRead(idOrPrefix: String, offset: Int = 0, maxChars: Int = 4000, audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE): String =
+        "ERROR: memory_read is not wired."
+    suspend fun memoryAssociate(fromId: String, toId: String, relation: String, note: String = "", confidence: Float = 0.5f, audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE): String =
+        "ERROR: memory association is not wired."
+    suspend fun memoryAssociations(id: String, includeInvalidated: Boolean = false, audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE): String =
+        "ERROR: memory associations are not wired."
+    suspend fun memoryInsightPropose(title: String, summary: String, contributingIds: String, audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE): String =
+        "ERROR: insight proposal is not wired."
+    suspend fun memoryInsights(status: String = "CANDIDATE", audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE): String =
+        "ERROR: insight review is not wired."
+    suspend fun memoryInsightReview(id: Long, decision: String, audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE): String =
+        "ERROR: insight review is not wired."
+    suspend fun associativeContextWarming(userMessage: String, audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE, enabled: Boolean = false): String = ""
     suspend fun documentList(query: String?): String = "No uploaded documents stored yet."
     suspend fun documentRead(
         idOrName: String,
@@ -154,6 +167,76 @@ class ToolCallingOrchestrator(
                     required = listOf("query")
                 )
             )
+            list += LlmToolDefinition(
+                name = TOOL_MEMORY_READ,
+                description = "Read the full or sliced text of an allowed memory by id or id prefix.",
+                parametersSchema = objectSchema(
+                    properties = mapOf(
+                        "id" to stringProp("Memory id or prefix"),
+                        "offset" to mapOf("type" to "integer", "description" to "Character offset", "default" to 0),
+                        "maxChars" to mapOf("type" to "integer", "description" to "Maximum characters to return", "default" to 4000)
+                    ),
+                    required = listOf("id")
+                )
+            )
+            if (isOwnerPrivate) {
+                list += LlmToolDefinition(
+                    name = TOOL_MEMORY_ASSOCIATE,
+                    description = "Create a provenance-aware association edge between two memories. Does not mutate either memory or promote provenance.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "fromId" to stringProp("Source memory id or prefix"),
+                            "toId" to stringProp("Target memory id or prefix"),
+                            "relation" to stringProp("RELATED, TEMPORAL_BEFORE, TEMPORAL_AFTER, BELIEF_SUPERSEDES, SUPPORTS, or CONTRADICTS"),
+                            "note" to stringProp("Optional association note"),
+                            "confidence" to mapOf("type" to "number", "description" to "Confidence 0.0-1.0", "default" to 0.5)
+                        ),
+                        required = listOf("fromId", "toId", "relation")
+                    )
+                )
+                list += LlmToolDefinition(
+                    name = TOOL_MEMORY_ASSOCIATIONS,
+                    description = "List association edges for a memory.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "id" to stringProp("Memory id or prefix"),
+                            "includeInvalidated" to mapOf("type" to "boolean", "description" to "Include invalidated edges", "default" to false)
+                        ),
+                        required = listOf("id")
+                    )
+                )
+                list += LlmToolDefinition(
+                    name = TOOL_MEMORY_INSIGHT_PROPOSE,
+                    description = "Propose a candidate higher-order insight from verified memories. The insight remains synthesis, not fact, until reviewed.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "title" to stringProp("Insight title"),
+                            "summary" to stringProp("Insight summary"),
+                            "contributingIds" to stringProp("Comma-separated verified memory ids")
+                        ),
+                        required = listOf("title", "summary", "contributingIds")
+                    )
+                )
+                list += LlmToolDefinition(
+                    name = TOOL_MEMORY_INSIGHTS,
+                    description = "List candidate higher-order insights by status.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf("status" to stringProp("CANDIDATE, APPROVED, REJECTED, or DEFERRED")),
+                        required = emptyList()
+                    )
+                )
+                list += LlmToolDefinition(
+                    name = TOOL_MEMORY_INSIGHT_REVIEW,
+                    description = "Review a candidate insight. Does not automatically promote any memory.",
+                    parametersSchema = objectSchema(
+                        properties = mapOf(
+                            "id" to mapOf("type" to "integer", "description" to "Insight id"),
+                            "decision" to stringProp("APPROVE, REJECT, or DEFER")
+                        ),
+                        required = listOf("id", "decision")
+                    )
+                )
+            }
             if (scoped || isOwnerPrivate || audience == MemoryAudience.DISCORD_JASON) {
                 list += LlmToolDefinition(
                     name = TOOL_MEMORY_SAVE,
@@ -491,6 +574,15 @@ class ToolCallingOrchestrator(
                 appendLine(memories)
                 sectionOrder += "memories"
                 sectionSizes["memories"] = memories.length
+            }
+            if (isOwnerPrivate && settings.associativeContextWarmingEnabled) {
+                val warmed = backend.associativeContextWarming(userMessage, audience, settings.associativeContextWarmingEnabled)
+                if (warmed.isNotBlank()) {
+                    appendLine("\n[Associated Memory Warming — preparatory context, not verified fact]")
+                    appendLine(warmed)
+                    sectionOrder += "associative_warming"
+                    sectionSizes["associative_warming"] = warmed.length
+                }
             }
             if (isOwnerPrivate) {
                 val documents = backend.documentList(null)
@@ -843,6 +935,59 @@ class ToolCallingOrchestrator(
                         backend.memorySearch(query, audience)
                     }
                     finish(DiagnosticAction.TOOL_MEMORY_SEARCH, result)
+                }
+                TOOL_MEMORY_READ -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    val id = args["id"]?.toString().orEmpty()
+                    val offset = (args["offset"] as? Number)?.toInt() ?: 0
+                    val maxChars = (args["maxChars"] as? Number)?.toInt() ?: 4000
+                    val result = backend.memoryRead(id, offset, maxChars, audience)
+                    finish(DiagnosticAction.TOOL_MEMORY_SEARCH, result)
+                }
+                TOOL_MEMORY_ASSOCIATE -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    val result = backend.memoryAssociate(
+                        fromId = args["fromId"]?.toString().orEmpty(),
+                        toId = args["toId"]?.toString().orEmpty(),
+                        relation = args["relation"]?.toString().orEmpty(),
+                        note = args["note"]?.toString().orEmpty(),
+                        confidence = (args["confidence"] as? Number)?.toFloat() ?: 0.5f,
+                        audience = audience
+                    )
+                    finish(DiagnosticAction.TOOL_MEMORY_SAVE, result)
+                }
+                TOOL_MEMORY_ASSOCIATIONS -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    val result = backend.memoryAssociations(
+                        id = args["id"]?.toString().orEmpty(),
+                        includeInvalidated = args["includeInvalidated"] as? Boolean ?: false,
+                        audience = audience
+                    )
+                    finish(DiagnosticAction.TOOL_MEMORY_SEARCH, result)
+                }
+                TOOL_MEMORY_INSIGHT_PROPOSE -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    val result = backend.memoryInsightPropose(
+                        title = args["title"]?.toString().orEmpty(),
+                        summary = args["summary"]?.toString().orEmpty(),
+                        contributingIds = args["contributingIds"]?.toString().orEmpty(),
+                        audience = audience
+                    )
+                    finish(DiagnosticAction.TOOL_MEMORY_SAVE, result)
+                }
+                TOOL_MEMORY_INSIGHTS -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    val result = backend.memoryInsights(args["status"]?.toString().orEmpty(), audience)
+                    finish(DiagnosticAction.TOOL_MEMORY_SEARCH, result)
+                }
+                TOOL_MEMORY_INSIGHT_REVIEW -> {
+                    if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
+                    val result = backend.memoryInsightReview(
+                        id = (args["id"] as? Number)?.toLong() ?: -1L,
+                        decision = args["decision"]?.toString().orEmpty(),
+                        audience = audience
+                    )
+                    finish(DiagnosticAction.TOOL_MEMORY_SAVE, result)
                 }
                 TOOL_MEMORY_SAVE -> {
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
@@ -1283,6 +1428,12 @@ class ToolCallingOrchestrator(
 
         const val TOOL_MEMORY_SEARCH = "memory_search"
         const val TOOL_MEMORY_SAVE = "memory_save"
+        const val TOOL_MEMORY_READ = "memory_read"
+        const val TOOL_MEMORY_ASSOCIATE = "memory_associate"
+        const val TOOL_MEMORY_ASSOCIATIONS = "memory_associations"
+        const val TOOL_MEMORY_INSIGHT_PROPOSE = "memory_insight_propose"
+        const val TOOL_MEMORY_INSIGHTS = "memory_insights"
+        const val TOOL_MEMORY_INSIGHT_REVIEW = "memory_insight_review"
         const val TOOL_DOCUMENT_LIST = "document_list"
         const val TOOL_DOCUMENT_READ = "document_read"
         const val TOOL_JOURNAL_READ = "journal_read"

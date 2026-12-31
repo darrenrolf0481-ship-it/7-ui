@@ -13,6 +13,8 @@ class SevenRepository(private val database: SevenDatabase) {
     private val documentDao = database.documentDao()
     private val retrievalManifestDao = database.retrievalManifestDao()
     private val auditMetaDao = database.auditMetaDao()
+    private val memoryAssociationDao = database.memoryAssociationDao()
+    private val candidateInsightDao = database.candidateInsightDao()
 
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
@@ -406,6 +408,107 @@ class SevenRepository(private val database: SevenDatabase) {
         } else {
             memoryDao.search(SqlLike.escape(trimmed), limit)
         }
+    }
+
+    suspend fun searchMemories(query: String, limit: Int = 20, offset: Int = 0): List<MemoryEntity> {
+        val trimmed = query.trim()
+        val safeOffset = offset.coerceAtLeast(0)
+        return if (trimmed.isEmpty()) {
+            memoryDao.getAllSnapshotPage(limit.coerceAtLeast(1), safeOffset)
+        } else {
+            memoryDao.searchPage(SqlLike.escape(trimmed), limit.coerceAtLeast(1), safeOffset)
+        }
+    }
+
+    suspend fun saveMemoryAssociation(
+        fromMemoryId: String,
+        toMemoryId: String,
+        relationType: String,
+        confidence: Float = 0.5f,
+        note: String = "",
+        sourceTurnId: String? = null
+    ): MemoryAssociationEntity {
+        val from = memoryDao.getById(fromMemoryId) ?: throw IllegalArgumentException("Unknown from memory: $fromMemoryId")
+        val to = memoryDao.getById(toMemoryId) ?: throw IllegalArgumentException("Unknown to memory: $toMemoryId")
+        val normalizedRelation = relationType.trim().uppercase()
+        val allowed = setOf("RELATED", "TEMPORAL_BEFORE", "TEMPORAL_AFTER", "BELIEF_SUPERSEDES", "SUPPORTS", "CONTRADICTS")
+        require(normalizedRelation in allowed) { "Unsupported association relation: $relationType" }
+        val now = System.currentTimeMillis()
+        // Edge provenance can never exceed the lower of the two endpoint provenances.
+        val edgeProvenance = if (from.provenance == Provenance.VERIFIED.name && to.provenance == Provenance.VERIFIED.name) {
+            Provenance.VERIFIED.name
+        } else {
+            Provenance.PRESENTED_UNVERIFIED.name
+        }
+        val existing = memoryAssociationDao.findExact(fromMemoryId, toMemoryId, normalizedRelation)
+        val entity = MemoryAssociationEntity(
+            id = existing?.id ?: 0L,
+            fromMemoryId = fromMemoryId,
+            toMemoryId = toMemoryId,
+            relationType = normalizedRelation,
+            confidence = confidence.coerceIn(0f, 1f),
+            sourceTurnId = sourceTurnId,
+            note = note.trim(),
+            createdAtMs = existing?.createdAtMs ?: now,
+            updatedAtMs = now,
+            provenance = edgeProvenance,
+            isInvalidated = existing?.isInvalidated ?: false,
+            invalidatedAtMs = existing?.invalidatedAtMs,
+            invalidationReason = existing?.invalidationReason
+        )
+        val id = memoryAssociationDao.insert(entity)
+        return entity.copy(id = if (entity.id == 0L) id else entity.id)
+    }
+
+    suspend fun getMemoryAssociations(memoryId: String, includeInvalidated: Boolean = false): List<MemoryAssociationEntity> =
+        memoryAssociationDao.getForMemory(memoryId).filter { includeInvalidated || !it.isInvalidated }
+
+    suspend fun invalidateMemoryAssociation(id: Long, reason: String): Boolean =
+        memoryAssociationDao.invalidateById(id, System.currentTimeMillis(), reason.trim().ifBlank { "invalidated" }, System.currentTimeMillis()) > 0
+
+    suspend fun proposeCandidateInsight(
+        title: String,
+        summary: String,
+        contributingMemoryIds: List<String>
+    ): CandidateInsightEntity {
+        require(title.isNotBlank()) { "Insight title is required." }
+        require(summary.isNotBlank()) { "Insight summary is required." }
+        require(contributingMemoryIds.isNotEmpty()) { "At least one contributing memory is required." }
+        val distinctIds = contributingMemoryIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        require(distinctIds.isNotEmpty()) { "At least one contributing memory is required." }
+        val memories = distinctIds.map { memoryDao.getById(it) ?: throw IllegalArgumentException("Unknown memory: $it") }
+        require(memories.all { it.provenance == Provenance.VERIFIED.name && !it.isQuarantined }) {
+            "Candidate insights may only synthesize verified, non-quarantined memories."
+        }
+        val now = System.currentTimeMillis()
+        val entity = CandidateInsightEntity(
+            title = title.trim(),
+            summary = summary.trim(),
+            contributingMemoryIds = distinctIds.joinToString(","),
+            status = "CANDIDATE",
+            createdAtMs = now,
+            updatedAtMs = now,
+            provenance = Provenance.PRESENTED_UNVERIFIED.name
+        )
+        val id = candidateInsightDao.insert(entity)
+        return entity.copy(id = id)
+    }
+
+    suspend fun listCandidateInsights(status: String? = null): List<CandidateInsightEntity> =
+        if (status.isNullOrBlank()) candidateInsightDao.getAllSnapshot() else candidateInsightDao.getByStatus(status)
+
+    suspend fun reviewCandidateInsight(id: Long, decision: String): CandidateInsightEntity? {
+        val normalized = decision.trim().uppercase()
+        val allowed = setOf("APPROVE", "REJECT", "DEFER")
+        require(normalized in allowed) { "Unsupported insight review decision: $decision" }
+        val status = when (normalized) {
+            "APPROVE" -> "APPROVED"
+            "REJECT" -> "REJECTED"
+            else -> "DEFERRED"
+        }
+        val now = System.currentTimeMillis()
+        candidateInsightDao.reviewById(id, status, normalized, now, now)
+        return candidateInsightDao.getById(id)
     }
 
     suspend fun saveJournal(

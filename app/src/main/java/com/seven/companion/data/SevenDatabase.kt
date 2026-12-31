@@ -16,9 +16,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DocumentEntity::class,
         RetrievalManifestEntity::class,
         AuditMetaEntity::class,
-        MemoryReviewHistoryEntity::class
+        MemoryReviewHistoryEntity::class,
+        MemoryAssociationEntity::class,
+        CandidateInsightEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SevenDatabase : RoomDatabase() {
@@ -30,6 +32,8 @@ abstract class SevenDatabase : RoomDatabase() {
     abstract fun retrievalManifestDao(): RetrievalManifestDao
     abstract fun auditMetaDao(): AuditMetaDao
     abstract fun memoryReviewHistoryDao(): MemoryReviewHistoryDao
+    abstract fun memoryAssociationDao(): MemoryAssociationDao
+    abstract fun candidateInsightDao(): CandidateInsightDao
 
     companion object {
         private const val DB_NAME = "seven_local_companion.db"
@@ -165,13 +169,60 @@ abstract class SevenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6_ASSOCIATIVE_MEMORY = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `memory_associations` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `from_memory_id` TEXT NOT NULL,
+                        `to_memory_id` TEXT NOT NULL,
+                        `relation_type` TEXT NOT NULL,
+                        `confidence` REAL NOT NULL,
+                        `source_turn_id` TEXT,
+                        `note` TEXT NOT NULL,
+                        `created_at_ms` INTEGER NOT NULL,
+                        `updated_at_ms` INTEGER NOT NULL,
+                        `provenance` TEXT NOT NULL,
+                        `is_invalidated` INTEGER NOT NULL DEFAULT 0 CHECK(`is_invalidated` IN (0,1)),
+                        `invalidated_at_ms` INTEGER,
+                        `invalidation_reason` TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_associations_from_memory_id` ON `memory_associations` (`from_memory_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_associations_to_memory_id` ON `memory_associations` (`to_memory_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_associations_relation_type` ON `memory_associations` (`relation_type`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_associations_created_at_ms` ON `memory_associations` (`created_at_ms`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `candidate_insights` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `contributing_memory_ids` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `created_at_ms` INTEGER NOT NULL,
+                        `updated_at_ms` INTEGER NOT NULL,
+                        `provenance` TEXT NOT NULL,
+                        `reviewed_at_ms` INTEGER,
+                        `review_decision` TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_candidate_insights_status` ON `candidate_insights` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_candidate_insights_created_at_ms` ON `candidate_insights` (`created_at_ms`)")
+            }
+        }
+
         fun create(context: Context): SevenDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 SevenDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4_SECURITY, MIGRATION_4_5_REVIEW_HISTORY)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4_SECURITY, MIGRATION_4_5_REVIEW_HISTORY, MIGRATION_5_6_ASSOCIATIVE_MEMORY)
                 .build()
     }
 }

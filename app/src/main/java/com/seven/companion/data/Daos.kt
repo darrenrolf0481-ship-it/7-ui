@@ -89,6 +89,17 @@ interface MemoryDao {
     @Query("SELECT * FROM memories WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MemoryEntity?
 
+    @Query("SELECT * FROM memories ORDER BY pinned DESC, updatedAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun getAllSnapshotPage(limit: Int, offset: Int): List<MemoryEntity>
+
+    @Query(
+        "SELECT * FROM memories WHERE title LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR body LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "OR tags LIKE '%' || :query || '%' ESCAPE '\\' " +
+            "ORDER BY pinned DESC, updatedAt DESC LIMIT :limit OFFSET :offset"
+    )
+    suspend fun searchPage(query: String, limit: Int, offset: Int): List<MemoryEntity>
+
     @Query("DELETE FROM memories WHERE id = :id")
     suspend fun deleteById(id: String)
 
@@ -346,4 +357,52 @@ interface AuditMetaDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(meta: AuditMetaEntity)
+}
+
+@Dao
+interface MemoryAssociationDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(association: MemoryAssociationEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(associations: List<MemoryAssociationEntity>)
+
+    @Query("SELECT * FROM memory_associations WHERE from_memory_id = :memoryId OR to_memory_id = :memoryId ORDER BY created_at_ms DESC, id DESC")
+    suspend fun getForMemory(memoryId: String): List<MemoryAssociationEntity>
+
+    @Query("SELECT * FROM memory_associations WHERE from_memory_id = :fromId AND to_memory_id = :toId AND relation_type = :relationType LIMIT 1")
+    suspend fun findExact(fromId: String, toId: String, relationType: String): MemoryAssociationEntity?
+
+    @Query("SELECT * FROM memory_associations ORDER BY created_at_ms DESC, id DESC LIMIT :limit")
+    suspend fun getLatest(limit: Int = 100): List<MemoryAssociationEntity>
+
+    @Query("SELECT COUNT(*) FROM memory_associations")
+    suspend fun count(): Int
+
+    @Query(
+        "UPDATE memory_associations SET is_invalidated = 1, invalidated_at_ms = :invalidatedAtMs, " +
+            "invalidation_reason = :reason, updated_at_ms = :updatedAtMs WHERE id = :id"
+    )
+    suspend fun invalidateById(id: Long, invalidatedAtMs: Long, reason: String, updatedAtMs: Long): Int
+}
+
+@Dao
+interface CandidateInsightDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(insight: CandidateInsightEntity): Long
+
+    @Query("SELECT * FROM candidate_insights ORDER BY created_at_ms DESC, id DESC")
+    suspend fun getAllSnapshot(): List<CandidateInsightEntity>
+
+    @Query("SELECT * FROM candidate_insights WHERE status = :status ORDER BY created_at_ms DESC, id DESC")
+    suspend fun getByStatus(status: String): List<CandidateInsightEntity>
+
+    @Query("SELECT * FROM candidate_insights WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): CandidateInsightEntity?
+
+    @Query("UPDATE candidate_insights SET status = :status, review_decision = :decision, reviewed_at_ms = :reviewedAtMs, updated_at_ms = :updatedAtMs WHERE id = :id")
+    suspend fun reviewById(id: Long, status: String, decision: String, reviewedAtMs: Long, updatedAtMs: Long): Int
+
+    @Query("SELECT COUNT(*) FROM candidate_insights")
+    suspend fun count(): Int
 }
