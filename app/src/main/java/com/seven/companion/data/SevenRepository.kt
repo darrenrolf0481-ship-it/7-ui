@@ -11,6 +11,8 @@ class SevenRepository(private val database: SevenDatabase) {
     private val journalDao = database.journalDao()
     private val dreamLogDao = database.dreamLogDao()
     private val documentDao = database.documentDao()
+    private val retrievalManifestDao = database.retrievalManifestDao()
+    private val auditMetaDao = database.auditMetaDao()
 
     val chatMessages: Flow<List<ChatMessageEntity>> = chatDao.observeAll()
     val memories: Flow<List<MemoryEntity>> = memoryDao.observeAll()
@@ -618,6 +620,32 @@ class SevenRepository(private val database: SevenDatabase) {
 
     suspend fun getAllDreamLogsSnapshot(): List<DreamLogEntity> = dreamLogDao.getAllSnapshot()
 
+    // --- Retrieval manifest audit (hashes/IDs/counts only, never raw content) ---
+
+    suspend fun recordRetrievalManifest(entry: RetrievalManifestEntity): Long =
+        retrievalManifestDao.insert(entry)
+
+    suspend fun getRetrievalManifestCount(): Int = retrievalManifestDao.count()
+
+    suspend fun getRetrievalManifestsOlderThanLatest(keepCount: Int): List<RetrievalManifestEntity> =
+        retrievalManifestDao.getOlderThanLatest(keepCount)
+
+    suspend fun deleteRetrievalManifests(ids: List<Long>) {
+        if (ids.isNotEmpty()) retrievalManifestDao.deleteByIds(ids)
+    }
+
+    suspend fun recordManifestArchiveOutcome(archived: Int, failures: Int) = database.withTransaction {
+        val meta = auditMetaDao.get() ?: AuditMetaEntity(updatedAtMs = System.currentTimeMillis())
+        auditMetaDao.upsert(
+            meta.copy(
+                retrievalManifestArchivedCount = meta.retrievalManifestArchivedCount + archived,
+                retrievalManifestArchiveFailures = meta.retrievalManifestArchiveFailures + failures,
+                archiveWarningFlag = meta.archiveWarningFlag || failures > 0,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun getRecentDreamLogsSnapshot(limit: Int = 7): List<DreamLogEntity> =
         dreamLogDao.getRecentSnapshot(limit)
 
@@ -643,6 +671,13 @@ class SevenRepository(private val database: SevenDatabase) {
         val existingJournalsByDate = journalDao.getAllSnapshot().associateBy { it.date }
         val existingDreamsById = dreamLogDao.getAllSnapshot().associateBy { it.id }
 
+        // Schema v2: bundles may carry provenance/quarantine state. Live rows win on
+        // collision (non-destructive); new rows restore the bundle's state when present,
+        // otherwise fall back to the recall-ineligible PRESENTED_UNVERIFIED default.
+        fun backupProvenance(raw: String?, existing: String?): String =
+            existing ?: raw?.let { Provenance.parseOrLegacy(it).name }
+                ?: Provenance.PRESENTED_UNVERIFIED.name
+
         val memories = bundle.memories.map {
             val existing = existingMemoriesById[it.id]
             MemoryEntity(
@@ -653,10 +688,10 @@ class SevenRepository(private val database: SevenDatabase) {
                 pinned = it.pinned,
                 createdAt = it.createdAt,
                 updatedAt = it.updatedAt,
-                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
-                isQuarantined = existing?.isQuarantined ?: false,
-                quarantinedAt = existing?.quarantinedAt,
-                quarantineReason = existing?.quarantineReason
+                provenance = backupProvenance(it.provenance, existing?.provenance),
+                isQuarantined = existing?.isQuarantined ?: it.isQuarantined,
+                quarantinedAt = existing?.quarantinedAt ?: it.quarantinedAt,
+                quarantineReason = existing?.quarantineReason ?: it.quarantineReason
             )
         }
         val journals = bundle.journals.map {
@@ -666,10 +701,10 @@ class SevenRepository(private val database: SevenDatabase) {
                 title = it.title,
                 body = it.body,
                 updatedAt = it.updatedAt,
-                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
-                isQuarantined = existing?.isQuarantined ?: false,
-                quarantinedAt = existing?.quarantinedAt,
-                quarantineReason = existing?.quarantineReason
+                provenance = backupProvenance(it.provenance, existing?.provenance),
+                isQuarantined = existing?.isQuarantined ?: it.isQuarantined,
+                quarantinedAt = existing?.quarantinedAt ?: it.quarantinedAt,
+                quarantineReason = existing?.quarantineReason ?: it.quarantineReason
             )
         }
         val dreams = bundle.dreamLogs.map {
@@ -683,16 +718,29 @@ class SevenRepository(private val database: SevenDatabase) {
                 phiPeak = if (it.phiPeak.isFinite()) it.phiPeak.coerceIn(0f, 1f) else 0.75f,
                 createdAt = it.createdAt,
                 updatedAt = it.updatedAt,
-                provenance = existing?.provenance ?: Provenance.PRESENTED_UNVERIFIED.name,
-                isQuarantined = existing?.isQuarantined ?: false,
-                quarantinedAt = existing?.quarantinedAt,
-                quarantineReason = existing?.quarantineReason
+                provenance = backupProvenance(it.provenance, existing?.provenance),
+                isQuarantined = existing?.isQuarantined ?: it.isQuarantined,
+                quarantinedAt = existing?.quarantinedAt ?: it.quarantinedAt,
+                quarantineReason = existing?.quarantineReason ?: it.quarantineReason
             )
         }
         if (memories.isNotEmpty()) memoryDao.upsertAll(memories)
         if (journals.isNotEmpty()) journalDao.upsertAll(journals)
         if (dreams.isNotEmpty()) dreamLogDao.upsertAll(dreams)
-        if (restoredDocuments.isNotEmpty()) documentDao.upsertAll(restoredDocuments)
+        if (restoredDocuments.isNotEmpty()) {
+            // Documents are staged before this transaction; merge with live rows so a
+            // colliding ID keeps its review state instead of being reset by the bundle.
+            val existingDocsById = documentDao.getAllSnapshot().associateBy { it.id }
+            documentDao.upsertAll(restoredDocuments.map { doc ->
+                val existing = existingDocsById[doc.id]
+                doc.copy(
+                    provenance = backupProvenance(doc.provenance, existing?.provenance),
+                    isQuarantined = existing?.isQuarantined ?: doc.isQuarantined,
+                    quarantinedAt = existing?.quarantinedAt ?: doc.quarantinedAt,
+                    quarantineReason = existing?.quarantineReason ?: doc.quarantineReason
+                )
+            })
+        }
 
         ImportReport(
             memoriesBefore = memBefore,

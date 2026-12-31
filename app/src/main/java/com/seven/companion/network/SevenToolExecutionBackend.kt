@@ -1,12 +1,19 @@
 package com.seven.companion.network
 
 import com.seven.companion.data.DocumentStorageManager
+import com.seven.companion.data.EligibilityDecision
 import com.seven.companion.data.IsoDates
+import com.seven.companion.data.Provenance
+import com.seven.companion.data.RetrievalManifestArchiver
+import com.seven.companion.data.RetrievalManifestEntity
+import com.seven.companion.data.SecurityContextPolicy
 import com.seven.companion.data.SevenRepository
 import com.seven.companion.sensors.HapticFeedbackManager
 import com.seven.companion.sensors.PhoneSensorsManager
+import java.util.concurrent.CopyOnWriteArrayList
 import java.time.LocalDate
 import java.util.Locale
+import java.util.UUID
 
 class SevenToolExecutionBackend(
     private val repository: SevenRepository,
@@ -18,50 +25,105 @@ class SevenToolExecutionBackend(
     private val bioContextProvider: () -> String = { "" }
 ) : ToolExecutionBackend {
 
+    // Per-turn retrieval-manifest accumulation. Drained by recordRetrievalManifest()
+    // at the end of each orchestrator turn; entries are hashes/IDs/counts only.
+    // Non-suspending helpers so they can be called inside joinToString/filter lambdas.
+    private val manifestLock = Any()
+    private val pendingManifestIncluded = CopyOnWriteArrayList<String>()
+    private val pendingManifestExcluded = CopyOnWriteArrayList<String>()
+    private val pendingManifestOverflow = CopyOnWriteArrayList<String>()
+    private val pendingManifestSurfaces = linkedSetOf<String>()
+
     override suspend fun getLiveBioContext(): String = bioContextProvider()
+
+    private fun manifestSurface(name: String) = synchronized(manifestLock) {
+        pendingManifestSurfaces += name
+    }
+
+    private fun manifestInclude(
+        table: String,
+        id: String,
+        provenance: String,
+        contentSha256: String,
+        originalChars: Int,
+        shownChars: Int,
+        truncated: Boolean,
+        allowlistOverride: Boolean
+    ) {
+        pendingManifestIncluded += """{"id":${SecurityContextPolicy.jsonEscape(id)},"table":"$table","provenance":${SecurityContextPolicy.jsonEscape(provenance)},"content_sha256":"$contentSha256","score":1,"original_chars":$originalChars,"shown_chars":$shownChars,"truncated":$truncated,"allowlist_override":$allowlistOverride}"""
+    }
+
+    private fun manifestExclude(table: String, id: String, provenance: String, reason: String) {
+        pendingManifestExcluded += """{"id":${SecurityContextPolicy.jsonEscape(id)},"table":"$table","provenance":${SecurityContextPolicy.jsonEscape(provenance)},"reason":${SecurityContextPolicy.jsonEscape(reason)}}"""
+    }
+
+    private fun manifestOverflow(table: String, id: String, provenance: String) {
+        pendingManifestOverflow += """{"id":${SecurityContextPolicy.jsonEscape(id)},"table":"$table","provenance":${SecurityContextPolicy.jsonEscape(provenance)}}"""
+    }
 
     override suspend fun getPinnedAndRecentMemories(): String =
         getPinnedAndRecentMemories(MemoryAudience.OWNER_PRIVATE)
 
     override suspend fun getPinnedAndRecentMemories(audience: MemoryAudience): String {
+        manifestSurface("memories")
         val all = repository.getAllMemoriesSnapshot()
         var excludedCount = 0
-        val eligible = all.filter { m ->
-            val decision = com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+        val eligible = mutableListOf<Pair<com.seven.companion.data.MemoryEntity, EligibilityDecision>>()
+        all.forEach { m ->
+            val decision = SecurityContextPolicy.evaluateEligibility(
                 id = m.id,
                 provenanceRaw = m.provenance,
                 isQuarantined = m.isQuarantined
             )
-            val ok = decision !is com.seven.companion.data.EligibilityDecision.Exclude &&
+            val visible = decision !is EligibilityDecision.Exclude &&
                 isMemoryVisibleForAudience(m.title, m.tags, audience)
-            if (!ok) excludedCount++
-            ok
+            if (visible) {
+                eligible += m to decision
+            } else {
+                excludedCount++
+                val reason = (decision as? EligibilityDecision.Exclude)?.reason ?: "AUDIENCE"
+                manifestExclude("memories", m.id, m.provenance, reason)
+            }
         }
-        val pinned = eligible.filter { it.pinned }.take(10)
-        val recent = eligible.filterNot { it.pinned }.take(5)
+        val pinned = eligible.filter { it.first.pinned }.take(10)
+        val recent = eligible.filterNot { it.first.pinned }.take(5)
         val combined = pinned + recent
+        val selectedIds = combined.mapTo(mutableSetOf()) { it.first.id }
+        eligible.filterNot { it.first.id in selectedIds }.forEach { (m, _) ->
+            manifestOverflow("memories", m.id, m.provenance)
+        }
         var truncatedCount = 0
         var identityCoreCount = 0
         val formatted = if (combined.isEmpty()) {
             ""
         } else {
-            combined.joinToString("\n") { m ->
+            combined.joinToString("\n") { (m, decision) ->
                 val tagInfo = if (m.tags.isNotBlank()) " [${m.tags}]" else ""
                 val lowerTags = m.tags.split(',').map { it.trim().lowercase(Locale.US) }.toSet()
                 if (lowerTags.any { it in PUBLIC_IDENTITY_TAGS }) identityCoreCount++
                 val pinMark = if (m.pinned) "[PINNED] " else ""
-                val labelPrefix = if (m.provenance == com.seven.companion.data.Provenance.TRANSCRIPT.name) {
+                val labelPrefix = if (m.provenance == Provenance.TRANSCRIPT.name) {
                     "[RAW TRANSCRIPT — NOT VERIFIED FACT] "
                 } else {
                     ""
                 }
-                val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+                val truncated = SecurityContextPolicy.formatWithTruncationMarker(
                     id = m.id,
                     body = m.body,
-                    maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_MEMORY_PROMPT_CHARS,
+                    maxChars = SecurityContextPolicy.MAX_MEMORY_PROMPT_CHARS,
                     readToolName = "memory_read"
                 )
                 if (truncated.truncated) truncatedCount++
+                manifestInclude(
+                    table = "memories",
+                    id = m.id,
+                    provenance = m.provenance,
+                    contentSha256 = SecurityContextPolicy.sha256Hex(m.body),
+                    originalChars = truncated.originalChars,
+                    shownChars = truncated.shownChars,
+                    truncated = truncated.truncated,
+                    allowlistOverride = decision is EligibilityDecision.IncludeAsFact && decision.allowlistOverride
+                )
                 "- $labelPrefix$pinMark${m.title}$tagInfo: ${truncated.text}"
             }
         }
@@ -80,42 +142,78 @@ class SevenToolExecutionBackend(
     }
 
     override suspend fun getRecentJournals(): String {
-        val recent = repository.getRecentJournalsSnapshot(5).filter { j ->
-            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+        manifestSurface("journals")
+        val snapshot = repository.getRecentJournalsSnapshot(5)
+        val recent = snapshot.filter { j ->
+            val decision = SecurityContextPolicy.evaluateEligibility(
                 id = j.date,
                 provenanceRaw = j.provenance,
                 isQuarantined = j.isQuarantined
-            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+            )
+            if (decision is EligibilityDecision.Exclude) {
+                manifestExclude("journals", j.date, j.provenance, decision.reason)
+                false
+            } else {
+                true
+            }
         }
         if (recent.isEmpty()) return ""
         return recent.joinToString("\n") { j ->
-            val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+            val truncated = SecurityContextPolicy.formatWithTruncationMarker(
                 id = j.date,
                 body = j.body,
-                maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_JOURNAL_PROMPT_CHARS,
+                maxChars = SecurityContextPolicy.MAX_JOURNAL_PROMPT_CHARS,
                 readToolName = "journal_read"
+            )
+            manifestInclude(
+                table = "journals",
+                id = j.date,
+                provenance = j.provenance,
+                contentSha256 = SecurityContextPolicy.sha256Hex(j.body),
+                originalChars = truncated.originalChars,
+                shownChars = truncated.shownChars,
+                truncated = truncated.truncated,
+                allowlistOverride = false
             )
             "- ${j.date} (${j.title.ifBlank { "Journal" }}): ${truncated.text}"
         }
     }
 
     override suspend fun getRecentDreamLogs(): String {
-        val recent = repository.getRecentDreamLogsSnapshot(5).filter { d ->
-            com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+        manifestSurface("dream_logs")
+        val snapshot = repository.getRecentDreamLogsSnapshot(5)
+        val recent = snapshot.filter { d ->
+            val decision = SecurityContextPolicy.evaluateEligibility(
                 id = d.id,
                 provenanceRaw = d.provenance,
                 isQuarantined = d.isQuarantined
-            ) !is com.seven.companion.data.EligibilityDecision.Exclude
+            )
+            if (decision is EligibilityDecision.Exclude) {
+                manifestExclude("dream_logs", d.id, d.provenance, decision.reason)
+                false
+            } else {
+                true
+            }
         }
         if (recent.isEmpty()) return ""
         return recent.joinToString("\n") { d ->
             val phiText = String.format(Locale.US, "%.2f", d.phiPeak)
             val themeInfo = if (d.themes.isNotBlank()) " [${d.themes}]" else ""
-            val truncated = com.seven.companion.data.SecurityContextPolicy.formatWithTruncationMarker(
+            val truncated = SecurityContextPolicy.formatWithTruncationMarker(
                 id = d.id,
                 body = d.summary,
-                maxChars = com.seven.companion.data.SecurityContextPolicy.MAX_DREAM_PROMPT_CHARS,
+                maxChars = SecurityContextPolicy.MAX_DREAM_PROMPT_CHARS,
                 readToolName = "dream_log_read"
+            )
+            manifestInclude(
+                table = "dream_logs",
+                id = d.id,
+                provenance = d.provenance,
+                contentSha256 = SecurityContextPolicy.sha256Hex(d.summary),
+                originalChars = truncated.originalChars,
+                shownChars = truncated.shownChars,
+                truncated = truncated.truncated,
+                allowlistOverride = false
             )
             "- ${d.date} (Phi $phiText | ${d.title.ifBlank { "Morning Report" }})$themeInfo: ${truncated.text}"
         }
@@ -179,19 +277,36 @@ class SevenToolExecutionBackend(
     }
 
     override suspend fun documentList(query: String?): String {
+        manifestSurface("documents")
         val matches = repository.searchDocuments(query.orEmpty(), limit = 50)
             .filter { doc ->
-                com.seven.companion.data.SecurityContextPolicy.evaluateEligibility(
+                val decision = SecurityContextPolicy.evaluateEligibility(
                     id = doc.id,
                     provenanceRaw = doc.provenance,
                     isQuarantined = doc.isQuarantined
-                ) !is com.seven.companion.data.EligibilityDecision.Exclude
+                )
+                if (decision is EligibilityDecision.Exclude) {
+                    manifestExclude("documents", doc.id, doc.provenance, decision.reason)
+                    false
+                } else {
+                    true
+                }
             }
             .take(15)
         if (matches.isEmpty()) return "No uploaded documents found."
         return matches.joinToString("\n") { doc ->
             val sizeLabel = DocumentStorageManager.formatByteSize(doc.byteSize)
             val notePart = if (doc.notes.isNotBlank()) " — ${doc.notes.take(120)}" else ""
+            manifestInclude(
+                table = "documents",
+                id = doc.id,
+                provenance = doc.provenance,
+                contentSha256 = SecurityContextPolicy.sha256Hex(doc.fileName + doc.extractedText.take(64)),
+                originalChars = doc.extractedText.length,
+                shownChars = 0,
+                truncated = false,
+                allowlistOverride = false
+            )
             "- [${doc.category}] ${doc.fileName} (id=${doc.id.take(8)}, $sizeLabel, ${doc.mimeType})$notePart"
         }
     }
@@ -352,10 +467,12 @@ class SevenToolExecutionBackend(
             onFailure = { "ERROR: ${it.message ?: "Haptic pulse unavailable."}" }
         )
 
-    override suspend fun recallSupermemoryForContext(query: String): String =
-        externalToolClients.supermemoryRecallForContext(query, limit = 5).getOrElse {
+    override suspend fun recallSupermemoryForContext(query: String): String {
+        manifestSurface("supermemory")
+        return externalToolClients.supermemoryRecallForContext(query, limit = 5).getOrElse {
             "[Supermemory retrieval failed. Cloud memories unavailable. This is not an empty search.]"
         }
+    }
 
     override suspend fun supermemorySearch(query: String, limit: Int): String =
         externalToolClients.supermemorySearch(query, limit).fold(
@@ -451,4 +568,53 @@ class SevenToolExecutionBackend(
             onFailure = { "ERROR: ${it.message ?: "Could not propose scheduled task."}" }
         )
     }
+
+    /**
+     * Drains the per-turn retrieval accumulator into one `retrieval_manifest` row
+     * (hashes/IDs/counts only) and opportunistically archives overflow rows.
+     * Audit failure must never break a chat turn.
+     */
+    override suspend fun recordRetrievalManifest(
+        turnId: String,
+        toggleStateJson: String,
+        totalPromptChars: Int
+    ) {
+        val (included, excluded, overflow, surfaces) = synchronized(manifestLock) {
+            Quad(
+                pendingManifestIncluded.toList(),
+                pendingManifestExcluded.toList(),
+                pendingManifestOverflow.toList(),
+                pendingManifestSurfaces.toList()
+            ).also {
+                pendingManifestIncluded.clear()
+                pendingManifestExcluded.clear()
+                pendingManifestOverflow.clear()
+                pendingManifestSurfaces.clear()
+            }
+        }
+        if (surfaces.isEmpty() && included.isEmpty() && excluded.isEmpty()) return
+        runCatching {
+            val nowMs = System.currentTimeMillis()
+            repository.recordRetrievalManifest(
+                RetrievalManifestEntity(
+                    turnId = turnId,
+                    timestampMs = nowMs,
+                    surfacesQueried = surfaces.joinToString(",", prefix = "[", postfix = "]") { "\"$it\"" },
+                    toggleStateJson = toggleStateJson,
+                    includedItemsJson = included.joinToString(",", prefix = "[", postfix = "]"),
+                    excludedItemsJson = excluded.joinToString(",", prefix = "[", postfix = "]"),
+                    overflowItemsJson = overflow.joinToString(",", prefix = "[", postfix = "]"),
+                    totalPromptChars = totalPromptChars,
+                    promptCharBudget = SecurityContextPolicy.PROMPT_CHAR_BUDGET_CHARS,
+                    budgetExceeded = totalPromptChars > SecurityContextPolicy.PROMPT_CHAR_BUDGET_CHARS
+                )
+            )
+            RetrievalManifestArchiver.archiveOverflowIfNeeded(
+                repository = repository,
+                auditDir = appContext?.filesDir?.resolve("audit")
+            )
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

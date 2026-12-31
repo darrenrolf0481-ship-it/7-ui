@@ -18,14 +18,23 @@ data class BackupMemoryRecord(
     val tags: String,
     val pinned: Boolean,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    // Schema v2: provenance/quarantine state. Absent (null/false) in v1 bundles.
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class BackupJournalRecord(
     val date: String,
     val title: String,
     val body: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class BackupDreamLogRecord(
@@ -36,7 +45,11 @@ data class BackupDreamLogRecord(
     val themes: String,
     val phiPeak: Float,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class BackupDocumentRecord(
@@ -51,7 +64,11 @@ data class BackupDocumentRecord(
     val storageFileName: String = "",
     val contentBase64: String? = null,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val provenance: String? = null,
+    val isQuarantined: Boolean = false,
+    val quarantinedAt: Long? = null,
+    val quarantineReason: String? = null
 )
 
 data class SevenBackupBundle(
@@ -63,7 +80,8 @@ data class SevenBackupBundle(
     val documents: List<BackupDocumentRecord> = emptyList()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
+        const val MIN_SUPPORTED_SCHEMA_VERSION = 1
     }
 }
 
@@ -122,7 +140,11 @@ object BackupSerializer {
                 tags = it.tags,
                 pinned = it.pinned,
                 createdAt = it.createdAt,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = it.provenance,
+                isQuarantined = it.isQuarantined,
+                quarantinedAt = it.quarantinedAt,
+                quarantineReason = it.quarantineReason
             )
         },
         journals = journals.map {
@@ -130,7 +152,11 @@ object BackupSerializer {
                 date = it.date,
                 title = it.title,
                 body = it.body,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = it.provenance,
+                isQuarantined = it.isQuarantined,
+                quarantinedAt = it.quarantinedAt,
+                quarantineReason = it.quarantineReason
             )
         },
         dreamLogs = dreamLogs.map {
@@ -142,7 +168,11 @@ object BackupSerializer {
                 themes = it.themes,
                 phiPeak = it.phiPeak.coerceIn(0f, 1f),
                 createdAt = it.createdAt,
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                provenance = it.provenance,
+                isQuarantined = it.isQuarantined,
+                quarantinedAt = it.quarantinedAt,
+                quarantineReason = it.quarantineReason
             )
         },
         documents = documents.map { (doc, bytes) ->
@@ -158,7 +188,11 @@ object BackupSerializer {
                 storageFileName = doc.storageFileName,
                 contentBase64 = bytes?.let { Base64.getEncoder().encodeToString(it) },
                 createdAt = doc.createdAt,
-                updatedAt = doc.updatedAt
+                updatedAt = doc.updatedAt,
+                provenance = doc.provenance,
+                isQuarantined = doc.isQuarantined,
+                quarantinedAt = doc.quarantinedAt,
+                quarantineReason = doc.quarantineReason
             )
         }
     )
@@ -168,7 +202,7 @@ object BackupSerializer {
     fun fromJson(json: String): SevenBackupBundle {
         val parsed = bundleAdapter.fromJson(json)
             ?: throw IllegalArgumentException("Backup JSON could not be parsed.")
-        if (parsed.schemaVersion != SevenBackupBundle.CURRENT_SCHEMA_VERSION) {
+        if (parsed.schemaVersion !in SevenBackupBundle.MIN_SUPPORTED_SCHEMA_VERSION..SevenBackupBundle.CURRENT_SCHEMA_VERSION) {
             throw IllegalArgumentException("Unsupported backup schemaVersion: ${parsed.schemaVersion}")
         }
         return parsed

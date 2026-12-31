@@ -54,6 +54,16 @@ interface ToolExecutionBackend {
     suspend fun speakTts(text: String): String
     suspend fun triggerHapticPulse(pattern: String): String
     suspend fun recallSupermemoryForContext(query: String): String = ""
+    /**
+     * Called once per conversation turn after the system prompt is assembled.
+     * Implementations drain per-turn retrieval stats into the audit manifest.
+     * Default no-op so test/fake backends need no changes.
+     */
+    suspend fun recordRetrievalManifest(
+        turnId: String,
+        toggleStateJson: String,
+        totalPromptChars: Int
+    ): Unit = Unit
     suspend fun supermemorySearch(query: String, limit: Int = 5): String =
         "ERROR: Supermemory search is not wired."
     suspend fun supermemorySave(content: String): String =
@@ -586,6 +596,11 @@ class ToolCallingOrchestrator(
         } else {
             "$baseSystemPrompt\n\n$extraSystemPrompt"
         }
+        backend.recordRetrievalManifest(
+            turnId = "turn-${java.util.UUID.randomUUID()}",
+            toggleStateJson = """{"includeMemoryContext":${settings.includeMemoryContext},"includeJournalContext":${settings.includeJournalContext},"supermemoryEnabled":${settings.supermemoryEnabled},"audience":"${audience.name}"}""",
+            totalPromptChars = systemPrompt.length
+        )
 
         val workingMessages = mutableListOf<LlmTurnMessage>()
         workingMessages += LlmTurnMessage(role = "system", content = systemPrompt)
