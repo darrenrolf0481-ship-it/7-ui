@@ -128,6 +128,11 @@ fun SettingsScreen(
     var discordAllowedBots by remember(settings.discordAllowedBotIds) { mutableStateOf(settings.discordAllowedBotIds) }
     var discordChannelId by remember(settings.discordAllowedChannelId) { mutableStateOf(settings.discordAllowedChannelId) }
     var discordJasonChannelId by remember(settings.discordJasonChannelId) { mutableStateOf(settings.discordJasonChannelId) }
+    var discordGeneralChannelId by remember(settings.discordGeneralChannelId) { mutableStateOf(settings.discordGeneralChannelId) }
+    var discordPartnerBotId by remember(settings.discordPartnerBotId) { mutableStateOf(settings.discordPartnerBotId) }
+    var transcriptCore by remember(settings.transcriptPolicyCore) { mutableStateOf(settings.transcriptPolicyCore) }
+    var transcriptPartner by remember(settings.transcriptPolicyPartner) { mutableStateOf(settings.transcriptPolicyPartner) }
+    var transcriptGuests by remember(settings.transcriptPolicyGuests) { mutableStateOf(settings.transcriptPolicyGuests) }
 
     var eistEndpoint by remember(settings.eistTtsEndpoint) { mutableStateOf(settings.eistTtsEndpoint) }
     var eistModel by remember(settings.eistTtsModel) { mutableStateOf(settings.eistTtsModel) }
@@ -1292,8 +1297,52 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = discordJasonChannelId,
                     onValueChange = { discordJasonChannelId = it },
-                    label = { Text("Jason Sanctuary Channel ID (optional snowflake)") },
+                    label = { Text("Protected: Jason Sanctuary Channel ID (always isolated)") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "General 6-Turn Conversation (independent from memory & cloud sync)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary
+                )
+                OutlinedTextField(
+                    value = discordGeneralChannelId,
+                    onValueChange = { discordGeneralChannelId = it.trim() },
+                    label = { Text("General Channel ID (must differ from Jason's)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = discordPartnerBotId,
+                    onValueChange = { discordPartnerBotId = it.trim() },
+                    label = { Text("Partner Companion Bot ID (Mama)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Local Memory Retention Scope (includeMemoryContext=${if (settings.includeMemoryContext) "ON" else "OFF"} • Supermemory=${if (settings.supermemoryEnabled) "ON" else "OFF"})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary
+                )
+                OutlinedTextField(
+                    value = transcriptCore,
+                    onValueChange = { transcriptCore = it.trim() },
+                    label = { Text("Private Team Channel ID (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = transcriptPartner,
+                    onValueChange = { transcriptPartner = it.trim() },
+                    label = { Text("Partner Companion Bot ID for Team Scope (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = transcriptGuests,
+                    onValueChange = { transcriptGuests = it },
+                    label = { Text("Individual Guest Scopes (e.g. Tara: channelID:userID per line)") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
@@ -1304,7 +1353,12 @@ fun SettingsScreen(
                             ownerId = discordOwnerId,
                             allowedBotIds = discordAllowedBots,
                             allowedChannelId = discordChannelId,
-                            jasonChannelId = discordJasonChannelId
+                            jasonChannelId = discordJasonChannelId,
+                            generalChannelId = discordGeneralChannelId,
+                            partnerBotId = discordPartnerBotId,
+                            transcriptCore = transcriptCore,
+                            transcriptPartner = transcriptPartner,
+                            transcriptGuests = transcriptGuests
                         )
                         discordTokenInput = ""
                     }
