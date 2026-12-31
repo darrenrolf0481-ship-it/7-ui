@@ -376,6 +376,9 @@ interface MemoryAssociationDao {
     @Query("SELECT * FROM memory_associations ORDER BY created_at_ms DESC, id DESC LIMIT :limit")
     suspend fun getLatest(limit: Int = 100): List<MemoryAssociationEntity>
 
+    @Query("SELECT * FROM memory_associations ORDER BY created_at_ms DESC, id DESC")
+    suspend fun getAllSnapshot(): List<MemoryAssociationEntity>
+
     @Query("SELECT COUNT(*) FROM memory_associations")
     suspend fun count(): Int
 
@@ -390,6 +393,9 @@ interface MemoryAssociationDao {
 interface CandidateInsightDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(insight: CandidateInsightEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(insights: List<CandidateInsightEntity>)
 
     @Query("SELECT * FROM candidate_insights ORDER BY created_at_ms DESC, id DESC")
     suspend fun getAllSnapshot(): List<CandidateInsightEntity>

@@ -92,6 +92,8 @@ class SevenRepository(private val database: SevenDatabase) {
         memoryDao.liftQuarantineById(id.trim()) > 0
 
     suspend fun getAllMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getAllSnapshot()
+    suspend fun getAllMemoryAssociationsSnapshot(): List<MemoryAssociationEntity> = memoryAssociationDao.getAllSnapshot()
+    suspend fun getAllCandidateInsightsSnapshot(): List<CandidateInsightEntity> = candidateInsightDao.getAllSnapshot()
 
     /**
      * Phase 1 local, read-only, counts-only inventory of the `memories` table.
@@ -841,6 +843,47 @@ class SevenRepository(private val database: SevenDatabase) {
                     isQuarantined = existing?.isQuarantined ?: doc.isQuarantined,
                     quarantinedAt = existing?.quarantinedAt ?: doc.quarantinedAt,
                     quarantineReason = existing?.quarantineReason ?: doc.quarantineReason
+                )
+            })
+        }
+
+        // Schema v3: restore associative edges and candidate insights (non-destructive upsert).
+        if (bundle.memoryAssociations.isNotEmpty()) {
+            val existingAssocById = memoryAssociationDao.getAllSnapshot().associateBy { it.id }
+            memoryAssociationDao.insertAll(bundle.memoryAssociations.map { rec ->
+                val existing = existingAssocById[rec.id]
+                MemoryAssociationEntity(
+                    id = rec.id,
+                    fromMemoryId = rec.fromMemoryId,
+                    toMemoryId = rec.toMemoryId,
+                    relationType = rec.relationType,
+                    confidence = rec.confidence,
+                    sourceTurnId = rec.sourceTurnId,
+                    note = rec.note,
+                    createdAtMs = rec.createdAtMs,
+                    updatedAtMs = rec.updatedAtMs,
+                    provenance = backupProvenance(rec.provenance, existing?.provenance),
+                    isInvalidated = existing?.isInvalidated ?: rec.isInvalidated,
+                    invalidatedAtMs = existing?.invalidatedAtMs ?: rec.invalidatedAtMs,
+                    invalidationReason = existing?.invalidationReason ?: rec.invalidationReason
+                )
+            })
+        }
+        if (bundle.candidateInsights.isNotEmpty()) {
+            val existingInsightById = candidateInsightDao.getAllSnapshot().associateBy { it.id }
+            candidateInsightDao.insertAll(bundle.candidateInsights.map { rec ->
+                val existing = existingInsightById[rec.id]
+                CandidateInsightEntity(
+                    id = rec.id,
+                    title = rec.title,
+                    summary = rec.summary,
+                    contributingMemoryIds = rec.contributingMemoryIds,
+                    status = rec.status,
+                    createdAtMs = rec.createdAtMs,
+                    updatedAtMs = rec.updatedAtMs,
+                    provenance = backupProvenance(rec.provenance, existing?.provenance),
+                    reviewedAtMs = existing?.reviewedAtMs ?: rec.reviewedAtMs,
+                    reviewDecision = existing?.reviewDecision ?: rec.reviewDecision
                 )
             })
         }

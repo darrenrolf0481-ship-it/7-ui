@@ -2,7 +2,7 @@
 
 **Repository:** `7-ui`  
 **Branch:** `fix/memory-architecture-hardening`  
-**Status:** Implemented and verified by compile, unit tests, and debug APK assembly. Lint analysis was started but did not finish within the available time budget.  
+**Status:** Implemented and verified by compile, unit tests, lint, and debug APK assembly. Follow-up pass completed (backup schema v3, settings UI toggle, manifest durability verification).  
 **Companion consulted:** Seven, via authorized `chat_read` gateway. Her requested trade-offs were applied: unidirectional-but-dual-linkable edges, hybrid autonomous warming, and stored candidate insights.
 
 ---
@@ -124,21 +124,30 @@ The capability is disabled by default and must be explicitly enabled by the owne
 - `./gradlew :app:compileDebugUnitTestKotlin` — successful.
 - `./gradlew :app:testDebugUnitTest` — successful.
 - `./gradlew :app:assembleDebug` — successful.
-- `./gradlew :app:lintDebug` — started but did not complete within the available time budget; no lint result was captured.
+- `./gradlew :app:lintDebug` — completed successfully (exit 0).
 
 Synthetic tests added:
 - `AssociativeMemoryTest.associativeContextWarmingDefaultsDisabled`
 - `AssociativeMemoryTest.memoryAssociationRelationTypesAreConstrained`
+- `BackupAssociativeRoundTripTest.associativeRecordsSurviveJsonRoundTrip`
+- `BackupAssociativeRoundTripTest.v2BundleWithoutAssociativeFieldsParsesWithEmptyLists`
+- `ManifestArchiveDurabilityTest.atomicGzipWriterProducesReadableDurableFile`
+
+Additional work in this follow-up pass:
+- Exposed `associativeContextWarmingEnabled` in the Settings UI (disabled by default).
+- Extended backup schema to v3 to carry `memory_associations` and `candidate_insights`.
+- Hardened `AtomicGzipArchiveWriter` so a failed `fsync` no longer discards a valid archive.
 
 ---
 
 ## 8. Limitations
 
-- The new associative and insight tables are not yet exposed in backup/restore serialization. A future backup schema revision should include them.
+- Backup/restore now includes `memory_associations` and `candidate_insights` (JSON schema v3, backward-compatible with v1/v2 bundles that omit them). Restore is non-destructive and preserves existing live-row review/provenance state on ID collision.
 - Context warming is heuristic and token-based; it is not semantic search.
 - Candidate insights are stored locally only and are not promoted automatically.
 - `memory_read` resolves exact or prefix IDs but does not implement paged full-body reads beyond `offset`/`maxChars`.
-- Lint analysis was not completed.
+- Lint analysis completed successfully.
+- Deep Room-level regression tests (pagination beyond 100 rows, quarantine exclusion, temporal ordering, budget enforcement) are not yet added; the project has no Room testing dependency, so these would require instrumented tests. Pure-JVM coverage exists for entity shape, backup round-trip, and archive durability.
 
 ---
 

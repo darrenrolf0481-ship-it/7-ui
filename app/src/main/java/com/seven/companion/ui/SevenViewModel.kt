@@ -264,6 +264,10 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         app.settingsManager.setAllowAiAvatarControl(enabled)
     }
 
+    fun setAssociativeContextWarmingEnabled(enabled: Boolean) {
+        app.settingsManager.setAssociativeContextWarmingEnabled(enabled)
+    }
+
     fun clearPendingSnapshot() {
         _pendingSnapshot.value = null
     }

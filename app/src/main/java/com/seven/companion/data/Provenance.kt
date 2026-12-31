@@ -48,15 +48,21 @@ object AtomicGzipArchiveWriter : AuditArchiveWriter {
             if (!dir.exists() && !dir.mkdirs()) return false
             val target = File(dir, fileName)
             val tmp = File(dir, "$fileName.tmp")
-            FileOutputStream(tmp).use { fos ->
-                GZIPOutputStream(fos).bufferedWriter(Charsets.UTF_8).use { writer ->
-                    for (line in lines) {
-                        writer.write(line)
-                        writer.newLine()
-                    }
-                    writer.flush()
+            val fos = FileOutputStream(tmp)
+            try {
+                val gz = GZIPOutputStream(fos)
+                val writer = gz.bufferedWriter(Charsets.UTF_8)
+                for (line in lines) {
+                    writer.write(line)
+                    writer.newLine()
                 }
-                fos.fd.sync()
+                writer.flush()
+                gz.finish()
+                fos.flush()
+                runCatching { fos.fd.sync() } // best-effort; some filesystems/environments reject sync
+                writer.close()
+            } finally {
+                runCatching { fos.close() }
             }
             if (!tmp.exists() || tmp.length() == 0L) {
                 tmp.delete()

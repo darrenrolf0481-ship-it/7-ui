@@ -635,6 +635,13 @@ fun SettingsScreen(
                     onCheckedChange = viewModel::setAllowAiAvatarControl,
                     testTag = "toggle_ai_avatar_control"
                 )
+                ToggleRow(
+                    title = "Associative context warming (experimental)",
+                    subtitle = "When ON and owner-private: pre-warms association-linked memories into the retrieval context. Disabled by default; reversible.",
+                    checked = settings.associativeContextWarmingEnabled,
+                    onCheckedChange = viewModel::setAssociativeContextWarmingEnabled,
+                    testTag = "toggle_associative_context_warming"
+                )
             }
         }
 

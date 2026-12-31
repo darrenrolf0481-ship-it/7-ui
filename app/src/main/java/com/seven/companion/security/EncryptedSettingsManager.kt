@@ -445,6 +445,11 @@ class EncryptedSettingsManager(
         refresh()
     }
 
+    fun setAssociativeContextWarmingEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_ASSOCIATIVE_CONTEXT_WARMING, enabled)
+        refresh()
+    }
+
     fun saveAvatarConfigJson(json: String) {
         store.putString(KEY_AVATAR_CONFIG_JSON, json)
         refresh()

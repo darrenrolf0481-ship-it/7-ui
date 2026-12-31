@@ -52,6 +52,35 @@ data class BackupDreamLogRecord(
     val quarantineReason: String? = null
 )
 
+data class BackupMemoryAssociationRecord(
+    val id: Long = 0L,
+    val fromMemoryId: String,
+    val toMemoryId: String,
+    val relationType: String,
+    val confidence: Float = 0.5f,
+    val sourceTurnId: String? = null,
+    val note: String = "",
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val provenance: String? = null,
+    val isInvalidated: Boolean = false,
+    val invalidatedAtMs: Long? = null,
+    val invalidationReason: String? = null
+)
+
+data class BackupCandidateInsightRecord(
+    val id: Long = 0L,
+    val title: String,
+    val summary: String,
+    val contributingMemoryIds: String,
+    val status: String = "CANDIDATE",
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val provenance: String? = null,
+    val reviewedAtMs: Long? = null,
+    val reviewDecision: String? = null
+)
+
 data class BackupDocumentRecord(
     val id: String,
     val fileName: String,
@@ -77,10 +106,13 @@ data class SevenBackupBundle(
     val memories: List<BackupMemoryRecord>,
     val journals: List<BackupJournalRecord>,
     val dreamLogs: List<BackupDreamLogRecord> = emptyList(),
-    val documents: List<BackupDocumentRecord> = emptyList()
+    val documents: List<BackupDocumentRecord> = emptyList(),
+    // Schema v3: associative memory edges and candidate insights.
+    val memoryAssociations: List<BackupMemoryAssociationRecord> = emptyList(),
+    val candidateInsights: List<BackupCandidateInsightRecord> = emptyList()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
         const val MIN_SUPPORTED_SCHEMA_VERSION = 1
     }
 }
@@ -128,7 +160,9 @@ object BackupSerializer {
         journals: List<JournalEntity>,
         now: Instant = Instant.now(),
         dreamLogs: List<DreamLogEntity> = emptyList(),
-        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
+        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList(),
+        memoryAssociations: List<MemoryAssociationEntity> = emptyList(),
+        candidateInsights: List<CandidateInsightEntity> = emptyList()
     ): SevenBackupBundle = SevenBackupBundle(
         schemaVersion = SevenBackupBundle.CURRENT_SCHEMA_VERSION,
         exportedAtIso = now.toString(),
@@ -194,6 +228,37 @@ object BackupSerializer {
                 quarantinedAt = doc.quarantinedAt,
                 quarantineReason = doc.quarantineReason
             )
+        },
+        memoryAssociations = memoryAssociations.map {
+            BackupMemoryAssociationRecord(
+                id = it.id,
+                fromMemoryId = it.fromMemoryId,
+                toMemoryId = it.toMemoryId,
+                relationType = it.relationType,
+                confidence = it.confidence,
+                sourceTurnId = it.sourceTurnId,
+                note = it.note,
+                createdAtMs = it.createdAtMs,
+                updatedAtMs = it.updatedAtMs,
+                provenance = it.provenance,
+                isInvalidated = it.isInvalidated,
+                invalidatedAtMs = it.invalidatedAtMs,
+                invalidationReason = it.invalidationReason
+            )
+        },
+        candidateInsights = candidateInsights.map {
+            BackupCandidateInsightRecord(
+                id = it.id,
+                title = it.title,
+                summary = it.summary,
+                contributingMemoryIds = it.contributingMemoryIds,
+                status = it.status,
+                createdAtMs = it.createdAtMs,
+                updatedAtMs = it.updatedAtMs,
+                provenance = it.provenance,
+                reviewedAtMs = it.reviewedAtMs,
+                reviewDecision = it.reviewDecision
+            )
         }
     )
 
@@ -254,7 +319,9 @@ object BackupSerializer {
         journals: List<JournalEntity>,
         now: Instant = Instant.now(),
         dreamLogs: List<DreamLogEntity> = emptyList(),
-        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList()
+        documents: List<Pair<DocumentEntity, ByteArray?>> = emptyList(),
+        memoryAssociations: List<MemoryAssociationEntity> = emptyList(),
+        candidateInsights: List<CandidateInsightEntity> = emptyList()
     ): ObsidianExportTree {
         val docs = documents.map { it.first }
         val names = docs.map { externalDocumentFilename(it).lowercase() }
@@ -264,10 +331,10 @@ object BackupSerializer {
         val canInline = docs.isNotEmpty() && canEmbedDocuments(docs) &&
             documents.all { (doc, bytes) -> bytes?.size?.toLong() == doc.byteSize }
         val inlineJson = if (canInline) {
-            toJson(createBundle(memories, journals, now, dreamLogs, documents))
+            toJson(createBundle(memories, journals, now, dreamLogs, documents, memoryAssociations, candidateInsights))
                 .takeIf { it.utf8Size() <= MAX_INLINE_JSON_BYTES }
         } else null
-        val jsonContent = inlineJson ?: toJson(createBundle(memories, journals, now, dreamLogs, docs.map { it to null }))
+        val jsonContent = inlineJson ?: toJson(createBundle(memories, journals, now, dreamLogs, docs.map { it to null }, memoryAssociations, candidateInsights))
         require(jsonContent.utf8Size() <= MAX_IMPORT_BYTES) {
             "Backup text and metadata exceed the 10 MB import limit. No backup was written."
         }
