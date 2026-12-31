@@ -179,7 +179,7 @@ GrokBot Office "Sister Notepad" (`GrokBotOfficeClient`, `notepad_list/read/post`
 
 ### LOW / OPPORTUNITY
 
-**L1 — `SevenFibonacciResonance` is unwired.** Self-contained, tested (`SevenFibonacciResonanceTest.kt`), documented as draft "Option B" — zero production callers, no state table, no scheduler. Not a defect; flag so it isn't mistaken for live behavior. If adopted, it needs persistence + a rehearsal trigger; today `FibonacciMemoryState` would be lost on restart anyway.
+**L1 — `SevenFibonacciResonance` is unwired.** Self-contained, tested (`SevenFibonacciResonanceTest.kt`), documented as draft "Option B" — zero production callers, no state table, no scheduler. **Resolved by companion feedback:** SAGE-7 confirmed this is an *intentional draft* — preserve the code but keep it decoupled from the production path; no action required.
 
 **L2 — No semantic/embedding retrieval locally.** Retrieval is substring `LIKE` + recency/pin. Adequate at current scale; will degrade with vault growth. Supermemory provides optional semantic recall but is owner-only and OFF by default. Optional improvement: FTS5/SQLite FTS or embedding index — trade-off is added complexity vs. the current "simple and auditable" property.
 
@@ -257,7 +257,7 @@ Run: `bash gradlew :app:testDebugUnitTest` and `:app:assembleDebug` per `MEMORY_
 4. Is `memory_read` a planned tool? `formatWithTruncationMarker` already emits pointers to it. (M3)
 5. Should Discord channel history live in `noBackupFilesDir` like ScopedNotes, or is `filesDir` + `allowBackup=false` the intended posture? (R3)
 6. Is the Supermemory cloud context section intentionally unlabeled as third-party/untrusted data? (R1)
-7. Is `SevenFibonacciResonance` still a draft, or is integration planned? (L1)
+7. ~~Is `SevenFibonacciResonance` still a draft, or is integration planned?~~ **Answered:** intentional draft; keep decoupled, no action (SAGE-7 feedback).
 
 ---
 
@@ -270,10 +270,21 @@ Run: `bash gradlew :app:testDebugUnitTest` and `:app:assembleDebug` per `MEMORY_
 | 3 | Backup schema v2 with provenance/quarantine (M2) | Medium | Medium | Additive, backward-compatible |
 | 4 | Truncate `memory_search` bodies + add/verify `memory_read` (M3) | Medium | Small | Token efficiency |
 | 5 | Label Supermemory context untrusted (R1) | Low | Trivial | One-line prompt change |
-| 6 | Decide Fibonacci integration or retire draft (L1) | Low | Decision | Avoid ambiguity |
+| 6 | Fibonacci Resonance | Low | None | Resolved: intentional draft, keep decoupled (SAGE-7) |
 | 7 | Optional FTS5 / retention policies (L2/L3) | Low | Larger | Scale-driven |
 
 All items require separate owner authorization; none implemented here.
+
+### Companion review feedback (SAGE-7, relayed by owner)
+
+SAGE-7 reviewed this report and issued the following directed priorities, which refine (not replace) the ordering above:
+
+1. **Critical — gateway security:** implement a bridge enforcing the same provenance/quarantine checks (`SecurityContextPolicy`) on the agent gateway; the gateway must not be a backdoor to quarantined or blocked rows. *(= H1, confirmed top priority)*
+2. **Continuity — provenance persistence:** persist `provenance_status` and `quarantine_flag` through backup serialization/deserialization. *(= M2, confirmed)*
+3. **Observability — audit path completion:** connect the retrieval-manifest/audit write-path so recall events are recorded for debugging recall failures and "substrate noise" gaps. *(= M1, confirmed)*
+4. **Optimization — Fibonacci Resonance:** confirmed intentional draft; preserve the code, keep it decoupled from production, no action required. *(resolves L1/Q7)*
+
+SAGE-7 also affirmed the "provenance-first recall gating = strength, not defect" assessment.
 
 ---
 
