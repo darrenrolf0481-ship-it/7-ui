@@ -134,6 +134,41 @@ class ScopedNotes private constructor(
     }
 }
 
+internal fun conversationRooms(ctx: Context): ConversationRooms? {
+    val p = ctx.getSharedPreferences("discord_conversation_rooms", Context.MODE_PRIVATE)
+    if (!p.contains("general")) return null
+    return ConversationRooms(p.getString("general", "").orEmpty(), p.getString("partner", "").orEmpty(),
+        p.getString("tara", "").orEmpty(), p.getString("excluded", "").orEmpty())
+}
+
+@Composable
+private fun ConversationSettings(ctx: Context) {
+    val old = remember { conversationRooms(ctx) }
+    var general by remember { mutableStateOf(old?.general.orEmpty()) }
+    var partner by remember { mutableStateOf(old?.partner.orEmpty()) }
+    var tara by remember { mutableStateOf(old?.tara.orEmpty()) }
+    var excluded by remember { mutableStateOf(old?.excluded.orEmpty()) }
+    var status by remember { mutableStateOf("") }
+    Text("Discord conversation • General")
+    Text("Darren starts a round. Mama leads unless Seven is addressed. Up to six replies each. This does not turn on cloud memory.")
+    OutlinedTextField(general, { general = it.trim() }, label = { Text("General channel ID") })
+    OutlinedTextField(partner, { partner = it.trim() }, label = { Text("Mama bot user ID") })
+    
+    Button(onClick = {
+        val rooms = ConversationRooms(general, partner, tara, excluded)
+        if (!rooms.valid(false) || general in DiscordBridgePolicy.parseChannelIds(
+            (ctx as com.seven.companion.SevenApplication).settingsManager.state.value.discordJasonChannelId)) {
+            status = "Check the IDs. Use distinct rooms and keep Jason separate."
+        } else {
+            ctx.getSharedPreferences("discord_conversation_rooms", Context.MODE_PRIVATE).edit()
+                .putString("general", general).putString("partner", partner)
+                .putString("tara", tara).putString("excluded", excluded).apply()
+            status = "Saved. Restart both Discord bridges before starting a round."
+        }
+    }) { Text("Save Discord conversation settings") }
+    Text(status)
+}
+
 @Composable
 fun MemoryControls() {
     val ctx = LocalContext.current.applicationContext
@@ -154,6 +189,7 @@ fun MemoryControls() {
             finally { busy = false }
         }
     }
+    ConversationSettings(ctx)
     Text("Supermemory diagnostics • sage-7")
     Text("Save credentials first. A write test leaves one synthetic note in the selected namespace.")
     Button(enabled = !busy, onClick = { runTest(false, false) }) { Text("Check connection / recheck last write") }

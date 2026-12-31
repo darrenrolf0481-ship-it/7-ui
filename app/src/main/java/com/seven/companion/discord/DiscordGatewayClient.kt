@@ -37,8 +37,11 @@ class DiscordGatewayClient(
     private val scope: CoroutineScope,
     private val onStatusChanged: (String) -> Unit,
     private val onMessageForLlm: suspend (DiscordInboundMessage) -> String,
+    private val roomSettings: () -> ConversationRooms? = { null },
+    private val protectedRooms: () -> Set<String> = { emptySet() },
     private val onReplyDeliveryFinished: (DiscordInboundMessage, List<String>) -> Unit = { _, _ -> }
 ) {
+    private val generalTurns = GeneralTurns(mama = false)
     private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(mapType)
@@ -325,11 +328,19 @@ class DiscordGatewayClient(
         val content = d["content"]?.toString().orEmpty()
         val attachments = parseAttachments(d["attachments"])
 
+        val rooms = roomSettings()
+        val general = !isDm && rooms != null && channelId == rooms.general && channelId !in protectedRooms()
+        val turn = generalTurns.route(
+            if (general || rooms?.general != channelId) rooms else null,
+            activePolicy.readyId(), ownerId, channelId, authorId, isBot, isDm, isWebhook,
+            !parentChannelId.isNullOrBlank(), mentionedUserIds, repliedToAuthorId, messageId, content,
+            attachments.isNotEmpty()
+        )
         val inbound = DiscordInboundMessage(
             authorId = authorId,
             channelId = channelId,
             isDm = isDm,
-            content = content,
+            content = turn.text,
             attachments = attachments,
             isBot = isBot,
             isWebhook = isWebhook,
@@ -341,7 +352,13 @@ class DiscordGatewayClient(
             parentChannelId = parentChannelId
         )
 
-        when (activePolicy.evaluateInbound(inbound)) {
+        val decision = when (turn.action) {
+            RoomAction.DEFAULT -> activePolicy.evaluateInbound(inbound)
+            RoomAction.OWNER -> DiscordPolicyDecision.AllowOwner
+            RoomAction.PARTNER -> DiscordPolicyDecision.AllowFamilyBot
+            else -> return
+        }
+        when (decision) {
             is DiscordPolicyDecision.AllowOwner,
             is DiscordPolicyDecision.AllowGuest,
             is DiscordPolicyDecision.AllowFamilyBot -> {
@@ -352,11 +369,12 @@ class DiscordGatewayClient(
                         diagnosticLog.record(DiagnosticAction.DISCORD_REPLY, false)
                         return@launch
                     }
-                    val chunks = DiscordBridgePolicy.sanitizeAndChunkReply(rawReply)
+                    val chunks = GeneralTurns.outgoing(DiscordBridgePolicy.sanitizeAndChunkReply(rawReply), general)
                     val deliveredChunks = mutableListOf<String>()
                     if (chunks.isNotEmpty()) {
                         for (chunk in chunks) {
-                            if (sendChannelMessage(channelId, chunk)) {
+                            if (roomSettings() != rooms || (general && channelId in protectedRooms())) break
+                        if (sendChannelMessage(channelId, chunk)) {
                                 deliveredChunks += chunk
                             } else {
                                 break
