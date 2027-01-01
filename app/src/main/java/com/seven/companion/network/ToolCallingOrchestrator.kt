@@ -667,7 +667,6 @@ class ToolCallingOrchestrator(
         audience: MemoryAudience = MemoryAudience.OWNER_PRIVATE,
         conversationIdentity: com.seven.companion.discord.ConversationIdentity? = null,
         notes: com.seven.companion.discord.ScopedNotes? = null,
-        allowEmptyReply: Boolean = false,
         onProgress: (AgentStepProgress) -> Unit = {}
     ): Result<OrchestratorResult> {
         val discoveredMcpTools = if (settings.mcpEnabled) {
@@ -793,7 +792,7 @@ class ToolCallingOrchestrator(
 
                 return Result.success(
                     OrchestratorResult(
-                        finalText = if (allowEmptyReply) cleaned else cleaned.ifBlank { "No text response returned." },
+                        finalText = cleaned.ifBlank { "No text response returned." },
                         roundsExecuted = roundsExecuted,
                         toolsExecuted = executedToolNames,
                         resolvedModel = lastResolvedModel,

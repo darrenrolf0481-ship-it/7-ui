@@ -370,10 +370,24 @@ class DiscordGatewayClient(
                         return@launch
                     }
                     val sanitizedChunks = DiscordBridgePolicy.sanitizeAndChunkReply(rawReply)
+                    if (sanitizedChunks.isEmpty()) {
+                        DiscordContinuityDiagnostics.record(
+                            stage = "DELIVERY",
+                            status = "EMPTY_REPLY",
+                            channelId = channelId,
+                            speakerId = authorId,
+                            isDm = isDm,
+                            detail = "rem=${generalTurns.turnsRemaining()}"
+                        )
+                        onReplyDeliveryFinished(inbound, emptyList())
+                        return@launch
+                    }
                     val replyOutcome = DiscordReplyOutcome.parse(sanitizedChunks.joinToString("\n"))
                     if (replyOutcome is DiscordReplyOutcome.NoReply) {
-                        if (general) {
-                            generalTurns.concludeExchange()
+                        val concluded = if (general) {
+                            generalTurns.concludeExchange(turn.exchangeId)
+                        } else {
+                            false
                         }
                         DiscordContinuityDiagnostics.record(
                             stage = "DELIVERY",
@@ -381,7 +395,7 @@ class DiscordGatewayClient(
                             channelId = channelId,
                             speakerId = authorId,
                             isDm = isDm,
-                            detail = "concluded=$general rem=${generalTurns.turnsRemaining()}"
+                            detail = "concluded=$concluded stale=${general && !concluded} rem=${generalTurns.turnsRemaining()}"
                         )
                         onReplyDeliveryFinished(inbound, emptyList())
                         return@launch
