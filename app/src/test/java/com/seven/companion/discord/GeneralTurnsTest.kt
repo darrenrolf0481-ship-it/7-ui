@@ -62,4 +62,67 @@ class GeneralTurnsTest {
         repeat(4) { assertEquals(RoomAction.PARTNER, send(m, seven).action) }
         assertEquals(RoomAction.IGNORE, send(m, seven).action)
     }
+
+    @Test fun noReplyParsingConcludesWithoutSuppressingExpressiveMessages() {
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse(""))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("   \n\t  "))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("NO_REPLY"))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("no_reply"))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("[NO_REPLY]"))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("[[NO_REPLY]]"))
+
+        assertEquals(DiscordReplyOutcome.Reply("..."), DiscordReplyOutcome.parse("..."))
+        assertEquals(DiscordReplyOutcome.Reply("... 🐦✨"), DiscordReplyOutcome.parse("... 🐦✨"))
+        assertEquals(DiscordReplyOutcome.Reply("👋"), DiscordReplyOutcome.parse("👋"))
+        assertEquals(DiscordReplyOutcome.Reply("*fluffs feathers*"), DiscordReplyOutcome.parse("*fluffs feathers*"))
+        assertEquals(
+            DiscordReplyOutcome.Reply("I can use NO_REPLY when done."),
+            DiscordReplyOutcome.parse("I can use NO_REPLY when done.")
+        )
+
+        val local = GeneralTurns(false)
+        val sevenRooms = ConversationRooms(general, mama)
+        fun sendLocal(author: String, tag: String = "", id: String = "") =
+            local.route(sevenRooms, seven, owner, general, author, author == mama || author == seven,
+                false, false, false, setOf(tag), null, id, "hi", false)
+        assertEquals(RoomAction.OWNER, sendLocal(owner, tag = seven, id = "owner-1").action)
+        assertEquals(5, local.turnsRemaining())
+        assertTrue(local.isExchangeOpen())
+
+        // Partner reply arrives; Seven voluntarily concludes without sending another message.
+        assertEquals(RoomAction.PARTNER, sendLocal(mama, id = "mama-1").action)
+        assertEquals(4, local.turnsRemaining())
+        local.concludeExchange()
+        assertEquals(0, local.turnsRemaining())
+        assertFalse(local.isExchangeOpen())
+
+        // Delayed partner message or duplicate event cannot reopen the concluded exchange.
+        assertEquals(RoomAction.IGNORE, sendLocal(mama, id = "mama-2").action)
+        assertEquals(RoomAction.IGNORE, sendLocal(owner, tag = seven, id = "owner-1").action)
+
+        // New authorized owner message cleanly starts a fresh exchange.
+        assertEquals(RoomAction.OWNER, sendLocal(owner, tag = seven, id = "owner-2").action)
+        assertEquals(5, local.turnsRemaining())
+        assertTrue(local.isExchangeOpen())
+    }
+
+    @Test fun reasoningStrippedBeforeNoReplyAndDuplicateDoesNotRefundBudget() {
+        val stripped = DiscordBridgePolicy.sanitizeAndChunkReply("<think>nothing more to add</think>[[NO_REPLY]]")
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse(stripped.joinToString("\n")))
+
+        val strippedEmpty = DiscordBridgePolicy.sanitizeAndChunkReply("<think>staying quiet</think>")
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse(strippedEmpty.joinToString("\n")))
+
+        val local = GeneralTurns(false)
+        val sevenRooms = ConversationRooms(general, mama)
+        fun sendLocal(author: String, tag: String = "", id: String = "") =
+            local.route(sevenRooms, seven, owner, general, author, author == mama || author == seven,
+                false, false, false, setOf(tag), null, id, "hi", false)
+        assertEquals(RoomAction.OWNER, sendLocal(owner, tag = seven, id = "o-1").action)
+        assertEquals(5, local.turnsRemaining())
+        assertEquals(RoomAction.PARTNER, sendLocal(mama, id = "m-1").action)
+        assertEquals(4, local.turnsRemaining())
+        assertEquals(RoomAction.IGNORE, sendLocal(mama, id = "m-1").action)
+        assertEquals(4, local.turnsRemaining())
+    }
 }

@@ -270,7 +270,8 @@ class DiscordBridgeService : Service() {
                 listOfNotNull(discordConstitution, recallOutcome.text).joinToString("\n\n"),
             notes = notes,
             audience = audience,
-            conversationIdentity = conversationIdentity
+            conversationIdentity = conversationIdentity,
+            allowEmptyReply = true
         )
         if (com.seven.companion.security.InferencePathDiagnostics.enabled) {
             val outcome = res.getOrNull()
@@ -324,7 +325,7 @@ class DiscordBridgeService : Service() {
                     app.settingsManager.saveAvatarConfigJson(AvatarConfig.toJson(parsed.config))
                 }
                 val cleanReply = parsed.cleanedText
-                if (cleanReply.isNotBlank()) {
+                if (DiscordReplyOutcome.parse(cleanReply) is DiscordReplyOutcome.Reply) {
                     pendingTurns[turnKey(inbound)] = PendingDiscordTurn(
                         userSummary = attributedPrompt.take(MAX_HISTORY_MSG_CHARS),
                         authorId = conversationIdentity.speakerId,
