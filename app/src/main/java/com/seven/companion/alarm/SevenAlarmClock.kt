@@ -269,9 +269,13 @@ object SevenAlarmClock {
                     null
                 } else {
                     val settings = app.settingsManager.state.value
-                    val apiKey = app.settingsManager.getLlmApiKey()
-                    val validEndpoint = EndpointValidator.validateEndpointUrl(settings.llmEndpoint) is ValidationResult.Valid
-                    if (!validEndpoint || settings.llmModel.isBlank() || apiKey.isBlank()) {
+                    val apiKey = app.settingsManager.getActiveLlmApiKey()
+                    val activeEndpoint = settings.activeLlmEndpoint
+                    val activeModel = settings.activeLlmModel
+                    val validEndpoint = EndpointValidator.validateEndpointUrl(activeEndpoint) is ValidationResult.Valid
+                    val hasAuth = apiKey.isNotBlank() ||
+                        com.seven.companion.network.OpenAiEndpointResolver.isLoopbackHttpEndpoint(activeEndpoint)
+                    if (!validEndpoint || activeModel.isBlank() || !hasAuth) {
                         null
                     } else {
                         val messages = listOf(
@@ -282,8 +286,8 @@ object SevenAlarmClock {
                             LlmTurnMessage(role = "user", content = prompt)
                         )
                         app.llmClient.complete(
-                            endpoint = settings.llmEndpoint,
-                            model = settings.llmModel,
+                            endpoint = activeEndpoint,
+                            model = activeModel,
                             apiKey = apiKey,
                             messages = messages,
                             tools = emptyList()

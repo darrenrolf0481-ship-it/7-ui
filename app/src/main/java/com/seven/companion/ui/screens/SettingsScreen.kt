@@ -60,11 +60,15 @@ import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.network.EistTtsClient
 import com.seven.companion.security.AppSettingsSnapshot
+import com.seven.companion.security.LlmProvider
 import com.seven.companion.security.WebSearchProvider
 import com.seven.companion.sensors.BiometricVoiceModulator
 import com.seven.companion.sensors.HapticPulsePattern
 import com.seven.companion.ui.SevenViewModel
 import com.seven.companion.ui.components.FeatherDivider
+import com.seven.companion.ui.components.LlmProviderSelectorRow
+import com.seven.companion.ui.components.OmniRouteSection
+import com.seven.companion.ui.components.OpenAiCompatibleSection
 import com.seven.companion.ui.components.PigeonCrestEmblem
 import com.seven.companion.ui.theme.AppThemeMode
 import com.seven.companion.ui.theme.LocalSevenColors
@@ -92,6 +96,12 @@ fun SettingsScreen(
     val sensorTransient by viewModel.sensorTransientStatus.collectAsStateWithLifecycle()
     val eistStatus by viewModel.eistStatusMessage.collectAsStateWithLifecycle()
     val isTestingEist by viewModel.isTestingEist.collectAsStateWithLifecycle()
+    val discoveredModels by viewModel.discoveredModels.collectAsStateWithLifecycle()
+    val modelsDiscoveryStatus by viewModel.modelsDiscoveryStatus.collectAsStateWithLifecycle()
+    val isDiscoveringModels by viewModel.isDiscoveringModels.collectAsStateWithLifecycle()
+    val isVerifyingEndpoint by viewModel.isVerifyingEndpoint.collectAsStateWithLifecycle()
+    val endpointVerifyStatus by viewModel.endpointVerifyStatus.collectAsStateWithLifecycle()
+    val endpointVerifyOk by viewModel.endpointVerifyOk.collectAsStateWithLifecycle()
     val liveBioVoice by viewModel.liveBioVoiceSnapshot.collectAsStateWithLifecycle()
     val discordStatus by viewModel.discordBridgeStatus.collectAsStateWithLifecycle()
     val presenceRunning by viewModel.presenceRunning.collectAsStateWithLifecycle()
@@ -110,6 +120,16 @@ fun SettingsScreen(
     var openRouterVideoEndpointUrl by remember(settings.openRouterVideoEndpointUrl) { mutableStateOf(settings.openRouterVideoEndpointUrl) }
     var openRouterVideoModelId by remember(settings.openRouterVideoModelId) { mutableStateOf(settings.openRouterVideoModelId) }
     var llmApiKeyInput by remember { mutableStateOf("") }
+
+    var openAiCompatEndpoint by remember(settings.openAiCompatEndpoint) { mutableStateOf(settings.openAiCompatEndpoint) }
+    var openAiCompatModel by remember(settings.openAiCompatModel) { mutableStateOf(settings.openAiCompatModel) }
+    var openAiCompatFallbackModels by remember(settings.openAiCompatFallbackModels) { mutableStateOf(settings.openAiCompatFallbackModels) }
+    var openAiCompatApiKeyInput by remember { mutableStateOf("") }
+
+    var omniRouteEndpoint by remember(settings.omniRouteEndpoint) { mutableStateOf(settings.omniRouteEndpoint) }
+    var omniRouteModel by remember(settings.omniRouteModel) { mutableStateOf(settings.omniRouteModel) }
+    var omniRouteFallbackModels by remember(settings.omniRouteFallbackModels) { mutableStateOf(settings.omniRouteFallbackModels) }
+    var omniRouteApiKeyInput by remember { mutableStateOf("") }
 
     var supermemoryNamespace by remember(settings.supermemoryNamespace) { mutableStateOf(settings.supermemoryNamespace) }
     var supermemoryKeyInput by remember { mutableStateOf("") }
@@ -487,9 +507,16 @@ fun SettingsScreen(
             }
         }
 
-        // 3. LLM Endpoint & Encrypted Key Config
+        // 3. LLM Endpoint & Encrypted Key Config (OpenRouter / OpenAI-Compatible / OmniRoute)
         item {
-            SettingsPanel("LLM ENDPOINT (ENCRYPTED KEYSTORE)", colors.primary) {
+            SettingsPanel("LLM PROVIDER & OMNIROUTE (ENCRYPTED)", colors.primary) {
+                LlmProviderSelectorRow(
+                    selectedProvider = settings.llmProvider,
+                    settings = settings,
+                    onSelectProvider = viewModel::setLlmProvider
+                )
+                when (settings.llmProvider) {
+                    LlmProvider.OPENROUTER -> {
                 OutlinedTextField(
                     value = llmEndpoint,
                     onValueChange = { llmEndpoint = it },
@@ -606,6 +633,88 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("clear_llm_key_button")
                     ) {
                         Text("Remove saved LLM API key", color = colors.error)
+                    }
+                }
+                    }
+                    LlmProvider.OPENAI_COMPATIBLE -> {
+                        OpenAiCompatibleSection(
+                            endpoint = openAiCompatEndpoint,
+                            onEndpointChange = { openAiCompatEndpoint = it },
+                            model = openAiCompatModel,
+                            onModelChange = { openAiCompatModel = it },
+                            fallbackModels = openAiCompatFallbackModels,
+                            onFallbackModelsChange = { openAiCompatFallbackModels = it },
+                            apiKeyInput = openAiCompatApiKeyInput,
+                            onApiKeyInputChange = { openAiCompatApiKeyInput = it },
+                            hasSavedKey = settings.hasOpenAiCompatApiKey,
+                            maskedSavedKey = settings.maskedOpenAiCompatApiKey,
+                            isDiscovering = isDiscoveringModels,
+                            discoveryStatus = modelsDiscoveryStatus,
+                            discoveredModels = discoveredModels,
+                            onDiscoverModels = {
+                                viewModel.discoverModels(
+                                    provider = LlmProvider.OPENAI_COMPATIBLE,
+                                    endpointDraft = openAiCompatEndpoint,
+                                    apiKeyDraft = openAiCompatApiKeyInput
+                                )
+                            },
+                            isVerifying = isVerifyingEndpoint,
+                            verifyStatus = endpointVerifyStatus,
+                            verifyOk = endpointVerifyOk,
+                            onVerifyEndpoint = {
+                                viewModel.verifyOpenAiCompatEndpoint(
+                                    endpointDraft = openAiCompatEndpoint,
+                                    modelDraft = openAiCompatModel,
+                                    apiKeyDraft = openAiCompatApiKeyInput
+                                )
+                            },
+                            onSave = {
+                                viewModel.saveOpenAiCompatConfig(
+                                    endpoint = openAiCompatEndpoint,
+                                    model = openAiCompatModel,
+                                    apiKey = openAiCompatApiKeyInput.takeIf { it.isNotBlank() },
+                                    fallbackModels = openAiCompatFallbackModels
+                                )
+                                openAiCompatApiKeyInput = ""
+                            },
+                            onClearSecrets = { showClearSecretsDialog = true },
+                            onClearKey = viewModel::clearOpenAiCompatApiKey
+                        )
+                    }
+                    LlmProvider.OMNIROUTE -> {
+                        OmniRouteSection(
+                            endpoint = omniRouteEndpoint,
+                            onEndpointChange = { omniRouteEndpoint = it },
+                            model = omniRouteModel,
+                            onModelChange = { omniRouteModel = it },
+                            fallbackModels = omniRouteFallbackModels,
+                            onFallbackModelsChange = { omniRouteFallbackModels = it },
+                            apiKeyInput = omniRouteApiKeyInput,
+                            onApiKeyInputChange = { omniRouteApiKeyInput = it },
+                            hasSavedKey = settings.hasOmniRouteApiKey,
+                            maskedSavedKey = settings.maskedOmniRouteApiKey,
+                            isDiscovering = isDiscoveringModels,
+                            discoveryStatus = modelsDiscoveryStatus,
+                            discoveredModels = discoveredModels,
+                            onDiscoverModels = {
+                                viewModel.discoverModels(
+                                    provider = LlmProvider.OMNIROUTE,
+                                    endpointDraft = omniRouteEndpoint,
+                                    apiKeyDraft = omniRouteApiKeyInput
+                                )
+                            },
+                            onSave = {
+                                viewModel.saveOmniRouteConfig(
+                                    endpoint = omniRouteEndpoint,
+                                    model = omniRouteModel,
+                                    apiKey = omniRouteApiKeyInput.takeIf { it.isNotBlank() },
+                                    fallbackModels = omniRouteFallbackModels
+                                )
+                                omniRouteApiKeyInput = ""
+                            },
+                            onClearSecrets = { showClearSecretsDialog = true },
+                            onClearKey = viewModel::clearOmniRouteApiKey
+                        )
                     }
                 }
             }
@@ -1514,7 +1623,7 @@ fun SettingsScreen(
             onDismissRequest = { showClearSecretsDialog = false },
             containerColor = colors.surface,
             title = { Text("Clear All Stored Secrets?", style = MaterialTheme.typography.titleMedium) },
-            text = { Text("This wipes your LLM API key, Supermemory key, Perplexity key, GitHub PAT, MCP token, and Discord Bot token from EncryptedSharedPreferences.") },
+            text = { Text("This wipes your OpenRouter, OpenAI-compatible, OmniRoute, Supermemory, Perplexity, GitHub PAT, MCP token, and Discord Bot token from EncryptedSharedPreferences.") },
             confirmButton = {
                 TextButton(
                     onClick = {

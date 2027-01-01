@@ -617,9 +617,13 @@ object SevenScheduledTaskManager {
 
                 val aiDraft = if (app != null) {
                     val settings = app.settingsManager.state.value
-                    val apiKey = app.settingsManager.getLlmApiKey()
-                    val validUrl = EndpointValidator.validateEndpointUrl(settings.llmEndpoint) is ValidationResult.Valid
-                    if (validUrl && settings.llmModel.isNotBlank() && apiKey.isNotBlank()) {
+                    val apiKey = app.settingsManager.getActiveLlmApiKey()
+                    val activeEndpoint = settings.activeLlmEndpoint
+                    val activeModel = settings.activeLlmModel
+                    val validUrl = EndpointValidator.validateEndpointUrl(activeEndpoint) is ValidationResult.Valid
+                    val hasAuth = apiKey.isNotBlank() ||
+                        com.seven.companion.network.OpenAiEndpointResolver.isLoopbackHttpEndpoint(activeEndpoint)
+                    if (validUrl && activeModel.isNotBlank() && hasAuth) {
                         val sys = "You are Seven running a bounded, draft-only sovereign scheduled task ('${task.title}'). " +
                             "Write a clear, concise plain-text reflection/synthesis (<=180 words). No code blocks."
                         val user = buildString {
@@ -648,8 +652,8 @@ object SevenScheduledTaskManager {
                             }
                         }
                         app.llmClient.complete(
-                            endpoint = settings.llmEndpoint,
-                            model = settings.llmModel,
+                            endpoint = activeEndpoint,
+                            model = activeModel,
                             apiKey = apiKey,
                             messages = listOf(
                                 LlmTurnMessage("system", sys),

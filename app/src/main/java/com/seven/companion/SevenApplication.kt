@@ -12,6 +12,7 @@ import com.seven.companion.data.SevenRepository
 import com.seven.companion.network.EistTtsClient
 import com.seven.companion.network.ExternalToolClients
 import com.seven.companion.network.HttpClientFactory
+import com.seven.companion.network.OmniRouteClient
 import com.seven.companion.network.OpenAiCompatibleLlmClient
 import com.seven.companion.network.SevenToolExecutionBackend
 import com.seven.companion.network.ToolCallingOrchestrator
@@ -51,6 +52,8 @@ class SevenApplication : Application() {
         private set
     lateinit var llmClient: OpenAiCompatibleLlmClient
         private set
+    lateinit var omniRouteClient: OmniRouteClient
+        private set
     lateinit var orchestrator: ToolCallingOrchestrator
         private set
     lateinit var safBackupManager: SafBackupManager
@@ -83,6 +86,7 @@ class SevenApplication : Application() {
         hapticFeedbackManager = HapticFeedbackManager(this, settingsManager, diagnosticLog)
         externalToolClients = ExternalToolClients(httpClient, settingsManager, diagnosticLog)
         llmClient = OpenAiCompatibleLlmClient(httpClient, diagnosticLog)
+        omniRouteClient = OmniRouteClient(httpClient)
 
         brain = SevenBrain(
             scope = appScope,

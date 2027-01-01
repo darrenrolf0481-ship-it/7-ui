@@ -720,8 +720,8 @@ class ToolCallingOrchestrator(
         val startedAtMs = System.currentTimeMillis()
 
         val candidateModels = ModelFallbackRouter.buildCandidateChain(
-            primaryModel = settings.llmModel,
-            fallbackModelsRaw = settings.llmFallbackModels
+            primaryModel = settings.activeLlmModel,
+            fallbackModelsRaw = settings.activeLlmFallbackModels
         )
 
         // Rounds 1..effectiveMaxRounds allow tool calls; final round (effectiveMaxRounds + 1) omits tools to force final text reply.
@@ -748,10 +748,10 @@ class ToolCallingOrchestrator(
                 )
             )
 
-            var lastResolvedModel = settings.llmModel
+            var lastResolvedModel = settings.activeLlmModel
             val response = ModelFallbackRouter.executeWithFallback(candidateModels) { candidateModel ->
                 llmGateway.complete(
-                    endpoint = settings.llmEndpoint,
+                    endpoint = settings.activeLlmEndpoint,
                     model = candidateModel,
                     apiKey = apiKey,
                     messages = workingMessages,
@@ -798,7 +798,7 @@ class ToolCallingOrchestrator(
                         roundsExecuted = roundsExecuted,
                         toolsExecuted = executedToolNames,
                         resolvedModel = lastResolvedModel,
-                        fallbackUsed = lastResolvedModel != settings.llmModel
+                        fallbackUsed = lastResolvedModel != settings.activeLlmModel
                     )
                 )
             }

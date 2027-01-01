@@ -32,9 +32,11 @@ import com.seven.companion.discord.DiscordBridgeService
 import com.seven.companion.network.AgentStepProgress
 import com.seven.companion.network.EistTtsClient
 import com.seven.companion.network.LlmTurnMessage
+import com.seven.companion.network.OpenAiEndpointResolver
 import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.DiagnosticAction
 import com.seven.companion.security.DiagnosticEntry
+import com.seven.companion.security.LlmProvider
 import com.seven.companion.security.ValidationResult
 import com.seven.companion.security.WebSearchProvider
 import com.seven.companion.sensors.BioVoiceSnapshot
@@ -147,6 +149,24 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     private val _isTestingEist = MutableStateFlow(false)
     val isTestingEist: StateFlow<Boolean> = _isTestingEist.asStateFlow()
+
+    private val _discoveredModels = MutableStateFlow<List<String>>(emptyList())
+    val discoveredModels: StateFlow<List<String>> = _discoveredModels.asStateFlow()
+
+    private val _modelsDiscoveryStatus = MutableStateFlow<String?>(null)
+    val modelsDiscoveryStatus: StateFlow<String?> = _modelsDiscoveryStatus.asStateFlow()
+
+    private val _isDiscoveringModels = MutableStateFlow(false)
+    val isDiscoveringModels: StateFlow<Boolean> = _isDiscoveringModels.asStateFlow()
+
+    private val _isVerifyingEndpoint = MutableStateFlow(false)
+    val isVerifyingEndpoint: StateFlow<Boolean> = _isVerifyingEndpoint.asStateFlow()
+
+    private val _endpointVerifyStatus = MutableStateFlow<String?>(null)
+    val endpointVerifyStatus: StateFlow<String?> = _endpointVerifyStatus.asStateFlow()
+
+    private val _endpointVerifyOk = MutableStateFlow<Boolean?>(null)
+    val endpointVerifyOk: StateFlow<Boolean?> = _endpointVerifyOk.asStateFlow()
 
     val liveBioVoiceSnapshot: StateFlow<BioVoiceSnapshot> = BiometricVoiceStateBus.snapshot
 
@@ -355,10 +375,10 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         if (_isSending.value) return false
 
         val snap = app.settingsManager.state.value
-        val apiKey = app.settingsManager.getLlmApiKey()
-        val isLoopback = isLoopbackHttpEndpoint(snap.llmEndpoint)
+        val apiKey = app.settingsManager.getActiveLlmApiKey()
+        val isLoopback = isLoopbackHttpEndpoint(snap.activeLlmEndpoint)
         if (apiKey.isBlank() && !isLoopback) {
-            _chatStatusMessage.value = "Configure an API key in Settings before sending to an HTTPS endpoint."
+            _chatStatusMessage.value = "Configure an API key in Settings for ${snap.llmProvider.displayLabel} before sending to an HTTPS endpoint."
             return false
         }
 
@@ -618,12 +638,8 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
-    private fun isLoopbackHttpEndpoint(endpoint: String): Boolean = try {
-        val uri = java.net.URI(endpoint.trim())
-        uri.scheme?.equals("http", ignoreCase = true) == true && uri.host == "127.0.0.1"
-    } catch (_: Exception) {
-        false
-    }
+    private fun isLoopbackHttpEndpoint(endpoint: String): Boolean =
+        OpenAiEndpointResolver.isLoopbackHttpEndpoint(endpoint)
 
     fun clearChatOnly() {
         viewModelScope.launch {
@@ -853,9 +869,131 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
+    fun setLlmProvider(provider: LlmProvider) {
+        app.settingsManager.setLlmProvider(provider)
+        _discoveredModels.value = emptyList()
+        _modelsDiscoveryStatus.value = null
+        _endpointVerifyStatus.value = null
+        _endpointVerifyOk.value = null
+        _settingsBanner.value = "Active LLM provider switched to ${provider.displayLabel}."
+    }
+
+    fun saveOpenAiCompatConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ) {
+        when (
+            val res = app.settingsManager.saveOpenAiCompatConfig(
+                endpoint = endpoint,
+                model = model,
+                apiKey = apiKey,
+                fallbackModels = fallbackModels
+            )
+        ) {
+            is ValidationResult.Valid -> _settingsBanner.value = "OpenAI-compatible API saved securely."
+            is ValidationResult.Invalid -> _settingsBanner.value = res.reason
+        }
+    }
+
+    fun saveOmniRouteConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ) {
+        when (
+            val res = app.settingsManager.saveOmniRouteConfig(
+                endpoint = endpoint,
+                model = model,
+                apiKey = apiKey,
+                fallbackModels = fallbackModels
+            )
+        ) {
+            is ValidationResult.Valid -> _settingsBanner.value = "OmniRoute gateway configuration saved."
+            is ValidationResult.Invalid -> _settingsBanner.value = res.reason
+        }
+    }
+
+    fun discoverModels(provider: LlmProvider, endpointDraft: String, apiKeyDraft: String) {
+        if (_isDiscoveringModels.value) return
+        val key = apiKeyDraft.trim().ifEmpty {
+            when (provider) {
+                LlmProvider.OPENROUTER -> app.settingsManager.getLlmApiKey()
+                LlmProvider.OPENAI_COMPATIBLE -> app.settingsManager.getOpenAiCompatApiKey()
+                LlmProvider.OMNIROUTE -> app.settingsManager.getOmniRouteApiKey()
+            }
+        }
+        val endpoint = endpointDraft.trim().ifEmpty {
+            when (provider) {
+                LlmProvider.OPENROUTER -> app.settingsManager.state.value.llmEndpoint
+                LlmProvider.OPENAI_COMPATIBLE -> app.settingsManager.state.value.openAiCompatEndpoint
+                LlmProvider.OMNIROUTE -> app.settingsManager.state.value.omniRouteEndpoint
+            }
+        }
+        _isDiscoveringModels.value = true
+        _modelsDiscoveryStatus.value = "Checking /models…"
+        viewModelScope.launch {
+            try {
+                app.omniRouteClient.listModels(endpoint, key)
+                    .onSuccess { result ->
+                        _discoveredModels.value = result.models
+                        _modelsDiscoveryStatus.value = "Connected (${result.models.size} models found)."
+                    }
+                    .onFailure { err ->
+                        _discoveredModels.value = emptyList()
+                        _modelsDiscoveryStatus.value = err.message ?: "Failed to query /models."
+                    }
+            } finally {
+                _isDiscoveringModels.value = false
+            }
+        }
+    }
+
+    fun verifyOpenAiCompatEndpoint(endpointDraft: String, modelDraft: String, apiKeyDraft: String) {
+        if (_isVerifyingEndpoint.value) return
+        val snap = app.settingsManager.state.value
+        val endpoint = endpointDraft.trim().ifEmpty { snap.openAiCompatEndpoint }
+        val model = modelDraft.trim().ifEmpty { snap.openAiCompatModel }
+        val key = apiKeyDraft.trim().ifEmpty { app.settingsManager.getOpenAiCompatApiKey() }
+
+        _isVerifyingEndpoint.value = true
+        _endpointVerifyOk.value = null
+        _endpointVerifyStatus.value = "Verifying chat-completions connectivity…"
+        viewModelScope.launch {
+            try {
+                app.omniRouteClient.verifyConnectivity(endpoint, model, key)
+                    .onSuccess { res ->
+                        val modelNote = res.resolvedModel ?: res.requestedModel
+                        _endpointVerifyOk.value = true
+                        _endpointVerifyStatus.value =
+                            "Verified (HTTP ${res.httpCode} • ${res.latencyMs} ms • model: $modelNote)"
+                    }
+                    .onFailure { err ->
+                        _endpointVerifyOk.value = false
+                        _endpointVerifyStatus.value =
+                            err.message ?: "Endpoint connectivity verification failed."
+                    }
+            } finally {
+                _isVerifyingEndpoint.value = false
+            }
+        }
+    }
+
     fun clearLlmApiKey() {
         app.settingsManager.clearLlmApiKey()
         _settingsBanner.value = "LLM API key removed."
+    }
+
+    fun clearOpenAiCompatApiKey() {
+        app.settingsManager.clearOpenAiCompatApiKey()
+        _settingsBanner.value = "OpenAI-compatible API key removed."
+    }
+
+    fun clearOmniRouteApiKey() {
+        app.settingsManager.clearOmniRouteApiKey()
+        _settingsBanner.value = "OmniRoute API key removed."
     }
 
     fun clearSupermemoryApiKey() {
@@ -888,6 +1026,10 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
 
     fun clearAllSecrets() {
         app.settingsManager.clearSecrets()
+        _discoveredModels.value = emptyList()
+        _modelsDiscoveryStatus.value = null
+        _endpointVerifyStatus.value = null
+        _endpointVerifyOk.value = null
         if (DiscordBridgeService.isRunning.value) {
             DiscordBridgeService.stop(app)
         }

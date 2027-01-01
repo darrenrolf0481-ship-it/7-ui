@@ -205,13 +205,8 @@ fun ChatScreen(
         }
     }
 
-    val isLoopback = try {
-        val uri = java.net.URI(settings.llmEndpoint.trim())
-        uri.scheme?.equals("http", ignoreCase = true) == true && uri.host == "127.0.0.1"
-    } catch (_: Exception) {
-        false
-    }
-    val endpointReady = settings.hasLlmApiKey || isLoopback
+    val isLoopback = com.seven.companion.network.OpenAiEndpointResolver.isLoopbackHttpEndpoint(settings.activeLlmEndpoint)
+    val endpointReady = settings.hasActiveLlmApiKey || isLoopback
     val statusBadgeText = when {
         isSending -> "IN FLIGHT"
         endpointReady -> "AT THE ROOST"

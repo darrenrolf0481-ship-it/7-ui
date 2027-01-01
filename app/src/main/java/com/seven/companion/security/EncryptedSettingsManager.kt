@@ -118,10 +118,50 @@ enum class WebSearchProvider(
     }
 }
 
+enum class LlmProvider(
+    val wireName: String,
+    val displayLabel: String,
+    val shortLabel: String
+) {
+    OPENROUTER(
+        wireName = "openrouter",
+        displayLabel = "OpenRouter (Default)",
+        shortLabel = "OpenRouter"
+    ),
+    OPENAI_COMPATIBLE(
+        wireName = "openai_compatible",
+        displayLabel = "OpenAI-Compatible API",
+        shortLabel = "OpenAI API"
+    ),
+    OMNIROUTE(
+        wireName = "omniroute",
+        displayLabel = "OmniRoute Gateway",
+        shortLabel = "OmniRoute"
+    );
+
+    companion object {
+        fun fromWireOrDefault(raw: String?): LlmProvider {
+            val cleaned = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireName == cleaned } ?: OPENROUTER
+        }
+    }
+}
+
 data class AppSettingsSnapshot(
+    val llmProvider: LlmProvider = LlmProvider.OPENROUTER,
     val llmEndpoint: String = DEFAULT_LLM_ENDPOINT,
     val llmModel: String = DEFAULT_LLM_MODEL,
     val llmFallbackModels: String = DEFAULT_LLM_FALLBACK_MODELS,
+    val openAiCompatEndpoint: String = DEFAULT_OPENAI_COMPAT_ENDPOINT,
+    val openAiCompatModel: String = DEFAULT_OPENAI_COMPAT_MODEL,
+    val openAiCompatFallbackModels: String = "",
+    val hasOpenAiCompatApiKey: Boolean = false,
+    val maskedOpenAiCompatApiKey: String = "",
+    val omniRouteEndpoint: String = DEFAULT_OMNIROUTE_ENDPOINT,
+    val omniRouteModel: String = DEFAULT_OMNIROUTE_MODEL,
+    val omniRouteFallbackModels: String = "",
+    val hasOmniRouteApiKey: Boolean = false,
+    val maskedOmniRouteApiKey: String = "",
     val openRouterAudioEndpointUrl: String = "",
     val openRouterAudioModelId: String = "",
     val openRouterVideoEndpointUrl: String = "",
@@ -198,10 +238,49 @@ data class AppSettingsSnapshot(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColorEnabled: Boolean = false
 ) {
+    val activeLlmEndpoint: String
+        get() = when (llmProvider) {
+            LlmProvider.OPENROUTER -> llmEndpoint
+            LlmProvider.OPENAI_COMPATIBLE -> openAiCompatEndpoint
+            LlmProvider.OMNIROUTE -> omniRouteEndpoint
+        }
+
+    val activeLlmModel: String
+        get() = when (llmProvider) {
+            LlmProvider.OPENROUTER -> llmModel
+            LlmProvider.OPENAI_COMPATIBLE -> openAiCompatModel
+            LlmProvider.OMNIROUTE -> omniRouteModel
+        }
+
+    val activeLlmFallbackModels: String
+        get() = when (llmProvider) {
+            LlmProvider.OPENROUTER -> llmFallbackModels
+            LlmProvider.OPENAI_COMPATIBLE -> openAiCompatFallbackModels
+            LlmProvider.OMNIROUTE -> omniRouteFallbackModels
+        }
+
+    val hasActiveLlmApiKey: Boolean
+        get() = when (llmProvider) {
+            LlmProvider.OPENROUTER -> hasLlmApiKey
+            LlmProvider.OPENAI_COMPATIBLE -> hasOpenAiCompatApiKey
+            LlmProvider.OMNIROUTE -> hasOmniRouteApiKey
+        }
+
+    val maskedActiveLlmApiKey: String
+        get() = when (llmProvider) {
+            LlmProvider.OPENROUTER -> maskedLlmApiKey
+            LlmProvider.OPENAI_COMPATIBLE -> maskedOpenAiCompatApiKey
+            LlmProvider.OMNIROUTE -> maskedOmniRouteApiKey
+        }
+
     companion object {
         const val DEFAULT_LLM_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
         const val DEFAULT_LLM_MODEL = ModelFallbackRouter.DEFAULT_PRIMARY_MODEL
         val DEFAULT_LLM_FALLBACK_MODELS: String = ModelFallbackRouter.DEFAULT_FALLBACK_MODELS_TEXT
+        const val DEFAULT_OPENAI_COMPAT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+        const val DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4o-mini"
+        const val DEFAULT_OMNIROUTE_ENDPOINT = "http://127.0.0.1:20128/v1/chat/completions"
+        const val DEFAULT_OMNIROUTE_MODEL = "auto"
         const val SUPERMEMORY_API_BASE_URL = "https://api.supermemory.ai"
         const val DEFAULT_SUPERMEMORY_NAMESPACE = "sage-7"
         const val DEFAULT_PERPLEXITY_MODEL = "fast"
@@ -230,6 +309,8 @@ class EncryptedSettingsManager(
 
     private fun loadSnapshot(): AppSettingsSnapshot {
         val llmKey = store.getString(KEY_LLM_API_KEY, "")
+        val openAiCompatKey = store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
+        val omniRouteKey = store.getString(KEY_OMNIROUTE_API_KEY, "")
         val eistKey = store.getString(KEY_EIST_TTS_API_KEY, "")
         val supermemoryKey = store.getString(KEY_SUPERMEMORY_API_KEY, "")
         val pplxKey = store.getString(KEY_PERPLEXITY_API_KEY, "")
@@ -242,9 +323,34 @@ class EncryptedSettingsManager(
         com.seven.companion.data.SecurityContextPolicy.setLegacyCoreAllowlist(parsedAllowlist)
 
         return AppSettingsSnapshot(
+            llmProvider = LlmProvider.fromWireOrDefault(
+                store.getString(KEY_LLM_PROVIDER, LlmProvider.OPENROUTER.wireName)
+            ),
             llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
             llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
             llmFallbackModels = store.getString(KEY_LLM_FALLBACK_MODELS, AppSettingsSnapshot.DEFAULT_LLM_FALLBACK_MODELS),
+            openAiCompatEndpoint = store.getString(
+                KEY_OPENAI_COMPAT_ENDPOINT,
+                AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT },
+            openAiCompatModel = store.getString(
+                KEY_OPENAI_COMPAT_MODEL,
+                AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL },
+            openAiCompatFallbackModels = store.getString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, ""),
+            hasOpenAiCompatApiKey = openAiCompatKey.isNotBlank(),
+            maskedOpenAiCompatApiKey = DiagnosticRedactor.maskSecret(openAiCompatKey),
+            omniRouteEndpoint = store.getString(
+                KEY_OMNIROUTE_ENDPOINT,
+                AppSettingsSnapshot.DEFAULT_OMNIROUTE_ENDPOINT
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_OMNIROUTE_ENDPOINT },
+            omniRouteModel = store.getString(
+                KEY_OMNIROUTE_MODEL,
+                AppSettingsSnapshot.DEFAULT_OMNIROUTE_MODEL
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_OMNIROUTE_MODEL },
+            omniRouteFallbackModels = store.getString(KEY_OMNIROUTE_FALLBACK_MODELS, ""),
+            hasOmniRouteApiKey = omniRouteKey.isNotBlank(),
+            maskedOmniRouteApiKey = DiagnosticRedactor.maskSecret(omniRouteKey),
             openRouterAudioEndpointUrl = store.getString(KEY_OPENROUTER_AUDIO_ENDPOINT, ""),
             openRouterAudioModelId = store.getString(KEY_OPENROUTER_AUDIO_MODEL, ""),
             openRouterVideoEndpointUrl = store.getString(KEY_OPENROUTER_VIDEO_ENDPOINT, ""),
@@ -352,11 +458,74 @@ class EncryptedSettingsManager(
     }
 
     fun getLlmApiKey(): String = store.getString(KEY_LLM_API_KEY, "")
+    fun getOpenAiCompatApiKey(): String = store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
+    fun getOmniRouteApiKey(): String = store.getString(KEY_OMNIROUTE_API_KEY, "")
+    fun getActiveLlmApiKey(): String = when (_state.value.llmProvider) {
+        LlmProvider.OPENROUTER -> getLlmApiKey()
+        LlmProvider.OPENAI_COMPATIBLE -> getOpenAiCompatApiKey()
+        LlmProvider.OMNIROUTE -> getOmniRouteApiKey()
+    }
     fun getSupermemoryApiKey(): String = store.getString(KEY_SUPERMEMORY_API_KEY, "")
     fun getPerplexityApiKey(): String = store.getString(KEY_PERPLEXITY_API_KEY, "")
     fun getGithubPat(): String = store.getString(KEY_GITHUB_PAT, "")
     fun getMcpAuthToken(): String = store.getString(KEY_MCP_AUTH_TOKEN, "")
     fun getDiscordBotToken(): String = store.getString(KEY_DISCORD_BOT_TOKEN, "")
+
+    fun setLlmProvider(provider: LlmProvider) {
+        store.putString(KEY_LLM_PROVIDER, provider.wireName)
+        refresh()
+    }
+
+    fun saveOpenAiCompatConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ): ValidationResult {
+        val candidate = com.seven.companion.network.OpenAiEndpointResolver.normalizeChatCompletionsUrl(endpoint)
+        val validation = EndpointValidator.validateEndpointUrl(candidate)
+        if (validation is ValidationResult.Invalid) {
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
+            return validation
+        }
+        store.putString(KEY_OPENAI_COMPAT_ENDPOINT, (validation as ValidationResult.Valid).normalized)
+        store.putString(KEY_OPENAI_COMPAT_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL })
+        if (fallbackModels != null) {
+            store.putString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, fallbackModels.trim())
+        }
+        if (!apiKey.isNullOrBlank()) {
+            store.putString(KEY_OPENAI_COMPAT_API_KEY, apiKey.trim())
+        }
+        diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        refresh()
+        return validation
+    }
+
+    fun saveOmniRouteConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ): ValidationResult {
+        val raw = endpoint.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_OMNIROUTE_ENDPOINT }
+        val candidate = com.seven.companion.network.OpenAiEndpointResolver.normalizeChatCompletionsUrl(raw)
+        val validation = EndpointValidator.validateEndpointUrl(candidate)
+        if (validation is ValidationResult.Invalid) {
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
+            return validation
+        }
+        store.putString(KEY_OMNIROUTE_ENDPOINT, (validation as ValidationResult.Valid).normalized)
+        store.putString(KEY_OMNIROUTE_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_OMNIROUTE_MODEL })
+        if (fallbackModels != null) {
+            store.putString(KEY_OMNIROUTE_FALLBACK_MODELS, fallbackModels.trim())
+        }
+        if (!apiKey.isNullOrBlank()) {
+            store.putString(KEY_OMNIROUTE_API_KEY, apiKey.trim())
+        }
+        diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
+        refresh()
+        return validation
+    }
 
     fun saveLlmConfig(
         endpoint: String,
@@ -742,6 +911,16 @@ class EncryptedSettingsManager(
         refresh()
     }
 
+    fun clearOpenAiCompatApiKey() {
+        store.remove(KEY_OPENAI_COMPAT_API_KEY)
+        refresh()
+    }
+
+    fun clearOmniRouteApiKey() {
+        store.remove(KEY_OMNIROUTE_API_KEY)
+        refresh()
+    }
+
     fun clearSupermemoryApiKey() {
         store.remove(KEY_SUPERMEMORY_API_KEY)
         refresh()
@@ -770,6 +949,8 @@ class EncryptedSettingsManager(
 
     fun clearSecrets() {
         store.remove(KEY_LLM_API_KEY)
+        store.remove(KEY_OPENAI_COMPAT_API_KEY)
+        store.remove(KEY_OMNIROUTE_API_KEY)
         store.remove(KEY_EIST_TTS_API_KEY)
         store.putBoolean(KEY_EIST_TTS_ENABLED, false)
         store.remove(KEY_SUPERMEMORY_API_KEY)
@@ -783,9 +964,18 @@ class EncryptedSettingsManager(
     }
 
     companion object {
+        private const val KEY_LLM_PROVIDER = "llm_provider"
         private const val KEY_LLM_ENDPOINT = "llm_endpoint"
         private const val KEY_LLM_MODEL = "llm_model"
         private const val KEY_LLM_FALLBACK_MODELS = "llm_fallback_models"
+        private const val KEY_OPENAI_COMPAT_ENDPOINT = "openai_compat_endpoint"
+        private const val KEY_OPENAI_COMPAT_MODEL = "openai_compat_model"
+        private const val KEY_OPENAI_COMPAT_FALLBACK_MODELS = "openai_compat_fallback_models"
+        private const val KEY_OPENAI_COMPAT_API_KEY = "secret_openai_compat_api_key"
+        private const val KEY_OMNIROUTE_ENDPOINT = "omniroute_endpoint"
+        private const val KEY_OMNIROUTE_MODEL = "omniroute_model"
+        private const val KEY_OMNIROUTE_FALLBACK_MODELS = "omniroute_fallback_models"
+        private const val KEY_OMNIROUTE_API_KEY = "secret_omniroute_api_key"
         private const val KEY_OPENROUTER_AUDIO_ENDPOINT = "openrouter_audio_endpoint_url"
         private const val KEY_OPENROUTER_AUDIO_MODEL = "openrouter_audio_model_id"
         private const val KEY_OPENROUTER_VIDEO_ENDPOINT = "openrouter_video_endpoint_url"

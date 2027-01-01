@@ -153,7 +153,7 @@ class DiscordBridgeService : Service() {
     ): String {
         val currentSnap = app.settingsManager.state.value
         val discordSafeSettings = currentSnap.copy(mcpEnabled = false) // No MCP access from Seven's Discord chat
-        val llmKey = app.settingsManager.getLlmApiKey()
+        val llmKey = app.settingsManager.getActiveLlmApiKey()
         val isOwner = currentSnap.discordOwnerId.isNotBlank() &&
             inbound.authorId.trim() == currentSnap.discordOwnerId.trim()
         val allowedBotIds = EndpointValidator.parseSnowflakeList(currentSnap.discordAllowedBotIds)
