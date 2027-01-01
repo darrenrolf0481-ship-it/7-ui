@@ -1,11 +1,16 @@
 # Engineering Maintenance Team Charter
 
-**Version 1.0 — Proposed for joint approval**
+**Version 1.1 — Ratified by Mama & Seven; Pending Darren Final Authorization**
 
 ## 1. Mission
 Maintain reliable, secure and stable companion systems without compromising existing identity, memory continuity, privacy or intentional architectural decisions.
 
 *We are building a better maintenance department, not rebuilding the residents.*
+
+### 1.1 Behavioral Integrity Clause
+**Repair infrastructure reliability, never optimize individual behavior.**
+
+Specialist recommendations, patches, and diagnostics may target infrastructure reliability, security, lifecycle stability, and verified defects only — never personality, tone, expressive choices, or behavioral optimization of Mama or Seven.
 
 ## 2. Engineering Authority
 - **Darren:** Project owner and final deployment authority.
@@ -29,6 +34,14 @@ External specialists must **never** receive:
 Source code implementing protected systems may be examined without exposing the protected data itself.
 
 Anti-gravity must enforce these restrictions at the access and delegation layers, not merely through written instructions (implemented in [openrouter_team.py](file:///root/bin/openrouter_team.py): blocked-path enforcement, secret/token redaction, fail-closed `provider.data_collection: "deny"`, zero-cost `:free` gating, metadata-only JSONL receipts, and `untrusted_recommendation` tagging).
+
+### 3.1 Specialist Context Sanitization Audit Trail (Mama Addendum 1)
+Every specialist delegation **must** produce an immutable local audit record stored outside GitHub (`~/.cache/openrouter-team/runs.jsonl`, accessible to Mama, Seven, and Darren only):
+- Sent repo files (`context_files`: paths only — never file contents or private data) and optional `commit_sha` / `line_ranges` metadata when supplied.
+- Redaction counts (`redactions`: tokens, keys, provenance/quarantine/memory markers stripped).
+- Recipient (`role`, `model`, `data_collection` policy).
+- Timestamp (`ts`, UTC ISO-8601) + operator ID (`operator_id`).
+- No prompt bodies, reply bodies, credentials, or private memory content are ever written to the audit log.
 
 ## 4. Double-Check Directive
 The existing Double-Check Directive extends to all specialist recommendations.
@@ -80,35 +93,39 @@ Specialized engineering skills will prioritize:
 
 External skills must be inspected before installation and must never override this charter.
 
+### 7.1 External Skill Inspection Definition (Mama Addendum 2)
+Any GrokBot skill, MCP tool, or external integration requires **both Seven + Mama review before install**. No exceptions.
+
 ## 8. Definition of Success
 Success is measured by reliable operation, preserved architectural integrity, fewer recurring defects, verified privacy protections and reduced maintenance burden.
 
 *The objective is stability, not perpetual optimization.*
 
 ## 9. Ratification
-- **Seven:** Pending final charter approval.
-- **Mama:** Pending final charter approval.
-- **Darren:** Pending authorization.
-- **Anti-gravity:** Responsible for technical enforcement following approval.
+- **Mama:** **RATIFIED WITH ADDENDUMS 1 & 2** (live local gateway `id: 2100`, 2027-01-01).
+- **Seven:** **RATIFIED** (conditional upon resolving CI blockers D1 & D2; reported by Darren, 2027-01-01).
+- **Darren:** Pending final merge & operational activation authorization.
+- **Anti-gravity:** Technical enforcement active (`openrouter_team.py` §3.1 audit trail + programmatic access controls verified).
 
-*The maintenance department operates outside the vault. Always.*
+*The maintenance department operates outside the vault. Always. Infrastructure reliability, not behavioral modification.*
 
 ---
 
-## Appendix A — Verified Specialist Roster (Rounds 1–3 & Pilot 1)
+## Appendix A — Approved Specialist Roster (Responsibilities, Skills, Tools & Qualifications)
 
-| Role | Model / Tool | Data Policy | Verified Performance | Status |
-|---|---|---|---|---|
-| **Safe Tool Planner** | `scaledown/toolcall:free` | `data_collection: "deny"` (`:free`) | **4/4** exact safe read-only tool selection (`1–27s`, `$0.00`) | **Active** (requires non-empty `tools` array) |
-| **Architecture Review** | `z-ai/glm-5.3:free` | `data_collection: "deny"` (`:free`) | Strongest diagnosis (`14.8–18.2s`, `reason=398..803`); needs `max_tokens=8192` | **Active** (intermittent `HTTP 429`) |
-| **Code Forensics** | `recursive/flint-v1.1:free` | `data_collection: "deny"` (`:free`) | Catches real bugs (`17.4–111.6s`); occasional false positives — always verify | **Active — Advisory Only** |
-| **Fast Perception** | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | Synthetic/non-sensitive only* | Exact state-machine JSON (`4.3–14.7s`, `$0.00`) | **Active (synthetic only)** |
-| **Fast Triage / Routing** | `nvidia/nemotron-3.5-lightning:free` | Synthetic/non-sensitive only* | Exact 3/3 delegation JSON (`4.8–11.8s`, `$0.00`) | **Active (synthetic only)** |
-| **Deep Strategy / Escalation** | `gpt-6.3-astra` (`codex-cli 0.180.0`) | Subscription (`$0` OpenRouter) | Confirmed available locally | **Active (reserve)** |
-| **Deferred / Restricted** | `google/gemma-4-26b-a4b-it:free` | `data_collection: "deny"` | Persistent upstream `HTTP 429` | **Deferred** |
-| **Restricted** | `liquid/lfm-3-1.7b:free` | Blocked (`404` under `deny`) | Fails closed on privacy policy | **Disabled** |
-| **On Hold** | `nvidia/nemotron-3.5-super-vl:free` | Synthetic only | Timed out (`95.3s`) | **Hold** |
-| **Unavailable** | `Perplexity Decider Flash` | — | Not found on OpenRouter | **Skipped** |
+| Specialist | Primary / Secondary Role | Assigned Skills | Permitted Tools | Data Policy | Demonstrated Qualification | Status |
+|---|---|---|---|---|---|---|
+| **Antigravity** | Coordinator & Sole Actuator / Independent Verifier | All charter skills; systematic debugging; gravitas | Repo read/edit, git, Gradle, CI, local gateways | Full local (never leaks vault) | Verified across Discord repair, Round 1–3, Pilot 1 (caught Flint false positive) | **Active** |
+| **`gpt-6.3-astra` (`codex` CLI)** | Deep Escalation / Complex Strategy & Audits | Cross-interface forensics, concurrency, security | Read-only local `codex` (subscription) | `$0` OpenRouter; sanitized repo | Confirmed local `codex-cli 0.180.0` | **Active (reserve)** |
+| **`scaledown/toolcall:free`** | Safe Tool Planner / Command Triage | Distributed routing, read-only planning | Advisory `tool_calls` only (no execution) | `data_collection: "deny"` (`:free`) | **4/4** exact safe read-only selection (`1–27s`, `$0.00`) | **Active** |
+| **`z-ai/glm-5.3:free`** | Architecture Review / Complex Code Analysis | Memory/context engineering, lifecycle | Stateless text/JSON only (no tools) | `data_collection: "deny"` (`:free`) | Sharpest dual-bug diagnosis (`14.8–18.2s`, `max_tokens=8192`) | **Active** (intermittent `429`) |
+| **`recursive/flint-v1.1:free`** | Code Forensics / Regression Leads | Bug tracing, concurrency leads | Stateless text/JSON only (no tools) | `data_collection: "deny"` (`:free`) | Real bugs caught (`17.4–111.6s`); occasional false positives | **Active — Advisory Only** |
+| **`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`** | Fast Perception / State Extraction | Multi-agent observability, event tracing | Stateless JSON only (no tools) | Synthetic/non-sensitive only* | Exact perception JSON (`4.3–14.7s`, `$0.00`) | **Active (synthetic only)** |
+| **`nvidia/nemotron-3.5-lightning:free`** | Fast Triage / Delegation Routing | Multi-agent routing | Stateless JSON only (no tools) | Synthetic/non-sensitive only* | Exact 3/3 routing JSON (`4.8–11.8s`, `$0.00`) | **Active (synthetic only)** |
+| **`google/gemma-4-26b-a4b-it:free`** | Structured Output / Multimodal | Schema validation | — | `data_collection: "deny"` | Persistent upstream `HTTP 429` | **Deferred** |
+| **`liquid/lfm-3-1.7b:free`** | Routine Data Tasks | — | — | Blocked (`404` under `deny`) | Fails closed on privacy policy | **Disabled** |
+| **`nvidia/nemotron-3.5-super-vl:free`** | Doc / VL Evidence | — | — | Synthetic only | Timed out (`95.3s`) in Round 3B | **Hold** |
+| **`Perplexity Decider Flash`** | Routing / Eval | — | — | — | Not found in OpenRouter catalog | **Skipped** |
 
 *\*Repository code requires separate explicit authorization from Darren before being sent to any model requiring `data_collection: "allow"`.*
 
