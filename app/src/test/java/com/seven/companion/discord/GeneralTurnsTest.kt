@@ -137,4 +137,40 @@ class GeneralTurnsTest {
         assertEquals(RoomAction.IGNORE, sendLocal(mama, id = "m-1").action)
         assertEquals(4, local.turnsRemaining())
     }
+
+    @Test fun laggingInferenceFromOlderExchangeIsDroppedWhileFinalSixthTurnSends() {
+        val local = GeneralTurns(false)
+        val sevenRooms = ConversationRooms(general, mama)
+        fun sendLocal(author: String, tag: String = "", id: String = "") =
+            local.route(sevenRooms, seven, owner, general, author, author == mama || author == seven,
+                false, false, false, setOf(tag), null, id, "hi", false)
+
+        // Start Exchange 1 and capture its exchangeId before a delayed inference completes.
+        val ex1 = sendLocal(owner, tag = seven, id = "v1-o1")
+        assertEquals(RoomAction.OWNER, ex1.action)
+        assertTrue(local.isCurrentExchange(ex1.exchangeId))
+
+        // Owner starts Exchange 2 while Exchange 1 inference is still lagging.
+        val ex2 = sendLocal(owner, tag = seven, id = "v1-o2")
+        assertEquals(RoomAction.OWNER, ex2.action)
+        assertTrue(ex2.exchangeId > ex1.exchangeId)
+
+        // Exchange 1 completion must now be rejected as STALE_EXCHANGE_REPLY_DROPPED.
+        assertFalse(local.isCurrentExchange(ex1.exchangeId))
+        // Rapid-fire Exchange 3 also invalidates Exchange 2; only Exchange 3 passes.
+        val ex3 = sendLocal(owner, tag = seven, id = "v1-o3")
+        assertFalse(local.isCurrentExchange(ex2.exchangeId))
+        assertTrue(local.isCurrentExchange(ex3.exchangeId))
+
+        // Exhaust down to the legitimate final (6th/remaining==0) reply in Exchange 3:
+        // must STILL be allowed to send because exchangeId matches currentExchangeId().
+        var lastPartner: RoutedTurn? = null
+        repeat(5) { idx ->
+            lastPartner = sendLocal(mama, id = "v1-m-$idx")
+            assertEquals(RoomAction.PARTNER, lastPartner!!.action)
+        }
+        assertEquals(0, local.turnsRemaining())
+        assertFalse(local.isExchangeOpen())
+        assertTrue(local.isCurrentExchange(lastPartner!!.exchangeId))
+    }
 }

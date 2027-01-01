@@ -5,6 +5,7 @@ on:
     branches:
       - fix/discord-conversation-loop
       - feat/tara-memory-continuity
+      - fix/v1-stale-exchange-reply
   workflow_dispatch:
 
 jobs:

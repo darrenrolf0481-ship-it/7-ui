@@ -405,7 +405,18 @@ class DiscordGatewayClient(
                     if (chunks.isNotEmpty()) {
                         for (chunk in chunks) {
                             if (roomSettings() != rooms || (general && channelId in protectedRooms())) break
-                        if (sendChannelMessage(channelId, chunk)) {
+                            if (general && !generalTurns.isCurrentExchange(turn.exchangeId)) {
+                                DiscordContinuityDiagnostics.record(
+                                    stage = "DELIVERY",
+                                    status = "STALE_EXCHANGE_REPLY_DROPPED",
+                                    channelId = channelId,
+                                    speakerId = authorId,
+                                    isDm = isDm,
+                                    detail = "turnEx=${turn.exchangeId} curEx=${generalTurns.currentExchangeId()} rem=${generalTurns.turnsRemaining()}"
+                                )
+                                break
+                            }
+                            if (sendChannelMessage(channelId, chunk)) {
                                 deliveredChunks += chunk
                             } else {
                                 break
