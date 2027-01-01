@@ -239,11 +239,12 @@ class DiscordBridgeService : Service() {
                 detail = "messages=${priorHistory.size} chars=${priorHistory.sumOf { it.content?.length ?: 0 }}"
             )
         }
+        val isGeneralRoom = !inbound.isDm && rooms != null && inbound.channelId == rooms.general && !isJasonChannel
         val baseConstitution = loadDiscordConstitution(app)
-        val discordConstitution = if (isJasonChannel) {
-            listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
-        } else {
-            baseConstitution
+        val discordConstitution = when {
+            isJasonChannel -> listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
+            isGeneralRoom -> listOfNotNull(baseConstitution, GeneralTurns.NO_REPLY_MECHANISM_NOTE).joinToString("\n\n")
+            else -> baseConstitution
         }
 
         val recallOutcome = if (notes == null) null else notes.recallDetailed("")
@@ -324,7 +325,7 @@ class DiscordBridgeService : Service() {
                     app.settingsManager.saveAvatarConfigJson(AvatarConfig.toJson(parsed.config))
                 }
                 val cleanReply = parsed.cleanedText
-                if (cleanReply.isNotBlank()) {
+                if (cleanReply.isNotBlank() && DiscordReplyOutcome.parse(cleanReply) is DiscordReplyOutcome.Reply) {
                     pendingTurns[turnKey(inbound)] = PendingDiscordTurn(
                         userSummary = attributedPrompt.take(MAX_HISTORY_MSG_CHARS),
                         authorId = conversationIdentity.speakerId,

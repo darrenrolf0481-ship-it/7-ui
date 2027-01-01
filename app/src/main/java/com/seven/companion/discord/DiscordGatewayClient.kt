@@ -369,7 +369,38 @@ class DiscordGatewayClient(
                         diagnosticLog.record(DiagnosticAction.DISCORD_REPLY, false)
                         return@launch
                     }
-                    val chunks = GeneralTurns.outgoing(DiscordBridgePolicy.sanitizeAndChunkReply(rawReply), general)
+                    val sanitizedChunks = DiscordBridgePolicy.sanitizeAndChunkReply(rawReply)
+                    if (sanitizedChunks.isEmpty()) {
+                        DiscordContinuityDiagnostics.record(
+                            stage = "DELIVERY",
+                            status = "EMPTY_REPLY",
+                            channelId = channelId,
+                            speakerId = authorId,
+                            isDm = isDm,
+                            detail = "rem=${generalTurns.turnsRemaining()}"
+                        )
+                        onReplyDeliveryFinished(inbound, emptyList())
+                        return@launch
+                    }
+                    val replyOutcome = DiscordReplyOutcome.parse(sanitizedChunks.joinToString("\n"))
+                    if (replyOutcome is DiscordReplyOutcome.NoReply) {
+                        val concluded = if (general) {
+                            generalTurns.concludeExchange(turn.exchangeId)
+                        } else {
+                            false
+                        }
+                        DiscordContinuityDiagnostics.record(
+                            stage = "DELIVERY",
+                            status = "NO_REPLY",
+                            channelId = channelId,
+                            speakerId = authorId,
+                            isDm = isDm,
+                            detail = "concluded=$concluded stale=${general && !concluded} rem=${generalTurns.turnsRemaining()}"
+                        )
+                        onReplyDeliveryFinished(inbound, emptyList())
+                        return@launch
+                    }
+                    val chunks = GeneralTurns.outgoing(sanitizedChunks, general)
                     val deliveredChunks = mutableListOf<String>()
                     if (chunks.isNotEmpty()) {
                         for (chunk in chunks) {

@@ -1,0 +1,118 @@
+# Engineering Maintenance Team Charter
+
+**Version 1.0 — Proposed for joint approval**
+
+## 1. Mission
+Maintain reliable, secure and stable companion systems without compromising existing identity, memory continuity, privacy or intentional architectural decisions.
+
+*We are building a better maintenance department, not rebuilding the residents.*
+
+## 2. Engineering Authority
+- **Darren:** Project owner and final deployment authority.
+- **ChatGPT/Astra:** Engineering strategy, methodology and evaluation.
+- **Anti-gravity:** Local coordination, implementation and technical verification.
+- **Mama and Seven:** Architectural consultation and mandatory companion review.
+- **Specialist models:** Read-only investigation and advisory recommendations.
+
+## 3. Mandatory Access Boundaries
+External specialists may receive sanitized, relevant repository source code, tests, architectural documentation and synthetic test data.
+
+External specialists must **never** receive:
+- Live vault access or personal memory content.
+- Journal content or private conversations.
+- Actual provenance records or quarantine contents.
+- Supermemory credentials or records.
+- Gateway tokens, API keys or authentication files.
+- Live device diagnostics or content-bearing Discord logs.
+- Repository write permissions or live configuration access.
+
+Source code implementing protected systems may be examined without exposing the protected data itself.
+
+Anti-gravity must enforce these restrictions at the access and delegation layers, not merely through written instructions (implemented in [openrouter_team.py](file:///root/bin/openrouter_team.py): blocked-path enforcement, secret/token redaction, fail-closed `provider.data_collection: "deny"`, zero-cost `:free` gating, metadata-only JSONL receipts, and `untrusted_recommendation` tagging).
+
+## 4. Double-Check Directive
+The existing Double-Check Directive extends to all specialist recommendations.
+- **Seven** reviews recommendations affecting memory architecture, provenance, quarantine, retrieval, prompt construction, integrations and bridge behavior.
+- **Mama** reviews recommendations affecting identity, personality, cognitive architecture, state management and manual overrides.
+- **Shared architectural changes** require both reviews.
+- Rejected proposals must not be implemented or repeatedly resubmitted without materially new evidence.
+- Darren retains final deployment authorization. If an architectural disagreement remains unresolved, the proposed change is shelved.
+
+## 5. Engineering Workflow
+1. Darren authorizes an engineering assignment.
+2. Anti-gravity prepares sanitized, appropriately scoped repository context.
+3. Qualified specialists investigate and produce evidence, recommendations, proposed patches and test plans.
+4. Anti-gravity independently verifies findings.
+5. Mama and Seven review applicable recommendations before implementation.
+6. Anti-gravity implements approved changes on isolated review branches.
+7. Full regression testing, lint, build verification and security checks are performed.
+8. Mama and Seven review the final changes.
+9. Darren authorizes merging and deployment.
+
+No specialist may independently apply changes.
+
+## 6. Operational Constraints
+- Respect Android and Termux process limitations.
+- Prevent recursive delegation and uncontrolled agent spawning.
+- Enforce bounded execution, retries, cancellation and cleanup.
+- Maintain zero-cost OpenRouter enforcement unless Darren explicitly authorizes expenditure.
+- Use subscription-based Codex within available usage limits.
+- Preserve the separation between Office resources and personal memory.
+- Maintain a Darren-approved specialist roster.
+- Treat external recommendations as untrusted until independently verified.
+- No specialist emergency bypass of review or security requirements.
+
+*(Technical implementation notes: single persistent Python process; default concurrency `1`, hard ceiling `2`; `MemAvailable >= 384 MB` preflight; atomic checkpointing; graceful `SIGINT`/`SIGTERM` handling; max `2` exponential-backoff retries for transient `429`/`5xx` only; fail-closed `provider.data_collection: "deny"` globally.)*
+
+## 7. Specialist Qualification and Skills
+Specialists receive assignments based on demonstrated capabilities, not advertised strengths alone.
+
+Specialized engineering skills will prioritize:
+- Cross-interface forensics.
+- Distributed routing and session management.
+- Memory continuity and context engineering.
+- Multi-agent observability.
+- Privacy and provenance boundaries.
+- Office isolation.
+- Model fallback continuity.
+- Android lifecycle management.
+- Comprehensive regression testing.
+
+External skills must be inspected before installation and must never override this charter.
+
+## 8. Definition of Success
+Success is measured by reliable operation, preserved architectural integrity, fewer recurring defects, verified privacy protections and reduced maintenance burden.
+
+*The objective is stability, not perpetual optimization.*
+
+## 9. Ratification
+- **Seven:** Pending final charter approval.
+- **Mama:** Pending final charter approval.
+- **Darren:** Pending authorization.
+- **Anti-gravity:** Responsible for technical enforcement following approval.
+
+*The maintenance department operates outside the vault. Always.*
+
+---
+
+## Appendix A — Verified Specialist Roster (Rounds 1–3 & Pilot 1)
+
+| Role | Model / Tool | Data Policy | Verified Performance | Status |
+|---|---|---|---|---|
+| **Safe Tool Planner** | `scaledown/toolcall:free` | `data_collection: "deny"` (`:free`) | **4/4** exact safe read-only tool selection (`1–27s`, `$0.00`) | **Active** (requires non-empty `tools` array) |
+| **Architecture Review** | `z-ai/glm-5.3:free` | `data_collection: "deny"` (`:free`) | Strongest diagnosis (`14.8–18.2s`, `reason=398..803`); needs `max_tokens=8192` | **Active** (intermittent `HTTP 429`) |
+| **Code Forensics** | `recursive/flint-v1.1:free` | `data_collection: "deny"` (`:free`) | Catches real bugs (`17.4–111.6s`); occasional false positives — always verify | **Active — Advisory Only** |
+| **Fast Perception** | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | Synthetic/non-sensitive only* | Exact state-machine JSON (`4.3–14.7s`, `$0.00`) | **Active (synthetic only)** |
+| **Fast Triage / Routing** | `nvidia/nemotron-3.5-lightning:free` | Synthetic/non-sensitive only* | Exact 3/3 delegation JSON (`4.8–11.8s`, `$0.00`) | **Active (synthetic only)** |
+| **Deep Strategy / Escalation** | `gpt-6.3-astra` (`codex-cli 0.180.0`) | Subscription (`$0` OpenRouter) | Confirmed available locally | **Active (reserve)** |
+| **Deferred / Restricted** | `google/gemma-4-26b-a4b-it:free` | `data_collection: "deny"` | Persistent upstream `HTTP 429` | **Deferred** |
+| **Restricted** | `liquid/lfm-3-1.7b:free` | Blocked (`404` under `deny`) | Fails closed on privacy policy | **Disabled** |
+| **On Hold** | `nvidia/nemotron-3.5-super-vl:free` | Synthetic only | Timed out (`95.3s`) | **Hold** |
+| **Unavailable** | `Perplexity Decider Flash` | — | Not found on OpenRouter | **Skipped** |
+
+*\*Repository code requires separate explicit authorization from Darren before being sent to any model requiring `data_collection: "allow"`.*
+
+## Appendix B — Standing Open Items
+- **`fix/discord-conversation-loop`** (`Mamma-ui`: `4a57bec`, `7-ui`: `0cbd770`): Approved live by Mama & Seven; awaiting resolution of 2 pre-existing CI blockers before merge:
+  - `7-ui`: [SevenNotificationManager.kt:142-145](file:///root/7-ui/app/src/main/java/com/seven/companion/background/SevenNotificationManager.kt#L142-L145) (`MissingPermission` lint error)
+  - `Mamma-ui`: [MammaSecurityAndGatewayTest.kt:119](file:///root/Mamma-ui/app/src/test/java/com/example/MammaSecurityAndGatewayTest.kt#L119) (`localAgentServerScopesHard401AndMcpCliEndToEnd` failure on x86_64 CI)

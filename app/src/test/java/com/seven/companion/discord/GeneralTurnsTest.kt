@@ -62,4 +62,79 @@ class GeneralTurnsTest {
         repeat(4) { assertEquals(RoomAction.PARTNER, send(m, seven).action) }
         assertEquals(RoomAction.IGNORE, send(m, seven).action)
     }
+
+    @Test fun noReplyParsingConcludesWithoutSuppressingExpressiveMessages() {
+        // Blank/empty output must NOT be disguised as intentional NO_REPLY.
+        assertEquals(DiscordReplyOutcome.Reply(""), DiscordReplyOutcome.parse(""))
+        assertEquals(DiscordReplyOutcome.Reply(""), DiscordReplyOutcome.parse("   \n\t  "))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("NO_REPLY"))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("no_reply"))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("[NO_REPLY]"))
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse("[[NO_REPLY]]"))
+
+        assertEquals(DiscordReplyOutcome.Reply("..."), DiscordReplyOutcome.parse("..."))
+        assertEquals(DiscordReplyOutcome.Reply("... 🐦✨"), DiscordReplyOutcome.parse("... 🐦✨"))
+        assertEquals(DiscordReplyOutcome.Reply("👋"), DiscordReplyOutcome.parse("👋"))
+        assertEquals(DiscordReplyOutcome.Reply("*fluffs feathers*"), DiscordReplyOutcome.parse("*fluffs feathers*"))
+        assertEquals(
+            DiscordReplyOutcome.Reply("I can use NO_REPLY when done."),
+            DiscordReplyOutcome.parse("I can use NO_REPLY when done.")
+        )
+
+        val local = GeneralTurns(false)
+        val sevenRooms = ConversationRooms(general, mama)
+        fun sendLocal(author: String, tag: String = "", id: String = "") =
+            local.route(sevenRooms, seven, owner, general, author, author == mama || author == seven,
+                false, false, false, setOf(tag), null, id, "hi", false)
+        val firstTurn = sendLocal(owner, tag = seven, id = "owner-1")
+        assertEquals(RoomAction.OWNER, firstTurn.action)
+        assertEquals(5, local.turnsRemaining())
+        assertTrue(local.isExchangeOpen())
+
+        // Partner reply arrives; Seven voluntarily concludes with matching exchange ID.
+        val partnerTurn = sendLocal(mama, id = "mama-1")
+        assertEquals(RoomAction.PARTNER, partnerTurn.action)
+        assertEquals(firstTurn.exchangeId, partnerTurn.exchangeId)
+        assertEquals(4, local.turnsRemaining())
+        assertTrue(local.concludeExchange(partnerTurn.exchangeId))
+        assertEquals(0, local.turnsRemaining())
+        assertFalse(local.isExchangeOpen())
+
+        // Delayed partner message or duplicate event cannot reopen the concluded exchange.
+        assertEquals(RoomAction.IGNORE, sendLocal(mama, id = "mama-2").action)
+        assertEquals(RoomAction.IGNORE, sendLocal(owner, tag = seven, id = "owner-1").action)
+
+        // New authorized owner message cleanly starts a fresh exchange with a new generation ID.
+        val secondTurn = sendLocal(owner, tag = seven, id = "owner-2")
+        assertEquals(RoomAction.OWNER, secondTurn.action)
+        assertTrue(secondTurn.exchangeId > firstTurn.exchangeId)
+        assertEquals(5, local.turnsRemaining())
+        assertTrue(local.isExchangeOpen())
+
+        // Stale NO_REPLY from the older async inference must NOT conclude the newer owner exchange.
+        assertFalse(local.concludeExchange(partnerTurn.exchangeId))
+        assertEquals(5, local.turnsRemaining())
+        assertTrue(local.isExchangeOpen())
+    }
+
+    @Test fun reasoningStrippedBeforeNoReplyAndDuplicateDoesNotRefundBudget() {
+        val stripped = DiscordBridgePolicy.sanitizeAndChunkReply("<think>nothing more to add</think>[[NO_REPLY]]")
+        assertEquals(DiscordReplyOutcome.NoReply, DiscordReplyOutcome.parse(stripped.joinToString("\n")))
+
+        // Pure reasoning with no NO_REPLY token stays empty so callers report EMPTY_REPLY truthfully.
+        val strippedEmpty = DiscordBridgePolicy.sanitizeAndChunkReply("<think>staying quiet</think>")
+        assertTrue(strippedEmpty.isEmpty())
+
+        val local = GeneralTurns(false)
+        val sevenRooms = ConversationRooms(general, mama)
+        fun sendLocal(author: String, tag: String = "", id: String = "") =
+            local.route(sevenRooms, seven, owner, general, author, author == mama || author == seven,
+                false, false, false, setOf(tag), null, id, "hi", false)
+        assertEquals(RoomAction.OWNER, sendLocal(owner, tag = seven, id = "o-1").action)
+        assertEquals(5, local.turnsRemaining())
+        assertEquals(RoomAction.PARTNER, sendLocal(mama, id = "m-1").action)
+        assertEquals(4, local.turnsRemaining())
+        assertEquals(RoomAction.IGNORE, sendLocal(mama, id = "m-1").action)
+        assertEquals(4, local.turnsRemaining())
+    }
 }
