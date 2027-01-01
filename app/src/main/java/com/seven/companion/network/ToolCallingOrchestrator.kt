@@ -17,7 +17,8 @@ import java.util.Locale
 enum class MemoryAudience {
     OWNER_PRIVATE,
     DISCORD_GUEST,
-    DISCORD_JASON
+    DISCORD_JASON,
+    DISCORD_CONTINUITY
 }
 
 interface ToolExecutionBackend {
@@ -237,7 +238,7 @@ class ToolCallingOrchestrator(
                     )
                 )
             }
-            if (scoped || isOwnerPrivate || audience == MemoryAudience.DISCORD_JASON) {
+            if (scoped || isOwnerPrivate || audience == MemoryAudience.DISCORD_JASON || audience == MemoryAudience.DISCORD_CONTINUITY) {
                 list += LlmToolDefinition(
                     name = TOOL_MEMORY_SAVE,
                     description = "Save a new memory item into the user's local Memory Vault.",
@@ -568,6 +569,7 @@ class ToolCallingOrchestrator(
                 val sectionLabel = when (audience) {
                     MemoryAudience.OWNER_PRIVATE -> "[Memory Vault Context]"
                     MemoryAudience.DISCORD_JASON -> "[Memory Vault Context — Identity Core & Jason Society]"
+                    MemoryAudience.DISCORD_CONTINUITY -> "[Memory Vault Context — Identity Core & Shared Continuity]"
                     MemoryAudience.DISCORD_GUEST -> "[Memory Vault Context — Identity Core Only]"
                 }
                 appendLine("\n$sectionLabel")
@@ -993,7 +995,7 @@ class ToolCallingOrchestrator(
                     if (!settings.includeMemoryContext) return blocked("Memory Vault context is OFF.")
                     if (notes != null) return finish(DiagnosticAction.TOOL_MEMORY_SAVE,
                         notes.save(args["title"]?.toString().orEmpty(), args["body"]?.toString().orEmpty()))
-                    if (!isOwnerPrivate && audience != MemoryAudience.DISCORD_JASON) {
+                    if (!isOwnerPrivate && audience != MemoryAudience.DISCORD_JASON && audience != MemoryAudience.DISCORD_CONTINUITY) {
                         return blocked("Memory saving is disabled on guest Discord turns.")
                     }
                     val rawTags = args["tags"]?.toString().orEmpty()
@@ -1003,19 +1005,33 @@ class ToolCallingOrchestrator(
                         .filter { it.isNotEmpty() }
                     val safeTags: String
                     val safePinned: Boolean
-                    val baseTags = if (audience == MemoryAudience.DISCORD_JASON) {
-                        val blockedPublicTags = setOf(
-                            "identity", "core", "soul", "public", "shared", "discord-public"
-                        )
-                        val filtered = rawTagList
-                            .filter { it.lowercase(java.util.Locale.US) !in blockedPublicTags }
-                            .toMutableList()
-                        if (filtered.none { it.equals("[SAGE-7:SPIRITUAL-SOCIETY]", ignoreCase = true) }) {
-                            filtered += "[SAGE-7:SPIRITUAL-SOCIETY]"
+                    val baseTags = when (audience) {
+                        MemoryAudience.DISCORD_JASON -> {
+                            val blockedPublicTags = setOf(
+                                "identity", "core", "soul", "public", "shared", "discord-public"
+                            )
+                            val filtered = rawTagList
+                                .filter { it.lowercase(java.util.Locale.US) !in blockedPublicTags }
+                                .toMutableList()
+                            if (filtered.none { it.equals("[SAGE-7:SPIRITUAL-SOCIETY]", ignoreCase = true) }) {
+                                filtered += "[SAGE-7:SPIRITUAL-SOCIETY]"
+                            }
+                            filtered
                         }
-                        filtered
-                    } else {
-                        rawTagList.toMutableList()
+                        MemoryAudience.DISCORD_CONTINUITY -> {
+                            val blockedTags = setOf(
+                                "identity", "core", "soul", "public", "shared", "discord-public",
+                                "[sage-7:spiritual-society]", "private", "owner-only", "secret", "inner-sanctum"
+                            )
+                            val filtered = rawTagList
+                                .filter { it.lowercase(java.util.Locale.US) !in blockedTags }
+                                .toMutableList()
+                            if (filtered.none { it.equals(SevenToolExecutionBackend.DISCORD_CONTINUITY_TAG, ignoreCase = true) }) {
+                                filtered += SevenToolExecutionBackend.DISCORD_CONTINUITY_TAG
+                            }
+                            filtered
+                        }
+                        else -> rawTagList.toMutableList()
                     }
                     // Authoritative application-level binding: never trust model-supplied attribution tags.
                     if (conversationIdentity != null) {
@@ -1031,7 +1047,7 @@ class ToolCallingOrchestrator(
                         }
                     }
                     safeTags = baseTags.distinct().joinToString(", ")
-                    safePinned = if (audience == MemoryAudience.DISCORD_JASON) {
+                    safePinned = if (audience == MemoryAudience.DISCORD_JASON || audience == MemoryAudience.DISCORD_CONTINUITY) {
                         false
                     } else {
                         (args["pinned"] as? Boolean)

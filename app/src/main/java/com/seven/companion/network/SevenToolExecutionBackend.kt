@@ -249,7 +249,7 @@ class SevenToolExecutionBackend(
         }
     }
 
-    private fun isMemoryVisibleForAudience(
+    internal fun isMemoryVisibleForAudience(
         title: String,
         tags: String,
         audience: MemoryAudience
@@ -269,6 +269,9 @@ class SevenToolExecutionBackend(
             val haystack = "$title $tags".lowercase(Locale.US)
             return haystack.contains(JASON_SOCIETY_TAG_LOWER)
         }
+        if (audience == MemoryAudience.DISCORD_CONTINUITY) {
+            return DISCORD_CONTINUITY_TAG in normalizedTags
+        }
         return false
     }
 
@@ -276,6 +279,7 @@ class SevenToolExecutionBackend(
         private val PUBLIC_IDENTITY_TAGS = setOf("identity", "core", "soul", "public", "shared", "discord-public")
         private val PRIVATE_MEMORY_TAGS = setOf("private", "owner-only", "secret", "inner-sanctum")
         private const val JASON_SOCIETY_TAG_LOWER = "[sage-7:spiritual-society]"
+        const val DISCORD_CONTINUITY_TAG = "discord-continuity"
     }
 
     override suspend fun memoryRead(idOrPrefix: String, offset: Int, maxChars: Int, audience: MemoryAudience): String {
