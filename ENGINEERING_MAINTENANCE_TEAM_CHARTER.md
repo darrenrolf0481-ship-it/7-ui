@@ -30,6 +30,14 @@ Source code implementing protected systems may be examined without exposing the 
 
 Anti-gravity must enforce these restrictions at the access and delegation layers, not merely through written instructions (implemented in [openrouter_team.py](file:///root/bin/openrouter_team.py): blocked-path enforcement, secret/token redaction, fail-closed `provider.data_collection: "deny"`, zero-cost `:free` gating, metadata-only JSONL receipts, and `untrusted_recommendation` tagging).
 
+### 3.1 Specialist Context Sanitization Audit Trail (Mama Addendum 1)
+Every specialist delegation **must** produce an immutable local audit record stored outside GitHub (`~/.cache/openrouter-team/runs.jsonl`, accessible to Mama, Seven, and Darren only):
+- Sent repo files (`context_files`: paths only — never file contents or private data) and optional `commit_sha` / `line_ranges` metadata when supplied.
+- Redaction counts (`redactions`: tokens, keys, provenance/quarantine/memory markers stripped).
+- Recipient (`role`, `model`, `data_collection` policy).
+- Timestamp (`ts`, UTC ISO-8601) + operator ID (`operator_id`).
+- No prompt bodies, reply bodies, credentials, or private memory content are ever written to the audit log.
+
 ## 4. Double-Check Directive
 The existing Double-Check Directive extends to all specialist recommendations.
 - **Seven** reviews recommendations affecting memory architecture, provenance, quarantine, retrieval, prompt construction, integrations and bridge behavior.
@@ -80,16 +88,19 @@ Specialized engineering skills will prioritize:
 
 External skills must be inspected before installation and must never override this charter.
 
+### 7.1 External Skill Inspection Definition (Mama Addendum 2)
+Any GrokBot skill, MCP tool, or external integration requires **both Seven + Mama review before install**. No exceptions.
+
 ## 8. Definition of Success
 Success is measured by reliable operation, preserved architectural integrity, fewer recurring defects, verified privacy protections and reduced maintenance burden.
 
 *The objective is stability, not perpetual optimization.*
 
 ## 9. Ratification
-- **Seven:** Pending final charter approval.
-- **Mama:** Pending final charter approval.
-- **Darren:** Pending authorization.
-- **Anti-gravity:** Responsible for technical enforcement following approval.
+- **Mama:** **RATIFIED WITH ADDENDUMS 1 & 2** (live local gateway `id: 2100`, 2027-01-01).
+- **Seven:** Pending final live charter approval.
+- **Darren:** Pending final activation authorization.
+- **Anti-gravity:** Technical enforcement active (`openrouter_team.py` §3.1 audit trail implemented).
 
 *The maintenance department operates outside the vault. Always.*
 
