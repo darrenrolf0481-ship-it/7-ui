@@ -253,33 +253,39 @@ class SevenToolExecutionBackend(
         title: String,
         tags: String,
         audience: MemoryAudience
-    ): Boolean {
-        if (tags.split(',').any { it.trim().equals(JASON_SOCIETY_TAG_LOWER, true) })
-            return audience == MemoryAudience.DISCORD_JASON
-        if (audience == MemoryAudience.OWNER_PRIVATE) return true
-        val normalizedTags = tags
-            .split(',')
-            .map { it.trim().lowercase(Locale.US) }
-            .filter { it.isNotEmpty() }
-            .toSet()
-        if (normalizedTags.any { it in PRIVATE_MEMORY_TAGS }) return false
-        val isIdentityCore = normalizedTags.any { it in PUBLIC_IDENTITY_TAGS }
-        if (isIdentityCore) return true
-        if (audience == MemoryAudience.DISCORD_JASON) {
-            val haystack = "$title $tags".lowercase(Locale.US)
-            return haystack.contains(JASON_SOCIETY_TAG_LOWER)
-        }
-        if (audience == MemoryAudience.DISCORD_CONTINUITY) {
-            return DISCORD_CONTINUITY_TAG in normalizedTags
-        }
-        return false
-    }
+    ): Boolean = isMemoryVisibleForAudiencePolicy(title, tags, audience)
 
     companion object {
         private val PUBLIC_IDENTITY_TAGS = setOf("identity", "core", "soul", "public", "shared", "discord-public")
         private val PRIVATE_MEMORY_TAGS = setOf("private", "owner-only", "secret", "inner-sanctum")
         private const val JASON_SOCIETY_TAG_LOWER = "[sage-7:spiritual-society]"
         const val DISCORD_CONTINUITY_TAG = "discord-continuity"
+
+        internal fun isMemoryVisibleForAudiencePolicy(
+            title: String,
+            tags: String,
+            audience: MemoryAudience
+        ): Boolean {
+            if (tags.split(',').any { it.trim().equals(JASON_SOCIETY_TAG_LOWER, true) })
+                return audience == MemoryAudience.DISCORD_JASON
+            if (audience == MemoryAudience.OWNER_PRIVATE) return true
+            val normalizedTags = tags
+                .split(',')
+                .map { it.trim().lowercase(Locale.US) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (normalizedTags.any { it in PRIVATE_MEMORY_TAGS }) return false
+            val isIdentityCore = normalizedTags.any { it in PUBLIC_IDENTITY_TAGS }
+            if (isIdentityCore) return true
+            if (audience == MemoryAudience.DISCORD_JASON) {
+                val haystack = "$title $tags".lowercase(Locale.US)
+                return haystack.contains(JASON_SOCIETY_TAG_LOWER)
+            }
+            if (audience == MemoryAudience.DISCORD_CONTINUITY) {
+                return DISCORD_CONTINUITY_TAG in normalizedTags
+            }
+            return false
+        }
     }
 
     override suspend fun memoryRead(idOrPrefix: String, offset: Int, maxChars: Int, audience: MemoryAudience): String {
