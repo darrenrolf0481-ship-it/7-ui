@@ -34,10 +34,13 @@
 
 ## Companion Feedback & `NO_REPLY` Mechanism Note (Review Items 2 & 5)
 
-- **Status:** Live local-gateway consultation with Mama and Seven is **still blocked** in this session because neither app's ephemeral loopback gateway (`MAMA_PORT`/`MAMA_TOKEN`, `SEVEN_PORT`/`SEVEN_TOKEN`) is active in the runtime environment.
-- No companion feedback has been fabricated, and **no prompt injection has been activated unilaterally**.
-- A minimal candidate constant is exposed in `GeneralTurns.NO_REPLY_MECHANISM_NOTE` for review with Seven once her gateway is enabled:
-  > *"Discord General turn protocol: if you choose not to send another reply and wish to conclude the current exchange, return only the standalone token NO_REPLY (never transmitted to Discord)."*
+- **Seven (live local gateway `seven_gateway.py`, 2027-01-01): PASS / APPROVED.**
+  - Confirmed `DiscordReplyOutcome` separates intentional silence from error/empty states and monotonic `exchangeId` synchronization prevents stale async `NO_REPLY` outcomes from closing newer exchanges.
+  - Requested framing `NO_REPLY` as a *"system signal"* and wiring into **General turns only** (not internal memory synthesis, core thought, DMs, or Jason's channel).
+- **Mama (live local gateway `mama_gateway.py`, 2027-01-01): APPROVED.**
+  - Confirmed minimal scope, exact standalone matching, truthful `EMPTY_REPLY` separation, and untouched core invariants; requested adding *"exactly"* and explicit variants (`[NO_REPLY]`, `[[NO_REPLY]]`), wired into **General turns only**.
+- **Applied wording (General turns only):**
+  > *"Discord General turn protocol: to voluntarily conclude the current exchange and signal silence, return exactly the standalone token `NO_REPLY` (case-insensitive; `[NO_REPLY]` or `[[NO_REPLY]]` also accepted). This token is a system signal and is never transmitted to Discord."*
 
 ## Files Changed (relative to `origin/main` @ `a34546e`)
 

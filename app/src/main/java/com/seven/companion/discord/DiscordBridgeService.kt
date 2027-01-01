@@ -239,11 +239,12 @@ class DiscordBridgeService : Service() {
                 detail = "messages=${priorHistory.size} chars=${priorHistory.sumOf { it.content?.length ?: 0 }}"
             )
         }
+        val isGeneralRoom = !inbound.isDm && rooms != null && inbound.channelId == rooms.general && !isJasonChannel
         val baseConstitution = loadDiscordConstitution(app)
-        val discordConstitution = if (isJasonChannel) {
-            listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
-        } else {
-            baseConstitution
+        val discordConstitution = when {
+            isJasonChannel -> listOfNotNull(baseConstitution, JASON_CHANNEL_SUB_CONSTITUTION).joinToString("\n\n")
+            isGeneralRoom -> listOfNotNull(baseConstitution, GeneralTurns.NO_REPLY_MECHANISM_NOTE).joinToString("\n\n")
+            else -> baseConstitution
         }
 
         val recallOutcome = if (notes == null) null else notes.recallDetailed("")
