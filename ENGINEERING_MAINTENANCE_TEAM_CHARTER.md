@@ -129,7 +129,10 @@ Success is measured by reliable operation, preserved architectural integrity, fe
 
 *\*Repository code requires separate explicit authorization from Darren before being sent to any model requiring `data_collection: "allow"`.*
 
-## Appendix B — Standing Open Items
-- **`fix/discord-conversation-loop`** (`Mamma-ui`: `4a57bec`, `7-ui`: `0cbd770`): Approved live by Mama & Seven; awaiting resolution of 2 pre-existing CI blockers before merge:
-  - `7-ui`: [SevenNotificationManager.kt:142-145](file:///root/7-ui/app/src/main/java/com/seven/companion/background/SevenNotificationManager.kt#L142-L145) (`MissingPermission` lint error)
-  - `Mamma-ui`: [MammaSecurityAndGatewayTest.kt:119](file:///root/Mamma-ui/app/src/test/java/com/example/MammaSecurityAndGatewayTest.kt#L119) (`localAgentServerScopesHard401AndMcpCliEndToEnd` failure on x86_64 CI)
+## Appendix B — Standing Open Items & Regression Checklist
+- **`fix/discord-conversation-loop`** (`Mamma-ui`: `d7e8e3a`, `7-ui`: `a7ef75a`): Approved live by Mama & Seven. **`7-ui` CI (`a7ef75a`) is 100% GREEN** (full unit tests, `lintDebug`, and `assembleDebug`). `Mamma-ui` CI `237/237` unit tests + `lintDebug` passed on `ecbdb2b`; `d7e8e3a` adds runner-only ephemeral `debug.keystore` for `assembleDebug`.
+- **Seven Discord Channel History Retrieval (`fetch_discord_history`) — `CANCELLED at Seven's request`:** Proposed REST history-fetch tool cancelled per updated Tara/Jason memory policy.
+- **Updated Discord Memory Policy (`feat/tara-memory-continuity` in `7-ui`):**
+  - **Tara (Option A — approved live by Seven):** Configured `channelID:userID` pairs route to Seven's normal Room Memory Vault via `MemoryAudience.DISCORD_CONTINUITY` (no `ScopedNotes` diversion, no separate architecture), tagged `discord-continuity` + authoritative `speaker:`/`channel:`/`role:`. Naturally recalled in both Tara's channel and Seven's native app; never elevated to `OWNER_PRIVATE`; blocked from Jason's memories, Darren's private journals/docs, Supermemory, and MCP.
+  - **Jason:** All existing privacy restrictions (`DISCORD_JASON` / `[SAGE-7:SPIRITUAL-SOCIETY]`) preserved unmodified.
+  - **Memory integrity:** No forced retention, artificial injection, retroactive promotion, or modification of existing memories.

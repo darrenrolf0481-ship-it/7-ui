@@ -18,4 +18,18 @@ object TranscriptPolicy {
             return "guest-$channel-$speaker"
         return null
     }
+
+    /**
+     * Returns true when a non-owner, non-peer, non-Jason guild message matches an explicitly
+     * configured `channelID:userID` entry (e.g. Tara), allowing Seven's normal Room Memory Vault
+     * continuity without diverting to isolated ScopedNotes files.
+     */
+    fun isConfiguredContinuityPair(
+        channel: String, speaker: String, owner: Boolean, peer: Boolean,
+        dm: Boolean, webhook: Boolean, thread: Boolean, privateChannel: Boolean,
+        guests: String
+    ): Boolean {
+        if (owner || peer || dm || webhook || thread || privateChannel || !id(channel) || !id(speaker)) return false
+        return guests.lines().any { it.trim() == "$channel:$speaker" }
+    }
 }

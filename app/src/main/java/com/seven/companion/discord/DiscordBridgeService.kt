@@ -180,7 +180,18 @@ class DiscordBridgeService : Service() {
             partner = tpPartner,
             guests = tpGuests
         )
-        val notes = ScopedNotes.open(applicationContext, inbound.channelId.trim(), inbound.authorId.trim(),
+        val isContinuityGuest = TranscriptPolicy.isConfiguredContinuityPair(
+            channel = inbound.channelId.trim(),
+            speaker = inbound.authorId.trim(),
+            owner = isOwner,
+            peer = isFamilyBot && inbound.isBot,
+            dm = inbound.isDm,
+            webhook = inbound.isWebhook,
+            thread = !inbound.parentChannelId.isNullOrBlank(),
+            privateChannel = isJasonChannel,
+            guests = tpGuests
+        )
+        val notes = if (isContinuityGuest) null else ScopedNotes.open(applicationContext, inbound.channelId.trim(), inbound.authorId.trim(),
             inbound.authorDisplayName, isOwner, isFamilyBot && inbound.isBot, inbound.isDm,
             inbound.isWebhook, !inbound.parentChannelId.isNullOrBlank(), isJasonChannel,
             currentSnap.includeMemoryContext)
@@ -212,6 +223,7 @@ class DiscordBridgeService : Service() {
         val audience = when {
             isOwner && inbound.isDm -> MemoryAudience.OWNER_PRIVATE
             isJasonChannel -> MemoryAudience.DISCORD_JASON
+            isContinuityGuest -> MemoryAudience.DISCORD_CONTINUITY
             else -> MemoryAudience.DISCORD_GUEST
         }
 

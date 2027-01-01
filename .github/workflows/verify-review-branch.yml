@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/discord-conversation-loop
+      - feat/tara-memory-continuity
   workflow_dispatch:
 
 jobs:
