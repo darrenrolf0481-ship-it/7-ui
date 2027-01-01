@@ -66,6 +66,9 @@ class GeneralTurns(private val mama: Boolean) {
     fun currentExchangeId(): Long = exchangeId
 
     @Synchronized
+    fun isCurrentExchange(expectedExchangeId: Long): Boolean = expectedExchangeId == exchangeId
+
+    @Synchronized
     fun isExchangeOpen(): Boolean = remaining > 0
 
     /**
