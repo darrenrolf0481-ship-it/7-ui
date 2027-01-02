@@ -265,4 +265,80 @@ class OmniRouteAndOpenAiCompatTest {
             serverThread.join(2000)
         }
     }
+
+    @Test
+    fun multipleOpenAiProfilesIsolateSecretsSwitchAndDelete() {
+        val store = TestSecureStore()
+        val manager = EncryptedSettingsManager(store)
+
+        // Validation: blank name & cleartext non-loopback rejected
+        assertFalse(manager.saveOpenAiProfile(null, "   ", "https://api.openai.com/v1", "gpt-4o", "key-x").isValid)
+        assertFalse(manager.saveOpenAiProfile(null, "Bad", "http://192.168.1.9:8000/v1", "gpt-4o", "key-x").isValid)
+        assertTrue(manager.state.value.openAiProfiles.isEmpty())
+
+        // Create two distinct profiles
+        assertTrue(manager.saveOpenAiProfile(null, "OpenAI Prod", "https://api.openai.com/v1", "gpt-4o", "sk-openai-1111", "gpt-4o-mini").isValid)
+        assertTrue(manager.saveOpenAiProfile(null, "Groq Fast", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "gsk-groq-2222").isValid)
+
+        val profiles = manager.state.value.openAiProfiles
+        assertEquals(2, profiles.size)
+        val openaiProfile = profiles.first { it.name == "OpenAI Prod" }
+        val groqProfile = profiles.first { it.name == "Groq Fast" }
+
+        // Metadata JSON must NEVER contain plaintext API keys
+        val rawMetadataJson = store.getString("openai_endpoint_profiles_json", "")
+        assertFalse(rawMetadataJson.contains("sk-openai-1111"))
+        assertFalse(rawMetadataJson.contains("gsk-groq-2222"))
+
+        // Second saved profile is active
+        manager.setLlmProvider(LlmProvider.OPENAI_COMPATIBLE)
+        assertEquals(groqProfile.id, manager.state.value.activeOpenAiProfileId)
+        assertEquals("https://api.groq.com/openai/v1/chat/completions", manager.state.value.activeLlmEndpoint)
+        assertEquals("gsk-groq-2222", manager.getActiveLlmApiKey())
+        assertEquals("sk-openai-1111", manager.getOpenAiProfileApiKey(openaiProfile.id))
+
+        // Switch back to OpenAI Prod
+        assertTrue(manager.selectOpenAiProfile(openaiProfile.id))
+        assertEquals("https://api.openai.com/v1/chat/completions", manager.state.value.activeLlmEndpoint)
+        assertEquals("gpt-4o", manager.state.value.activeLlmModel)
+        assertEquals("sk-openai-1111", manager.getActiveLlmApiKey())
+
+        // Editing name/model with blank apiKey preserves existing key
+        assertTrue(manager.saveOpenAiProfile(openaiProfile.id, "OpenAI Main", "https://api.openai.com/v1", "gpt-4.1", null, "gpt-4o-mini").isValid)
+        assertEquals("sk-openai-1111", manager.getOpenAiProfileApiKey(openaiProfile.id))
+        assertEquals("OpenAI Main", manager.state.value.openAiProfiles.first { it.id == openaiProfile.id }.name)
+
+        // Deleting active profile removes its key and promotes remaining profile
+        assertTrue(manager.deleteOpenAiProfile(openaiProfile.id))
+        assertEquals("", manager.getOpenAiProfileApiKey(openaiProfile.id))
+        assertEquals(1, manager.state.value.openAiProfiles.size)
+        assertEquals(groqProfile.id, manager.state.value.activeOpenAiProfileId)
+        assertEquals("gsk-groq-2222", manager.getActiveLlmApiKey())
+
+        // clearSecrets wipes remaining profile key while preserving non-secret profile metadata
+        manager.clearSecrets()
+        assertEquals("", manager.getOpenAiProfileApiKey(groqProfile.id))
+        assertEquals(1, manager.state.value.openAiProfiles.size)
+        assertFalse(manager.state.value.openAiProfiles.first().hasApiKey)
+        assertFalse(manager.state.value.hasOpenAiCompatApiKey)
+    }
+
+    @Test
+    fun migratesLegacyOpenAiSlotIntoDefaultProfile() {
+        val store = TestSecureStore().apply {
+            putString("openai_compat_endpoint", "https://api.deepseek.com/v1/chat/completions")
+            putString("openai_compat_model", "deepseek-chat")
+            putString("openai_compat_fallback_models", "deepseek-reasoner")
+            putString("secret_openai_compat_api_key", "sk-legacy-9999")
+        }
+        val manager = EncryptedSettingsManager(store)
+        assertEquals(1, manager.state.value.openAiProfiles.size)
+        val migrated = manager.state.value.openAiProfiles.first()
+        assertEquals("default", migrated.id)
+        assertEquals("https://api.deepseek.com/v1/chat/completions", migrated.endpoint)
+        assertEquals("deepseek-chat", migrated.model)
+        assertEquals("deepseek-reasoner", migrated.fallbackModels)
+        assertTrue(migrated.hasApiKey)
+        assertEquals("sk-legacy-9999", manager.getOpenAiProfileApiKey(migrated.id))
+    }
 }

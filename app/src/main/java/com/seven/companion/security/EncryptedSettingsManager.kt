@@ -157,6 +157,8 @@ data class AppSettingsSnapshot(
     val openAiCompatFallbackModels: String = "",
     val hasOpenAiCompatApiKey: Boolean = false,
     val maskedOpenAiCompatApiKey: String = "",
+    val openAiProfiles: List<OpenAiEndpointProfile> = emptyList(),
+    val activeOpenAiProfileId: String = "",
     val omniRouteEndpoint: String = DEFAULT_OMNIROUTE_ENDPOINT,
     val omniRouteModel: String = DEFAULT_OMNIROUTE_MODEL,
     val omniRouteFallbackModels: String = "",
@@ -304,12 +306,39 @@ class EncryptedSettingsManager(
     private val diagnosticLog: DiagnosticLog? = null
 ) {
 
-    private val _state = MutableStateFlow(loadSnapshot())
+    private val _state = MutableStateFlow(migrateLegacyOpenAiIfNeeded().let { loadSnapshot() })
     val state: StateFlow<AppSettingsSnapshot> = _state.asStateFlow()
+
+    private fun migrateLegacyOpenAiIfNeeded() {
+        val existing = OpenAiProfileCodec.decode(store.getString(KEY_OPENAI_PROFILES_JSON, ""))
+        if (existing.isNotEmpty()) return
+        val legacyEndpoint = store.getString(KEY_OPENAI_COMPAT_ENDPOINT, "").trim()
+        val legacyModel = store.getString(KEY_OPENAI_COMPAT_MODEL, "").trim()
+        val legacyFallbacks = store.getString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, "").trim()
+        val legacyKey = store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
+        val hasCustomLegacy = legacyKey.isNotBlank() ||
+            (legacyEndpoint.isNotEmpty() && legacyEndpoint != AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT) ||
+            (legacyModel.isNotEmpty() && legacyModel != AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL) ||
+            legacyFallbacks.isNotEmpty()
+        if (!hasCustomLegacy) return
+        val id = OpenAiProfileCodec.DEFAULT_LEGACY_PROFILE_ID
+        val meta = OpenAiProfileMetadata(
+            id = id,
+            name = OpenAiProfileCodec.DEFAULT_LEGACY_PROFILE_NAME,
+            endpoint = legacyEndpoint.ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT },
+            model = legacyModel.ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL },
+            fallbackModels = legacyFallbacks
+        )
+        store.putString(KEY_OPENAI_PROFILES_JSON, OpenAiProfileCodec.encode(listOf(meta)))
+        store.putString(KEY_ACTIVE_OPENAI_PROFILE_ID, id)
+        if (legacyKey.isNotBlank()) {
+            store.putString(OpenAiProfileCodec.keyStorageName(id), legacyKey)
+        }
+    }
 
     private fun loadSnapshot(): AppSettingsSnapshot {
         val llmKey = store.getString(KEY_LLM_API_KEY, "")
-        val openAiCompatKey = store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
+        val legacyOpenAiCompatKey = store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
         val omniRouteKey = store.getString(KEY_OMNIROUTE_API_KEY, "")
         val eistKey = store.getString(KEY_EIST_TTS_API_KEY, "")
         val supermemoryKey = store.getString(KEY_SUPERMEMORY_API_KEY, "")
@@ -317,6 +346,37 @@ class EncryptedSettingsManager(
         val ghPat = store.getString(KEY_GITHUB_PAT, "")
         val mcpTok = store.getString(KEY_MCP_AUTH_TOKEN, "")
         val discordTok = store.getString(KEY_DISCORD_BOT_TOKEN, "")
+
+        val profileMetas = OpenAiProfileCodec.decode(store.getString(KEY_OPENAI_PROFILES_JSON, ""))
+        val profiles = profileMetas.map { meta ->
+            val key = store.getString(OpenAiProfileCodec.keyStorageName(meta.id), "")
+            OpenAiEndpointProfile(
+                id = meta.id,
+                name = meta.name,
+                endpoint = meta.endpoint,
+                model = meta.model,
+                fallbackModels = meta.fallbackModels,
+                hasApiKey = key.isNotBlank(),
+                maskedApiKey = DiagnosticRedactor.maskSecret(key)
+            )
+        }
+        val storedActiveProfileId = store.getString(KEY_ACTIVE_OPENAI_PROFILE_ID, "")
+        val activeProfile = profiles.firstOrNull { it.id == storedActiveProfileId } ?: profiles.firstOrNull()
+        val effectiveOpenAiEndpoint = activeProfile?.endpoint
+            ?: store.getString(
+                KEY_OPENAI_COMPAT_ENDPOINT,
+                AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT }
+        val effectiveOpenAiModel = activeProfile?.model
+            ?: store.getString(
+                KEY_OPENAI_COMPAT_MODEL,
+                AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL
+            ).ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL }
+        val effectiveOpenAiFallbacks = activeProfile?.fallbackModels
+            ?: store.getString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, "")
+        val effectiveOpenAiKey = activeProfile?.let {
+            store.getString(OpenAiProfileCodec.keyStorageName(it.id), "")
+        } ?: legacyOpenAiCompatKey
 
         val legacyAllowlistRaw = store.getString(KEY_LEGACY_CORE_ALLOWLIST, "")
         val parsedAllowlist = com.seven.companion.data.SecurityContextPolicy.parseAllowlistCsv(legacyAllowlistRaw)
@@ -329,17 +389,13 @@ class EncryptedSettingsManager(
             llmEndpoint = store.getString(KEY_LLM_ENDPOINT, AppSettingsSnapshot.DEFAULT_LLM_ENDPOINT),
             llmModel = store.getString(KEY_LLM_MODEL, AppSettingsSnapshot.DEFAULT_LLM_MODEL),
             llmFallbackModels = store.getString(KEY_LLM_FALLBACK_MODELS, AppSettingsSnapshot.DEFAULT_LLM_FALLBACK_MODELS),
-            openAiCompatEndpoint = store.getString(
-                KEY_OPENAI_COMPAT_ENDPOINT,
-                AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT
-            ).ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT },
-            openAiCompatModel = store.getString(
-                KEY_OPENAI_COMPAT_MODEL,
-                AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL
-            ).ifBlank { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL },
-            openAiCompatFallbackModels = store.getString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, ""),
-            hasOpenAiCompatApiKey = openAiCompatKey.isNotBlank(),
-            maskedOpenAiCompatApiKey = DiagnosticRedactor.maskSecret(openAiCompatKey),
+            openAiCompatEndpoint = effectiveOpenAiEndpoint,
+            openAiCompatModel = effectiveOpenAiModel,
+            openAiCompatFallbackModels = effectiveOpenAiFallbacks,
+            hasOpenAiCompatApiKey = effectiveOpenAiKey.isNotBlank(),
+            maskedOpenAiCompatApiKey = DiagnosticRedactor.maskSecret(effectiveOpenAiKey),
+            openAiProfiles = profiles,
+            activeOpenAiProfileId = activeProfile?.id.orEmpty(),
             omniRouteEndpoint = store.getString(
                 KEY_OMNIROUTE_ENDPOINT,
                 AppSettingsSnapshot.DEFAULT_OMNIROUTE_ENDPOINT
@@ -458,7 +514,20 @@ class EncryptedSettingsManager(
     }
 
     fun getLlmApiKey(): String = store.getString(KEY_LLM_API_KEY, "")
-    fun getOpenAiCompatApiKey(): String = store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
+
+    fun getOpenAiProfileApiKey(profileId: String): String {
+        if (!OpenAiProfileCodec.isSafeProfileId(profileId)) return ""
+        return store.getString(OpenAiProfileCodec.keyStorageName(profileId), "")
+    }
+
+    fun getOpenAiCompatApiKey(): String {
+        val activeId = _state.value.activeOpenAiProfileId
+        if (activeId.isNotEmpty() && OpenAiProfileCodec.isSafeProfileId(activeId)) {
+            return store.getString(OpenAiProfileCodec.keyStorageName(activeId), "")
+        }
+        return store.getString(KEY_OPENAI_COMPAT_API_KEY, "")
+    }
+
     fun getOmniRouteApiKey(): String = store.getString(KEY_OMNIROUTE_API_KEY, "")
     fun getActiveLlmApiKey(): String = when (_state.value.llmProvider) {
         LlmProvider.OPENROUTER -> getLlmApiKey()
@@ -476,29 +545,163 @@ class EncryptedSettingsManager(
         refresh()
     }
 
-    fun saveOpenAiCompatConfig(
+    /**
+     * Saves or updates an OpenAI-compatible endpoint profile.
+     * Metadata (name, endpoint, model, fallbacks) is stored as JSON without secrets;
+     * the API key is written to a separate EncryptedSharedPreferences entry per profile ID.
+     */
+    fun saveOpenAiProfile(
+        id: String?,
+        name: String,
         endpoint: String,
         model: String,
         apiKey: String?,
-        fallbackModels: String? = null
+        fallbackModels: String = "",
+        selectAsActive: Boolean = true
     ): ValidationResult {
+        val cleanName = OpenAiProfileCodec.sanitizeName(name)
+        if (cleanName.isEmpty()) {
+            diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
+            return ValidationResult.Invalid("Enter a profile name.")
+        }
         val candidate = com.seven.companion.network.OpenAiEndpointResolver.normalizeChatCompletionsUrl(endpoint)
         val validation = EndpointValidator.validateEndpointUrl(candidate)
         if (validation is ValidationResult.Invalid) {
             diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
             return validation
         }
-        store.putString(KEY_OPENAI_COMPAT_ENDPOINT, (validation as ValidationResult.Valid).normalized)
-        store.putString(KEY_OPENAI_COMPAT_MODEL, model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL })
-        if (fallbackModels != null) {
-            store.putString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, fallbackModels.trim())
+        val normalizedUrl = (validation as ValidationResult.Valid).normalized
+        val normalizedModel = model.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL }
+        val normalizedFallbacks = fallbackModels.trim()
+
+        val current = OpenAiProfileCodec.decode(store.getString(KEY_OPENAI_PROFILES_JSON, "")).toMutableList()
+        val existingIdx = id?.trim()?.takeIf { OpenAiProfileCodec.isSafeProfileId(it) }
+            ?.let { safeId -> current.indexOfFirst { it.id == safeId } }
+            ?: -1
+
+        val targetId = if (existingIdx >= 0) {
+            current[existingIdx].id
+        } else {
+            if (current.size >= OpenAiProfileCodec.MAX_PROFILES) {
+                diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, false)
+                return ValidationResult.Invalid("Maximum of ${OpenAiProfileCodec.MAX_PROFILES} profiles reached. Delete an unused profile first.")
+            }
+            var generated = OpenAiProfileCodec.newProfileId()
+            while (current.any { it.id == generated }) {
+                generated = OpenAiProfileCodec.newProfileId()
+            }
+            generated
         }
+
+        val updatedMeta = OpenAiProfileMetadata(
+            id = targetId,
+            name = cleanName,
+            endpoint = normalizedUrl,
+            model = normalizedModel,
+            fallbackModels = normalizedFallbacks
+        )
+        if (existingIdx >= 0) {
+            current[existingIdx] = updatedMeta
+        } else {
+            current += updatedMeta
+        }
+        store.putString(KEY_OPENAI_PROFILES_JSON, OpenAiProfileCodec.encode(current))
+
         if (!apiKey.isNullOrBlank()) {
-            store.putString(KEY_OPENAI_COMPAT_API_KEY, apiKey.trim())
+            store.putString(OpenAiProfileCodec.keyStorageName(targetId), apiKey.trim())
+        }
+
+        val shouldActivate = selectAsActive || store.getString(KEY_ACTIVE_OPENAI_PROFILE_ID, "").isBlank()
+        if (shouldActivate) {
+            store.putString(KEY_ACTIVE_OPENAI_PROFILE_ID, targetId)
+            syncLegacyOpenAiFieldsFromProfile(updatedMeta)
         }
         diagnosticLog?.record(DiagnosticAction.SECRETS_SAVED, true)
         refresh()
         return validation
+    }
+
+    fun selectOpenAiProfile(profileId: String): Boolean {
+        val current = OpenAiProfileCodec.decode(store.getString(KEY_OPENAI_PROFILES_JSON, ""))
+        val target = current.firstOrNull { it.id == profileId.trim() } ?: return false
+        store.putString(KEY_ACTIVE_OPENAI_PROFILE_ID, target.id)
+        syncLegacyOpenAiFieldsFromProfile(target)
+        refresh()
+        return true
+    }
+
+    fun deleteOpenAiProfile(profileId: String): Boolean {
+        val cleaned = profileId.trim()
+        if (!OpenAiProfileCodec.isSafeProfileId(cleaned)) return false
+        val current = OpenAiProfileCodec.decode(store.getString(KEY_OPENAI_PROFILES_JSON, "")).toMutableList()
+        val removed = current.removeAll { it.id == cleaned }
+        if (!removed) return false
+
+        store.remove(OpenAiProfileCodec.keyStorageName(cleaned))
+        store.putString(KEY_OPENAI_PROFILES_JSON, OpenAiProfileCodec.encode(current))
+
+        val activeId = store.getString(KEY_ACTIVE_OPENAI_PROFILE_ID, "")
+        if (activeId == cleaned) {
+            val next = current.firstOrNull()
+            if (next != null) {
+                store.putString(KEY_ACTIVE_OPENAI_PROFILE_ID, next.id)
+                syncLegacyOpenAiFieldsFromProfile(next)
+            } else {
+                store.remove(KEY_ACTIVE_OPENAI_PROFILE_ID)
+                store.remove(KEY_OPENAI_COMPAT_ENDPOINT)
+                store.remove(KEY_OPENAI_COMPAT_MODEL)
+                store.remove(KEY_OPENAI_COMPAT_FALLBACK_MODELS)
+                store.remove(KEY_OPENAI_COMPAT_API_KEY)
+            }
+        }
+        refresh()
+        return true
+    }
+
+    fun clearOpenAiProfileApiKey(profileId: String) {
+        val cleaned = profileId.trim()
+        if (!OpenAiProfileCodec.isSafeProfileId(cleaned)) return
+        store.remove(OpenAiProfileCodec.keyStorageName(cleaned))
+        if (store.getString(KEY_ACTIVE_OPENAI_PROFILE_ID, "") == cleaned) {
+            store.remove(KEY_OPENAI_COMPAT_API_KEY)
+        }
+        refresh()
+    }
+
+    private fun syncLegacyOpenAiFieldsFromProfile(meta: OpenAiProfileMetadata) {
+        store.putString(KEY_OPENAI_COMPAT_ENDPOINT, meta.endpoint)
+        store.putString(KEY_OPENAI_COMPAT_MODEL, meta.model)
+        store.putString(KEY_OPENAI_COMPAT_FALLBACK_MODELS, meta.fallbackModels)
+        val profileKey = store.getString(OpenAiProfileCodec.keyStorageName(meta.id), "")
+        if (profileKey.isNotBlank()) {
+            store.putString(KEY_OPENAI_COMPAT_API_KEY, profileKey)
+        } else {
+            store.remove(KEY_OPENAI_COMPAT_API_KEY)
+        }
+    }
+
+    fun saveOpenAiCompatConfig(
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String? = null
+    ): ValidationResult {
+        val activeId = _state.value.activeOpenAiProfileId.takeIf { it.isNotEmpty() }
+        val existingName = activeId?.let { id ->
+            _state.value.openAiProfiles.firstOrNull { it.id == id }?.name
+        } ?: OpenAiProfileCodec.DEFAULT_LEGACY_PROFILE_NAME
+        val existingFallbacks = activeId?.let { id ->
+            _state.value.openAiProfiles.firstOrNull { it.id == id }?.fallbackModels
+        }.orEmpty()
+        return saveOpenAiProfile(
+            id = activeId,
+            name = existingName,
+            endpoint = endpoint,
+            model = model,
+            apiKey = apiKey,
+            fallbackModels = fallbackModels ?: existingFallbacks,
+            selectAsActive = true
+        )
     }
 
     fun saveOmniRouteConfig(
@@ -912,6 +1115,10 @@ class EncryptedSettingsManager(
     }
 
     fun clearOpenAiCompatApiKey() {
+        val activeId = _state.value.activeOpenAiProfileId
+        if (activeId.isNotEmpty() && OpenAiProfileCodec.isSafeProfileId(activeId)) {
+            store.remove(OpenAiProfileCodec.keyStorageName(activeId))
+        }
         store.remove(KEY_OPENAI_COMPAT_API_KEY)
         refresh()
     }
@@ -950,6 +1157,9 @@ class EncryptedSettingsManager(
     fun clearSecrets() {
         store.remove(KEY_LLM_API_KEY)
         store.remove(KEY_OPENAI_COMPAT_API_KEY)
+        OpenAiProfileCodec.decode(store.getString(KEY_OPENAI_PROFILES_JSON, "")).forEach { meta ->
+            store.remove(OpenAiProfileCodec.keyStorageName(meta.id))
+        }
         store.remove(KEY_OMNIROUTE_API_KEY)
         store.remove(KEY_EIST_TTS_API_KEY)
         store.putBoolean(KEY_EIST_TTS_ENABLED, false)
@@ -972,6 +1182,8 @@ class EncryptedSettingsManager(
         private const val KEY_OPENAI_COMPAT_MODEL = "openai_compat_model"
         private const val KEY_OPENAI_COMPAT_FALLBACK_MODELS = "openai_compat_fallback_models"
         private const val KEY_OPENAI_COMPAT_API_KEY = "secret_openai_compat_api_key"
+        private const val KEY_OPENAI_PROFILES_JSON = "openai_endpoint_profiles_json"
+        private const val KEY_ACTIVE_OPENAI_PROFILE_ID = "openai_active_profile_id"
         private const val KEY_OMNIROUTE_ENDPOINT = "omniroute_endpoint"
         private const val KEY_OMNIROUTE_MODEL = "omniroute_model"
         private const val KEY_OMNIROUTE_FALLBACK_MODELS = "omniroute_fallback_models"

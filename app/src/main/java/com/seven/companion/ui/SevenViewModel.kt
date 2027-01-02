@@ -878,6 +878,66 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         _settingsBanner.value = "Active LLM provider switched to ${provider.displayLabel}."
     }
 
+    fun saveOpenAiProfile(
+        id: String?,
+        name: String,
+        endpoint: String,
+        model: String,
+        apiKey: String?,
+        fallbackModels: String = "",
+        selectAsActive: Boolean = true
+    ): Boolean {
+        return when (
+            val res = app.settingsManager.saveOpenAiProfile(
+                id = id,
+                name = name,
+                endpoint = endpoint,
+                model = model,
+                apiKey = apiKey,
+                fallbackModels = fallbackModels,
+                selectAsActive = selectAsActive
+            )
+        ) {
+            is ValidationResult.Valid -> {
+                _settingsBanner.value = "Profile '${name.trim()}' saved securely."
+                true
+            }
+            is ValidationResult.Invalid -> {
+                _settingsBanner.value = res.reason
+                false
+            }
+        }
+    }
+
+    fun selectOpenAiProfile(profileId: String) {
+        if (app.settingsManager.selectOpenAiProfile(profileId)) {
+            _discoveredModels.value = emptyList()
+            _modelsDiscoveryStatus.value = null
+            _endpointVerifyStatus.value = null
+            _endpointVerifyOk.value = null
+            val activeName = app.settingsManager.state.value.openAiProfiles
+                .firstOrNull { it.id == profileId }?.name ?: "profile"
+            _settingsBanner.value = "Switched OpenAI profile to '$activeName'."
+        }
+    }
+
+    fun deleteOpenAiProfile(profileId: String) {
+        val name = app.settingsManager.state.value.openAiProfiles
+            .firstOrNull { it.id == profileId }?.name ?: "profile"
+        if (app.settingsManager.deleteOpenAiProfile(profileId)) {
+            _discoveredModels.value = emptyList()
+            _modelsDiscoveryStatus.value = null
+            _endpointVerifyStatus.value = null
+            _endpointVerifyOk.value = null
+            _settingsBanner.value = "Deleted profile '$name' and its saved API key."
+        }
+    }
+
+    fun clearOpenAiProfileApiKey(profileId: String) {
+        app.settingsManager.clearOpenAiProfileApiKey(profileId)
+        _settingsBanner.value = "Removed saved API key for selected profile."
+    }
+
     fun saveOpenAiCompatConfig(
         endpoint: String,
         model: String,
@@ -916,12 +976,20 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
-    fun discoverModels(provider: LlmProvider, endpointDraft: String, apiKeyDraft: String) {
+    fun discoverModels(
+        provider: LlmProvider,
+        endpointDraft: String,
+        apiKeyDraft: String,
+        openAiProfileId: String? = null
+    ) {
         if (_isDiscoveringModels.value) return
         val key = apiKeyDraft.trim().ifEmpty {
             when (provider) {
                 LlmProvider.OPENROUTER -> app.settingsManager.getLlmApiKey()
-                LlmProvider.OPENAI_COMPATIBLE -> app.settingsManager.getOpenAiCompatApiKey()
+                LlmProvider.OPENAI_COMPATIBLE -> {
+                    if (openAiProfileId.isNullOrBlank()) ""
+                    else app.settingsManager.getOpenAiProfileApiKey(openAiProfileId)
+                }
                 LlmProvider.OMNIROUTE -> app.settingsManager.getOmniRouteApiKey()
             }
         }
@@ -951,12 +1019,20 @@ class SevenViewModel(private val app: SevenApplication) : ViewModel() {
         }
     }
 
-    fun verifyOpenAiCompatEndpoint(endpointDraft: String, modelDraft: String, apiKeyDraft: String) {
+    fun verifyOpenAiCompatEndpoint(
+        endpointDraft: String,
+        modelDraft: String,
+        apiKeyDraft: String,
+        openAiProfileId: String? = null
+    ) {
         if (_isVerifyingEndpoint.value) return
         val snap = app.settingsManager.state.value
         val endpoint = endpointDraft.trim().ifEmpty { snap.openAiCompatEndpoint }
         val model = modelDraft.trim().ifEmpty { snap.openAiCompatModel }
-        val key = apiKeyDraft.trim().ifEmpty { app.settingsManager.getOpenAiCompatApiKey() }
+        val key = apiKeyDraft.trim().ifEmpty {
+            if (openAiProfileId.isNullOrBlank()) ""
+            else app.settingsManager.getOpenAiProfileApiKey(openAiProfileId)
+        }
 
         _isVerifyingEndpoint.value = true
         _endpointVerifyOk.value = null

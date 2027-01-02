@@ -61,6 +61,7 @@ import com.seven.companion.network.ModelFallbackRouter
 import com.seven.companion.network.EistTtsClient
 import com.seven.companion.security.AppSettingsSnapshot
 import com.seven.companion.security.LlmProvider
+import com.seven.companion.security.OpenAiEndpointProfile
 import com.seven.companion.security.WebSearchProvider
 import com.seven.companion.sensors.BiometricVoiceModulator
 import com.seven.companion.sensors.HapticPulsePattern
@@ -121,10 +122,24 @@ fun SettingsScreen(
     var openRouterVideoModelId by remember(settings.openRouterVideoModelId) { mutableStateOf(settings.openRouterVideoModelId) }
     var llmApiKeyInput by remember { mutableStateOf("") }
 
-    var openAiCompatEndpoint by remember(settings.openAiCompatEndpoint) { mutableStateOf(settings.openAiCompatEndpoint) }
-    var openAiCompatModel by remember(settings.openAiCompatModel) { mutableStateOf(settings.openAiCompatModel) }
-    var openAiCompatFallbackModels by remember(settings.openAiCompatFallbackModels) { mutableStateOf(settings.openAiCompatFallbackModels) }
+    val activeOpenAiProfile = settings.openAiProfiles.firstOrNull { it.id == settings.activeOpenAiProfileId }
+    var editingOpenAiProfileId by remember(settings.activeOpenAiProfileId) {
+        mutableStateOf<String?>(settings.activeOpenAiProfileId.takeIf { it.isNotEmpty() })
+    }
+    var openAiProfileName by remember(settings.activeOpenAiProfileId, activeOpenAiProfile?.name) {
+        mutableStateOf(activeOpenAiProfile?.name.orEmpty())
+    }
+    var openAiCompatEndpoint by remember(settings.activeOpenAiProfileId, settings.openAiCompatEndpoint) {
+        mutableStateOf(settings.openAiCompatEndpoint)
+    }
+    var openAiCompatModel by remember(settings.activeOpenAiProfileId, settings.openAiCompatModel) {
+        mutableStateOf(settings.openAiCompatModel)
+    }
+    var openAiCompatFallbackModels by remember(settings.activeOpenAiProfileId, settings.openAiCompatFallbackModels) {
+        mutableStateOf(settings.openAiCompatFallbackModels)
+    }
     var openAiCompatApiKeyInput by remember { mutableStateOf("") }
+    var profilePendingDelete by remember { mutableStateOf<OpenAiEndpointProfile?>(null) }
 
     var omniRouteEndpoint by remember(settings.omniRouteEndpoint) { mutableStateOf(settings.omniRouteEndpoint) }
     var omniRouteModel by remember(settings.omniRouteModel) { mutableStateOf(settings.omniRouteModel) }
@@ -637,7 +652,35 @@ fun SettingsScreen(
                 }
                     }
                     LlmProvider.OPENAI_COMPATIBLE -> {
+                        val editedProfile = editingOpenAiProfileId?.let { editId ->
+                            settings.openAiProfiles.firstOrNull { it.id == editId }
+                        }
                         OpenAiCompatibleSection(
+                            profiles = settings.openAiProfiles,
+                            activeProfileId = settings.activeOpenAiProfileId,
+                            editingProfileId = editingOpenAiProfileId,
+                            onSelectProfile = { profile ->
+                                viewModel.selectOpenAiProfile(profile.id)
+                                editingOpenAiProfileId = profile.id
+                                openAiProfileName = profile.name
+                                openAiCompatEndpoint = profile.endpoint
+                                openAiCompatModel = profile.model
+                                openAiCompatFallbackModels = profile.fallbackModels
+                                openAiCompatApiKeyInput = ""
+                            },
+                            onNewProfile = {
+                                editingOpenAiProfileId = null
+                                openAiProfileName = ""
+                                openAiCompatEndpoint = AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_ENDPOINT
+                                openAiCompatModel = AppSettingsSnapshot.DEFAULT_OPENAI_COMPAT_MODEL
+                                openAiCompatFallbackModels = ""
+                                openAiCompatApiKeyInput = ""
+                            },
+                            onRequestDeleteProfile = { profile ->
+                                profilePendingDelete = profile
+                            },
+                            profileName = openAiProfileName,
+                            onProfileNameChange = { openAiProfileName = it },
                             endpoint = openAiCompatEndpoint,
                             onEndpointChange = { openAiCompatEndpoint = it },
                             model = openAiCompatModel,
@@ -646,8 +689,8 @@ fun SettingsScreen(
                             onFallbackModelsChange = { openAiCompatFallbackModels = it },
                             apiKeyInput = openAiCompatApiKeyInput,
                             onApiKeyInputChange = { openAiCompatApiKeyInput = it },
-                            hasSavedKey = settings.hasOpenAiCompatApiKey,
-                            maskedSavedKey = settings.maskedOpenAiCompatApiKey,
+                            hasSavedKey = editedProfile?.hasApiKey ?: false,
+                            maskedSavedKey = editedProfile?.maskedApiKey.orEmpty(),
                             isDiscovering = isDiscoveringModels,
                             discoveryStatus = modelsDiscoveryStatus,
                             discoveredModels = discoveredModels,
@@ -655,7 +698,8 @@ fun SettingsScreen(
                                 viewModel.discoverModels(
                                     provider = LlmProvider.OPENAI_COMPATIBLE,
                                     endpointDraft = openAiCompatEndpoint,
-                                    apiKeyDraft = openAiCompatApiKeyInput
+                                    apiKeyDraft = openAiCompatApiKeyInput,
+                                    openAiProfileId = editingOpenAiProfileId
                                 )
                             },
                             isVerifying = isVerifyingEndpoint,
@@ -665,20 +709,30 @@ fun SettingsScreen(
                                 viewModel.verifyOpenAiCompatEndpoint(
                                     endpointDraft = openAiCompatEndpoint,
                                     modelDraft = openAiCompatModel,
-                                    apiKeyDraft = openAiCompatApiKeyInput
+                                    apiKeyDraft = openAiCompatApiKeyInput,
+                                    openAiProfileId = editingOpenAiProfileId
                                 )
                             },
                             onSave = {
-                                viewModel.saveOpenAiCompatConfig(
+                                val saved = viewModel.saveOpenAiProfile(
+                                    id = editingOpenAiProfileId,
+                                    name = openAiProfileName,
                                     endpoint = openAiCompatEndpoint,
                                     model = openAiCompatModel,
                                     apiKey = openAiCompatApiKeyInput.takeIf { it.isNotBlank() },
-                                    fallbackModels = openAiCompatFallbackModels
+                                    fallbackModels = openAiCompatFallbackModels,
+                                    selectAsActive = true
                                 )
-                                openAiCompatApiKeyInput = ""
+                                if (saved) {
+                                    openAiCompatApiKeyInput = ""
+                                }
                             },
                             onClearSecrets = { showClearSecretsDialog = true },
-                            onClearKey = viewModel::clearOpenAiCompatApiKey
+                            onClearKey = {
+                                editingOpenAiProfileId?.let { id ->
+                                    viewModel.clearOpenAiProfileApiKey(id)
+                                }
+                            }
                         )
                     }
                     LlmProvider.OMNIROUTE -> {
@@ -1637,6 +1691,34 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearSecretsDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    profilePendingDelete?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { profilePendingDelete = null },
+            containerColor = colors.surface,
+            title = { Text("Delete Profile?", style = MaterialTheme.typography.titleMedium) },
+            text = { Text("Delete '${pending.name}' and remove its saved API key from EncryptedSharedPreferences?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteOpenAiProfile(pending.id)
+                        if (editingOpenAiProfileId == pending.id) {
+                            editingOpenAiProfileId = null
+                            openAiProfileName = ""
+                            openAiCompatApiKeyInput = ""
+                        }
+                        profilePendingDelete = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_openai_profile_button")
+                ) {
+                    Text("Delete", color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { profilePendingDelete = null }) { Text("Cancel") }
             }
         )
     }
